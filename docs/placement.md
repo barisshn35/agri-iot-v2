@@ -1,0 +1,37 @@
+# Placement
+
+`PLACEMENT=edge|fog|cloud` selects where the decision runs. The rule, its thresholds and the anomaly parameters are identical in all three. All VMs stay on in every run; only the active decision service and the gateway routing change.
+
+`infra/compose/placement.tsv` is the single table read by `infra/compose/switch-placement.sh`.
+
+| PLACEMENT | Edge VM | Fog VM | Cloud VM |
+|---|---|---|---|
+| `edge` | vsensors, gateway, decision | mosquitto | mosquitto |
+| `fog` | vsensors | mosquitto, gateway, decision | mosquitto |
+| `cloud` | vsensors | mosquitto, gateway | mosquitto, decision |
+
+## Message paths
+
+Devices are the virtual sensors on an Edge VM. `P` is `raw/agri/<EDGE_ID>`.
+
+| Step | `edge` | `fog` | `cloud` |
+|---|---|---|---|
+| Reading | device → Fog broker `P/sensors/<id>` → Edge gateway → Fog broker `agri/sensors/<id>` | device → Fog broker `P/sensors/<id>` → Fog gateway → Fog broker `agri/sensors/<id>` | device → Fog broker `P/sensors/<id>` → Fog gateway → TLS → Cloud broker `agri/sensors/<id>` |
+| Decision | Edge decision service | Fog decision service | Cloud decision service |
+| Command | Fog broker `agri/cmd/<id>` → Edge gateway → Fog broker `P/cmd/<id>` | Fog broker `agri/cmd/<id>` → Fog gateway → Fog broker `P/cmd/<id>` | Cloud broker `agri/cmd/<id>` → TLS → Fog gateway → Fog broker `P/cmd/<id>` |
+| Confirmation | same path as a reading, topic `actuator` | same path as a reading, topic `actuator` | same path as a reading, topic `actuator` |
+| Result | Fog broker `agri/results/edge` | Fog broker `agri/results/fog` | Cloud broker `agri/results/cloud` |
+
+Each Edge decision service handles only its own devices, selected by `DEVICE_FILTER=vs-<EDGE_ID>-*`.
+
+## What crosses the WAN
+
+| PLACEMENT | Across the router |
+|---|---|
+| `edge` | Nothing from the decision path |
+| `fog` | Nothing from the decision path |
+| `cloud` | Readings, confirmations and commands |
+
+## Known limit of the edge placement
+
+There is no broker on the Edge VM, so in `edge` the Edge services talk over the Fog broker on field-net. Raw readings reach the Fog broker but do not go further. Field-net has no netem and the same delay in every placement. The thesis text should state this as a threat to validity: the edge latency includes one field-net round trip to the broker.

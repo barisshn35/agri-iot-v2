@@ -1,0 +1,35 @@
+# Message contract
+
+JSON Schema files live in `services/common/agri_common/schemas/`. `agri_common.schema` validates against them. Every service, the firmware tests and the panel use the same files.
+
+Timestamps are epoch seconds (float, UTC, millisecond resolution). Every message carries `msg_id` unless the table says otherwise. MQTT QoS is 1 for all of them.
+
+| Topic | Required fields | Optional fields |
+|---|---|---|
+| `agri/sensors/<device_id>` | `device_id, arch, ts, soil_moisture, temp_c, humidity, source, msg_id` | `soil_moisture_30, soil_temp_c, pressure_hpa, lux, rain` |
+| `agri/actuator/<device_id>` | `device_id, arch, ts, action, reason, decision_ms, msg_id` | |
+| `agri/anomaly/<device_id>` | `device_id, arch, ts, score, is_anomaly, msg_id` | |
+| `agri/power/<device_id>` | `device_id, ts, arch, tls, current_ma, voltage_v, power_mw, msg_id` | |
+| `agri/status/<node>` | `node, ts, wan_state, queue_len` | heartbeat: `uptime_s, buffer_len, wifi_rssi`; nodewatch: `event, target` |
+| `agri/results/<arch>` | `msg_id, arch, profile, devices, t_sensor, t_decision, t_actuator` | |
+| `agri/cmd/<device_id>` | `action, ts, msg_id` | |
+
+Value sets: `arch` is `edge`, `fog` or `cloud`. `source` is `esp32` or `virtual`. `action` is `open` or `close`. `wan_state` is `up` or `down`. `event` is `node_lost` or `node_back`. `tls` is a boolean.
+
+## Command, confirmation and result
+
+1. The decision service evaluates a reading from `agri/sensors/<device_id>`. A state change produces `agri/cmd/<device_id>`. Its `msg_id` is the `msg_id` of the reading that caused it, so one reading maps to one result record.
+2. The device acts and publishes `agri/actuator/<device_id>`. There is no separate acknowledgement topic: this message is the confirmation. It repeats the command `msg_id`, and its `ts` is `t_actuator`.
+3. The decision service matches the confirmation by `device_id`, `action` and `msg_id`, then publishes `agri/results/<arch>` with `t_sensor` (reading `ts`), `t_decision` (when the rule finished) and `t_actuator`.
+4. Without a confirmation before `ACK_TIMEOUT_S`, the service increments `decision_ack_timeouts_total` and publishes no result.
+
+## Raw prefix
+
+With a gateway, devices never publish to `agri/...`. They use a raw prefix:
+
+| Installation | Prefix |
+|---|---|
+| Virtual testbed | `raw/agri/<EDGE_ID>`, one per Edge VM |
+| Field hub | `raw/agri` |
+
+Below the prefix the shape is the same: `<prefix>/sensors/<device_id>`, `<prefix>/actuator/<device_id>`, `<prefix>/power/<device_id>`, `<prefix>/status/<node>`, and for the downlink `<prefix>/cmd/<device_id>`. The gateway validates, rewrites to `agri/...` and routes according to `docs/placement.md`. Commands travel the other way.

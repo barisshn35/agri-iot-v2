@@ -1,0 +1,60 @@
+# Architecture
+
+The thesis has one axis: edge, fog and cloud computing compared. The same application, a threshold irrigation rule plus Isolation Forest anomaly detection, runs from one code base at the three tiers. Only the decision location changes. A component belongs here only when its result changes with the architecture.
+
+```mermaid
+flowchart LR
+    S["Virtual sensors"] --> F["Fog VM: Mosquitto, gateway, decision"]
+    E["Edge VMs: gateway, decision"] --- F
+    F -- "wan-a, netem" --> R["Router VM"]
+    R -- "wan-b, netem, TLS 8883" --> C["Cloud VM: Mosquitto, decision"]
+    M["Monitoring VM: panel, Prometheus, orchestrator"] -. mgmt-net .- E
+    M -. mgmt-net .- F
+    M -. mgmt-net .- C
+    M -. mgmt-net .- R
+    N["ESP32 N1 and N2"] --> H["Hub laptop: Fog stack"]
+    H -- "NSX DNAT 8883, TLS" --> C
+```
+
+## Research questions and output groups
+
+| Group | Question |
+|---|---|
+| `rq1_performance` | Decision latency (p50, p95, p99) and scalability under rural network conditions and growing device counts |
+| `rq2_resilience` | Decision continuity and data loss when cloud, fog or a sensor node fails; effect of store-and-forward |
+| `rq3_cost_security` | Traffic, resource and energy use; anomaly trade-off; data leaving the field, attack surface, TLS cost |
+
+## Names
+
+This table is the single definition of names not fixed elsewhere. Use them unchanged.
+
+| Kind | Names |
+|---|---|
+| Python packages | `agri_common` (`services/common`), `sfqueue`, `decision`, `gateway`, `vsensors`, `nodewatch`, `agri_infra` (`infra`), `app` (`monitor`), `agri_exp` (`experiments`), `analysis` |
+| Extra test package | `services/integration`: end-to-end tests across the services with the fake broker from `agri_common.testing` |
+| Compose services | `vsensors`, `gateway`, `decision`, `nodewatch`, `mosquitto`, `cadvisor`, `mosquitto-exporter` |
+| Images | `agri-iot/<service>:<version>` |
+| Shared variables | `PLACEMENT`, `EDGE_ID`, `NODE_ID`, `NET_PROFILE`, `MQTT_HOST`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PASSWORD`, `MQTT_TLS`, `MQTT_CA_FILE`, `UPSTREAM_MQTT_HOST`, `UPSTREAM_MQTT_PORT`, `UPSTREAM_MQTT_USER`, `UPSTREAM_MQTT_PASSWORD`, `DEVICE_FILTER`, `MGMT_IP`, `METRICS_PORT`, `DECISION_STORE_AND_FORWARD`, `GATEWAY_PUBLISHER`, `ANOMALY_RATE`, `ACK_TIMEOUT_S` |
+| Device ids | Virtual: `vs-<EDGE_ID>-<nnnn>`; field: `n1`, `n2` |
+| Metrics ports | decision 9108, vsensors 9109, gateway 9110, cAdvisor 9111, node_exporter 9100, mosquitto-exporter 9234, nodewatch 9112 |
+| Queue metrics | `sf_queue_length`, `sf_dropped_messages_total`, `sf_drain_seconds`, `sf_store_enabled` |
+| Gateway metric | `gw_info{placement,publisher}` |
+| Decision metrics | `decision_ack_timeouts_total`, `decision_info{placement,store_and_forward}` |
+| Router metrics | `agri_wan_tx_bytes_total{iface}`, `agri_wan_rx_bytes_total{iface}` |
+| Run status | `ok`, `invalid`, `incomplete`, `failed`, `interrupted` |
+| Status node names | `router`, `fieldfog`, `hub`, `n1`, `n2`, `nodewatch` |
+
+## Source layout
+
+| Folder | Content |
+|---|---|
+| `services/` | Application services and the shared package |
+| `broker/` | Mosquitto configurations, ACL, certificate and user scripts |
+| `infra/` | VM template, netplan, inventory, firewall, chrony, compose, WireGuard |
+| `router/` | netem profiles, outages, counters |
+| `monitor/` | Panel and Prometheus configuration |
+| `field/` | Hub preparation and fault injection |
+| `firmware/` | ESP32 firmware |
+| `experiments/` | Orchestrator and matrices |
+| `analysis/` | Statistics, tables, figures |
+| `tools/` | Test runner and comment check |

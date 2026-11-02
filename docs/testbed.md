@@ -1,0 +1,42 @@
+# Virtual testbed (vCloud Director vApp "agri-iot")
+
+| VM | vCPU / RAM / disk | mgmt-net | Experiment network | Routes |
+|---|---|---|---|---|
+| access | 1 / 1 GB / 20 GB | 10.20.0.5 | – | – |
+| monitoring | 2 / 4 GB / 40 GB | 10.20.0.10 | – | – |
+| cloud | 4 / 8 GB / 40 GB | 10.20.0.11 | wan-b 10.10.3.1 | 10.10.2.0/24 and 10.10.1.0/24 via 10.10.3.254 |
+| fog | 2 / 4 GB / 30 GB | 10.20.0.12 | field-net 10.10.1.1, wan-a 10.10.2.1 | 10.10.3.0/24 via 10.10.2.254 |
+| router | 1 / 1 GB / 20 GB | 10.20.0.13 | wan-a 10.10.2.254, wan-b 10.10.3.254 | ip_forward=1 |
+| edge*k* | 1 / 1 GB / 20 GB | 10.20.0.(20+k) | field-net 10.10.1.(10+k) | – |
+
+Two Edge VMs at the start. `infra/inventory.yml` and `infra/edge-new.sh` add more; no code assumes a fixed number. Total quota for N Edge VMs, access VM included: vCPU 10+N, RAM 18+N GB, disk 150+20N GB.
+
+## Networks
+
+mgmt-net is 10.20.0.0/24 with gateway 10.20.0.1 (NSX-T Edge Gateway). SSH, NTP, Prometheus and updates use it. Experiment networks have no gateway, only persistent netplan routes. Fog does not forward IP. Edge VMs reach the cloud only through the Fog broker. Interface names are not fixed in code (typical: ens192 mgmt, ens224, ens256).
+
+## Common VM setup
+
+Ubuntu Server 24.04 LTS from one template, with Docker and the compose plugin, chrony client (server 10.20.0.10), node_exporter with the textfile collector, ufw, and key-only SSH. Monitoring is the chrony server (`allow 10.20.0.0/24`), target offset below 1 ms. The decision container on an Edge VM is limited to 0.25 CPU and 256 MB.
+
+## NSX-T, managed by hand
+
+| Rule | Target | Note |
+|---|---|---|
+| SNAT | mgmt-net | outbound updates |
+| DNAT 443 | monitoring | panel |
+| DNAT 8883 | 10.20.0.11:8883 | no source restriction because the hub address can change; protected by TLS, user and password, ACL, connection limit |
+| DNAT UDP 51820 | access | WireGuard |
+
+NSX-T has no SSL VPN here, so management access uses WireGuard on the access VM (VPN 10.30.0.0/24, clients NATed into mgmt-net). Only management traffic uses it; the hub MQTT traffic does not. The setup script does not depend on the role, so it can run on Monitoring when the quota is short (`access_host` in `inventory.yml`). Keys are generated on each client; the server receives public keys only.
+
+## Network profiles
+
+| Profile | Delay | Jitter | Loss | Rate |
+|---|---|---|---|---|
+| `good` | 10 ms | ±2 ms | – | – |
+| `rural` | 60 ms | ±15 ms normal | 1 % | 2 Mbit/s |
+| `poor` (alias `bad`) | 150 ms | ±40 ms normal | 5 % | 512 kbit/s |
+| `clear` | – | – | – | – |
+
+netem is applied on both router exits, so RTT is about twice the one-way delay. Outages act on wan-b for 30 s, 2 min or 10 min, publish `agri/status/router`, and the link is always restored on signals.
