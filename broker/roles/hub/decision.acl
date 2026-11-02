@@ -1,0 +1,6 @@
+topic read agri/sensors/+
+topic read agri/actuator/+
+topic write agri/cmd/+
+topic write agri/anomaly/+
+topic write agri/results/fog
+topic write agri/status/@USER@

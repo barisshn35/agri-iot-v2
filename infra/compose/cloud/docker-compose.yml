@@ -1,0 +1,155 @@
+name: agri-cloud
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: "${LOG_MAX_FILE:-3}"
+
+x-ca: &ca
+  type: bind
+  source: ../../../broker/cloud/secrets/certs/ca.crt
+  target: /certs/ca.crt
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0.20
+    user: "1883:1883"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 60s
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    ports:
+      - "${WAN_B_IP:-10.10.3.1}:8883:8883"
+      - "${MGMT_IP:-127.0.0.1}:8883:8883"
+    volumes:
+      - ../../../broker/cloud:/mosquitto/config:ro
+      - mosquitto-data:/mosquitto/data
+    networks: [agri]
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8883"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  decision:
+    profiles: [decision]
+    image: agri-iot/decision:${AGRI_VERSION:-0.1.0}
+    build:
+      context: ../../../services
+      dockerfile: decision/Dockerfile
+    user: "10001:10001"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    stop_grace_period: 20s
+    mem_limit: ${DECISION_MEM_LIMIT:-2g}
+    depends_on:
+      mosquitto: {condition: service_healthy}
+    ports:
+      - "${MGMT_IP:-127.0.0.1}:9108:9108"
+    environment:
+      PLACEMENT: ${PLACEMENT:?run switch-placement.sh}
+      NODE_ID: ${NODE_ID:-cloud}
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "8883"
+      MQTT_TLS: "on"
+      MQTT_CA_FILE: /certs/ca.crt
+      MQTT_USER: ${DECISION_MQTT_USER:-decision-cloud}
+      MQTT_PASSWORD: ${DECISION_MQTT_PASSWORD:-}
+      NET_PROFILE: ${NET_PROFILE:-clear}
+      EXPERIMENT_DEVICES: ${EXPERIMENT_DEVICES:-0}
+      ACK_TIMEOUT_S: ${ACK_TIMEOUT_S:-30}
+      DECISION_STORE_AND_FORWARD: ${DECISION_STORE_AND_FORWARD:-on}
+      SF_MAX_MESSAGES: ${SF_MAX_MESSAGES:-660000}
+      METRICS_PORT: "9108"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - decision-data:/data
+      - *ca
+    networks: [agri]
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9108/metrics', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  mosquitto-exporter:
+    profiles: [metrics]
+    image: sapcc/mosquitto-exporter:0.8.0
+    user: "65534:65534"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.1
+    mem_limit: 64m
+    depends_on:
+      mosquitto: {condition: service_healthy}
+    ports:
+      - "${MGMT_IP:-127.0.0.1}:9234:9234"
+    environment:
+      BROKER_ENDPOINT: ssl://mosquitto:8883
+      BIND_ADDRESS: 0.0.0.0:9234
+      SSL_CERT_FILE: /certs/ca.crt
+      MQTT_USER: ${EXPORTER_MQTT_USER:-exporter}
+      MQTT_PASS: ${EXPORTER_MQTT_PASSWORD:-}
+    volumes:
+      - *ca
+    networks: [agri]
+    logging: *logging
+    healthcheck:
+      disable: true
+
+  cadvisor:
+    profiles: [metrics]
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    restart: unless-stopped
+    command:
+      - --port=8080
+      - --docker_only=true
+      - --housekeeping_interval=10s
+      - --storage_duration=1m0s
+      - --store_container_labels=false
+      - --enable_metrics=cpu,memory
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.2
+    mem_limit: 128m
+    ports:
+      - "${MGMT_IP:-127.0.0.1}:9111:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks: [agri]
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+networks:
+  agri:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.3.0/24
+
+volumes:
+  mosquitto-data:
+  decision-data:

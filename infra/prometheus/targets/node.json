@@ -1,0 +1,65 @@
+[
+  {
+    "targets": [
+      "10.20.0.5:9100"
+    ],
+    "labels": {
+      "vm": "access",
+      "role": "access"
+    }
+  },
+  {
+    "targets": [
+      "10.20.0.10:9100"
+    ],
+    "labels": {
+      "vm": "monitoring",
+      "role": "monitoring"
+    }
+  },
+  {
+    "targets": [
+      "10.20.0.13:9100"
+    ],
+    "labels": {
+      "vm": "router",
+      "role": "router"
+    }
+  },
+  {
+    "targets": [
+      "10.20.0.12:9100"
+    ],
+    "labels": {
+      "vm": "fog",
+      "role": "fog"
+    }
+  },
+  {
+    "targets": [
+      "10.20.0.11:9100"
+    ],
+    "labels": {
+      "vm": "cloud",
+      "role": "cloud"
+    }
+  },
+  {
+    "targets": [
+      "10.20.0.21:9100"
+    ],
+    "labels": {
+      "vm": "edge1",
+      "role": "edge"
+    }
+  },
+  {
+    "targets": [
+      "10.20.0.22:9100"
+    ],
+    "labels": {
+      "vm": "edge2",
+      "role": "edge"
+    }
+  }
+]

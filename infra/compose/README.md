@@ -1,0 +1,129 @@
+# infra/compose
+
+One Docker Compose stack per VM: `edge`, `fog`, `cloud`, `hub`. `placement.tsv` decides which services run. No file assumes a number of Edge VMs: each Edge VM takes its identity from `/etc/agri-iot/edge.env`, written by `infra/edge-new.sh <k> --apply`.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `<vm>/docker-compose.yml` | The stack, project name `agri-<vm>` |
+| `<vm>/.env.example` | Copy to `<vm>/.env` on the VM and fill in the passwords |
+| `<vm>/placement.env` | Written by `switch-placement.sh`, ignored by git |
+| `placement.tsv` | `placement`, `vm`, space separated services. No comments, no header. Rows for `edge`, `fog`, `cloud` follow `docs/placement.md`; `hub` rows are the Fog stack plus `nodewatch`. Metrics services are not listed |
+| `compose.sh` | `docker compose` with the right files, env files and profiles |
+| `switch-placement.sh` | Applies a placement on one VM |
+| `Makefile` | `make up|down|logs|ps|metrics-up VM=edge|fog|cloud|hub`, also `config`, `build`. `S=<service>` limits `logs` |
+
+Env files, later wins: `/etc/agri-iot/edge.env` (Edge only), `<vm>/.env`, `<vm>/placement.env`. Shell variables win over all of them.
+
+## Network
+
+Every service is on the defined bridge network `agri` of its stack. There is no host networking, so the old assumptions change:
+
+| What | How |
+|---|---|
+| Fog broker addresses | Published: `10.10.1.1:1883`, `127.0.0.1:1883`, `10.20.0.12:1884`. Inside the container Mosquitto listens on all addresses of the container |
+| Fog gateway and decision | `MQTT_HOST=mosquitto`, port 1883. `127.0.0.1` inside a container is the container itself |
+| Fog gateway upstream | `10.10.3.1:8883`, leaves through Docker NAT, then wan-a and the static route via the router |
+| Cloud decision and exporter | `mosquitto:8883` with TLS. The certificate lists the name `mosquitto` |
+| Edge services | `10.10.1.1:1883`, leave through Docker NAT over field-net. There is no broker on the VM |
+| Metrics | Published on `MGMT_IP` only, for Prometheus on the Monitoring VM |
+| Published ports and ufw | A published port bypasses ufw. `infra/firewall-role.sh` writes the DOCKER-USER block |
+
+Consequences to keep in mind:
+
+- The addresses must exist when Docker starts a container, so apply netplan before the first `up`.
+- Docker sets `net.ipv4.ip_forward=1` on every VM with Docker, including Fog. Fog still does not route between its networks, because Docker sets the FORWARD policy to DROP and ufw has `deny routed`. `verify.sh` checks `isolation:edge-/->cloud` and `isolation:cloud-/->field`.
+- Bridge networking adds Docker NAT to the measured path, the same in all three placements. The thesis should state this as a threat to validity.
+
+## Metrics profile
+
+`metrics` holds `cadvisor` on every stack and `mosquitto-exporter` on `fog`, `cloud`, `hub`. Edge has no broker, so no exporter.
+
+| Service | Host port | Limits |
+|---|---|---|
+| `cadvisor` | `${MGMT_IP:-127.0.0.1}:9111`, container 8080 | Edge 0.1 CPU, 96 MB. Fog, Cloud, Hub 0.2 CPU, 128 MB. Housekeeping 10 s, `--enable_metrics=cpu,memory` |
+| `mosquitto-exporter` | `${MGMT_IP:-127.0.0.1}:9234` | 0.1 CPU, 64 MB. User `exporter`. Cloud uses `ssl://mosquitto:8883` with `SSL_CERT_FILE` |
+
+Exceptions to the common rules, both unavoidable:
+
+- `cadvisor` runs as root, because it reads `/var/lib/docker` and cgroups. Its mounts are read-only and its port reaches only the Monitoring VM.
+- `mosquitto-exporter` has `healthcheck: disable`, because the image has no shell. Prometheus `up{job="mosquitto-exporter"}` is its check.
+
+## Limits and restart
+
+| Service | Limit | Restart |
+|---|---|---|
+| `decision` on Edge | 0.25 CPU, 256 MB, fixed | `unless-stopped` |
+| `decision` on Fog, Hub, Cloud | 1 GB, 1 GB, 2 GB memory, no CPU limit | `unless-stopped` |
+| `gateway` | Edge 256 MB, Fog and Hub 512 MB | `unless-stopped` |
+| `vsensors` | 256 MB | `on-failure:3`: a clean end with `DURATION_S` must not start the fleet again, because a start truncates `labels.csv` |
+| `mosquitto` | none | `unless-stopped`, 60 s stop grace so a large queue can be saved |
+
+`vsensors` has a 30 s stop grace so SIGTERM can flush `labels.csv`.
+
+Container names are `agri-<vm>-<service>-1`, the `name` label in cAdvisor metrics.
+
+## switch-placement.sh
+
+```
+bash switch-placement.sh <edge|fog|cloud> [--vm edge|fog|cloud|hub] [--net-profile good|rural|poor|bad|clear]
+     [--gateway-publisher auto|sf_queue|direct] [--store-and-forward on|off] [--set KEY=VALUE]...
+     [--metrics] [--no-fleet] [--reset-state] [--no-up] [--wait] [--dry-run]
+```
+
+| Option | Effect |
+|---|---|
+| `--vm` | VM role. Default: `AGRI_VM`, else the host name (`edge<k>`, `fog`, `cloud`, `hub`) |
+| `--net-profile` | `NET_PROFILE`, the `profile` label in results |
+| `--gateway-publisher`, `--store-and-forward` | `GATEWAY_PUBLISHER`, `DECISION_STORE_AND_FORWARD`. "Without store-and-forward" means `direct` and `off` together |
+| `--set KEY=VALUE` | Run parameters kept in `placement.env`. Allowed: `NET_PROFILE EXPERIMENT_DEVICES DEVICES SENSOR_INTERVAL_S VSENSORS_MODE SEED DURATION_S RUN_ID TIME_SCALE SIM_START_HOUR JITTER RATE_SKEW ANOMALY_RATE ACK_DELAY_MS ACK_TIMEOUT_S GATEWAY_PUBLISHER DECISION_STORE_AND_FORWARD SF_MAX_MESSAGES SCAN_STATION SCAN_START SCAN_END REPLAY_DEVICE LOG_LEVEL` |
+| `--metrics` | Adds the `metrics` profile |
+| `--no-fleet` | Does not start `vsensors`, and stops it if it runs |
+| `--reset-state` | Stops the whole stack and removes its volumes: `mosquitto-data` (broker sessions and queues), `gateway-data`, `decision-data` (`/data` queues). On Edge it also deletes `labels.csv`. Datasets next to it stay |
+| `--no-up` | Stops after the writes and removals, starts nothing |
+| `--wait` | `up --wait --wait-timeout 120` |
+| `--dry-run` | Prints the plan, writes nothing |
+
+Exit code 2 means bad arguments or no table row. Docker errors pass through. `placement.env` is replaced on every call, so pass all parameters each time.
+
+### How the orchestrator calls it
+
+Call with `bash`, in `infra/compose` on each VM, over SSH:
+
+```
+for vm in <edge VMs> fog cloud:   bash switch-placement.sh <P> --vm <role> --reset-state --no-up
+for vm in cloud fog <edge VMs>:   bash switch-placement.sh <P> --vm <role> --metrics --no-fleet --net-profile <profile> \
+                                       --gateway-publisher <pub> --store-and-forward <on|off> \
+                                       --set EXPERIMENT_DEVICES=<n> --set DEVICES=<per edge> --set RUN_ID=<id> --set SEED=<seed> \
+                                       --set ANOMALY_RATE=<rate> --set SENSOR_INTERVAL_S=<s> --wait
+on each Edge VM, start fleet:     bash compose.sh --vm edge up -d vsensors
+on each Edge VM, stop fleet:      bash compose.sh --vm edge stop vsensors
+after the stop, read:             /var/lib/agri-iot/vsensors/labels.csv
+at the end:                       AGRI_ALL_PROFILES=1 bash compose.sh --vm <role> stop
+```
+
+The reset needs two passes. A single pass would let clients still running on another VM reconnect and create a session right after the broker was cleaned. Stop clients first (Edge), brokers last, then start in the reverse order.
+
+`--wait` covers the services the placement starts on that VM, with their healthchecks. `mosquitto-exporter` has none, so it counts as started.
+
+## Paths on the VMs
+
+| What | Path |
+|---|---|
+| `labels.csv` | Each Edge VM: `/var/lib/agri-iot/vsensors/labels.csv`, `/data/labels.csv` in the container. Readable by the SSH user, mode 0644. Deleting needs `--reset-state`, because uid 10001 owns it |
+| Datasets | `/var/lib/agri-iot/vsensors/scan.csv`, `esp32.csv` |
+| Edge identity | `/etc/agri-iot/edge.env` |
+| Broker config and secrets | `broker/<tier>/`, `broker/<tier>/secrets/` in the checkout |
+
+Fog and Cloud do not write `labels.csv`. `prepare.sh` creates the directory on all VMs, owned by uid 10001.
+
+## Validation without Docker
+
+`tests/test_compose_files.py` interpolates each file with its `.env.example` and checks the rules above. CI runs:
+
+```
+docker compose --env-file infra/compose/<vm>/.env.example -f infra/compose/<vm>/docker-compose.yml --profile metrics config --quiet
+```
+
+`services/nodewatch` arrives in M7. The hub stack names its image and Dockerfile already; its environment needs a review then.

@@ -1,0 +1,9 @@
+[Interface]
+PrivateKey =
+Address =
+
+[Peer]
+PublicKey =
+Endpoint =
+AllowedIPs = 10.20.0.0/24, 10.30.0.0/24
+PersistentKeepalive = 25

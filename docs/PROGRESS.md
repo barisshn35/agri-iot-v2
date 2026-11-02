@@ -8,7 +8,71 @@ Tests: `tools` package.
 
 Known gaps: Docker, PlatformIO, make and shellcheck are not installed on the development machine, so those checks run only in CI.
 
-Next: M1 core services.
+## M1 Core services
+
+Done: `services/common`, `sfqueue`, `decision`, `gateway`, `vsensors`, `integration`, three Dockerfiles.
+
+Tests (Windows, Python 3.12): common 98, sfqueue 29, decision 51, gateway 47, vsensors 60, integration 62, all passed, 0 skipped.
+
+Not run: Docker builds, a real Mosquitto, TLS, persistent sessions on a real broker.
+
+Corrected from the old code:
+- Readings were deduplicated by `ts` and rejected when stale, so replayed readings were lost. Now `msg_id` is used and there is no age limit.
+- Hold time now uses reading timestamps.
+- Clean MQTT sessions lost commands during outages. Sessions are now persistent.
+- paho buffered while disconnected, which undermined store-and-forward off.
+- The gateway added fields and dropped optional ones.
+- Sensors published at QoS 0.
+- Labels were written for readings that were never published.
+- Temperature ranges disagreed between services.
+- `ts` is now floored, not rounded.
+
+Removed from the old code: forward and idle roles, self acknowledgement, base model, rule and anomaly environment overrides, `live_first`, other drop policies, WAN status topic, fleet resize.
+
+Choices to review: `GATEWAY_PUBLISHER=auto` always means `sf_queue`; an acknowledgement timeout restores the valve state so the command is issued again; `ACK_TIMEOUT_S` defaults to 30.
+
+Known gap: on 0.25 CPU, anomaly scoring can drop readings. They are counted in `decision_anomaly_dropped_total`, so the analysis must report this counter.
+
+## M2 Broker and infrastructure
+
+Done: `broker/` (fog, cloud, hub configurations, ACL roles, certificate and user scripts), `infra/` (template, netplan, inventory, firewall, chrony, verify, edge-new, WireGuard, Prometheus targets, four compose folders, placement switch).
+
+Tests: broker and infra pass on Windows; 4 `docker compose config` tests skip without Docker and run in CI.
+
+Not run: Docker, a real Mosquitto (ACLs are tested on a model), ufw and iptables, make, WireGuard. The `SSL_CERT_FILE` trust of the Cloud exporter is untested.
+
+Corrected from the old code: Cloud route to field-net added; `max_queued_bytes` raised because 64 MB would cut the queue; `SF_MAX_MESSAGES` set to 660000; ACLs narrowed from `agri/#`; `max_connections` moved under each listener; vsensors restart is `on-failure:3` because a restart truncates labels; SSH no longer open to any source.
+
+Choices to review:
+- The orchestrator jumps through the access VM for SSH, so the specification rule holds on every other VM.
+- DOCKER-USER also covers 1884, 9108, 9109, 9110, 9234, because published ports bypass ufw.
+- The `monitor` role cannot read `agri/cmd/+` (least privilege), so the panel shows no command count. `agri/actuator` and `agri/results` carry the outcome.
+
+Known gaps: cAdvisor runs as root; mosquitto-exporter has no healthcheck because its image has no shell. Docker NAT on published broker ports adds a small delay that the thesis text should mention as a threat to validity.
+
+## M3 Router
+
+Done: `router/` with setup, boot, profiles, outage, counters, validation.
+
+Tests: router 141 passed with fake `tc`, `nft`, `ip`, `mosquitto_pub`.
+
+Not run: real `tc`, `nft`, `ip`, `mosquitto_pub`, Linux. netem syntax was checked only against a fake written from tc-netem(8), so `validate-profiles.sh` must pass on the real router before any campaign.
+
+Corrected from the old code: a publish before the sleep extended the outage by up to 10 s; a signal during restore could leave the link down; SIGPIPE could kill the script mid-outage; extra payload fields broke the status schema; the password moved off argv; a stale marker blocked outages; a Docker-only forwarding rule became `iptables FORWARD`. `capture.sh` was dropped because no table used its output.
+
+Known gaps: SIGKILL leaves the link down until the next run or reboot. netem keeps its default 1000-packet queue, which can add about 23 s of delay at 512 kbit/s under overload. Scale runs on `poor` will show this, and the thesis text should mention it.
+
+## M4 Monitoring panel
+
+Done: FastAPI backend, React frontend, Nginx, Prometheus configuration.
+
+Tests: monitor 255 passed. `npm ci`, `npm run lint`, `npm run build` pass on Node 24.
+
+Not run: Docker build, Nginx, a real Mosquitto, Node 22 (CI covers it).
+
+Corrected from the old code: deduplication by `msg_id` instead of `ts`; the one-hour latency rejection removed because it would drop replayed results; invalid flags stop startup so plaintext is never a silent fallback; CSV export uses its own connection. HTTP ingest and `INGEST_TOKEN` removed because they bypassed login.
+
+Known gaps: the panel uses clean sessions, so it misses messages while down. Hub-only data in field edge and fog modes does not reach the panel.
 
 ## Decisions and corrections
 

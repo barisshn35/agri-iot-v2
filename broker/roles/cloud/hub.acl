@@ -1,0 +1,14 @@
+topic write agri/sensors/n1
+topic write agri/sensors/n2
+topic write agri/actuator/n1
+topic write agri/actuator/n2
+topic write agri/power/n1
+topic write agri/power/n2
+topic write agri/status/n1
+topic write agri/status/n2
+topic write agri/status/hub
+topic write agri/status/fieldfog
+topic write agri/status/nodewatch
+topic write agri/status/gateway-hub
+topic read agri/cmd/n1
+topic read agri/cmd/n2

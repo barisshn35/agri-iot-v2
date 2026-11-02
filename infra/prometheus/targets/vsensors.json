@@ -1,0 +1,20 @@
+[
+  {
+    "targets": [
+      "10.20.0.21:9109"
+    ],
+    "labels": {
+      "vm": "edge1",
+      "role": "edge"
+    }
+  },
+  {
+    "targets": [
+      "10.20.0.22:9109"
+    ],
+    "labels": {
+      "vm": "edge2",
+      "role": "edge"
+    }
+  }
+]

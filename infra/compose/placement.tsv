@@ -1,0 +1,12 @@
+edge	edge	vsensors gateway decision
+edge	fog	mosquitto
+edge	cloud	mosquitto
+edge	hub	mosquitto gateway nodewatch
+fog	edge	vsensors
+fog	fog	mosquitto gateway decision
+fog	cloud	mosquitto
+fog	hub	mosquitto gateway decision nodewatch
+cloud	edge	vsensors
+cloud	fog	mosquitto gateway
+cloud	cloud	mosquitto decision
+cloud	hub	mosquitto gateway nodewatch

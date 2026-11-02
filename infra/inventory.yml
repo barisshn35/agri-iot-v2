@@ -1,0 +1,71 @@
+networks:
+  field:
+    cidr: 10.10.1.0/24
+  wan_a:
+    cidr: 10.10.2.0/24
+  wan_b:
+    cidr: 10.10.3.0/24
+  mgmt:
+    cidr: 10.20.0.0/24
+    gateway: 10.20.0.1
+    dns: [1.1.1.1, 8.8.8.8]
+  vpn:
+    cidr: 10.30.0.0/24
+
+addresses:
+  fog: {field: 1, wan_a: 1}
+  router: {wan_a: 254, wan_b: 254}
+  cloud: {wan_b: 1}
+
+interfaces:
+  access: {mgmt: ens192}
+  monitoring: {mgmt: ens192}
+  cloud: {mgmt: ens192, wan_b: ens224}
+  fog: {mgmt: ens192, field: ens224, wan_a: ens256}
+  router: {mgmt: ens192, wan_a: ens224, wan_b: ens256}
+  edge: {mgmt: ens192, field: ens224}
+
+edges:
+  count: 2
+  mgmt_base: 20
+  field_base: 10
+
+vms:
+  - {name: access, role: access, mgmt_ip: 10.20.0.5}
+  - {name: monitoring, role: monitoring, mgmt_ip: 10.20.0.10}
+  - {name: cloud, role: cloud, mgmt_ip: 10.20.0.11}
+  - {name: fog, role: fog, mgmt_ip: 10.20.0.12}
+  - {name: router, role: router, mgmt_ip: 10.20.0.13}
+
+access_host: access
+wireguard_port: 51820
+ntp_server: monitoring
+monitor_docker_cidr: 172.28.0.0/24
+
+field_hub:
+  name: hub
+  nodewatch_address: null
+
+metrics_ports:
+  node: 9100
+  cadvisor: 9111
+  mosquitto-exporter: 9234
+  decision: 9108
+  gateway: 9110
+  vsensors: 9109
+  nodewatch: 9112
+
+fog_monitor_listener_port: 1884
+
+published_mgmt_ports:
+  edge: [9108, 9109, 9110, 9111]
+  fog: [1884, 9108, 9110, 9111, 9234]
+  cloud: [9108, 9111, 9234]
+
+sizing:
+  access: {vcpu: 1, ram_gb: 1, disk_gb: 20}
+  monitoring: {vcpu: 2, ram_gb: 4, disk_gb: 40}
+  cloud: {vcpu: 4, ram_gb: 8, disk_gb: 40}
+  fog: {vcpu: 2, ram_gb: 4, disk_gb: 30}
+  router: {vcpu: 1, ram_gb: 1, disk_gb: 20}
+  edge: {vcpu: 1, ram_gb: 1, disk_gb: 20}
