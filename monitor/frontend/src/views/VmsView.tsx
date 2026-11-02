@@ -1,0 +1,227 @@
+import { useCallback, useMemo, useState } from "react";
+import { useI18n } from "../i18n";
+import { fmtNum, fmtPct, fmtRate } from "../lib/format";
+import { seriesVar } from "../lib/theme";
+import { useApi, useTime } from "../lib/time";
+import { rangeLabel } from "../lib/labels";
+import { prefs } from "../lib/prefs";
+import { TimeChart, type ChartSeries, type Point } from "../components/TimeChart";
+import { Legend, StepNote, swatches, useChartWidth } from "../components/ChartParts";
+import { EmptyState, ErrorState, Meter, Mono, Panel, Segmented, Skeleton, StatusBadge } from "../components/ui";
+
+interface VmRow { vm: string; up: boolean; cpu: number | null; ram: number | null; net_tx: number | null; net_rx: number | null }
+interface JobRow { job: string; up: number; total: number }
+interface SeriesResp { step: number; rate_window: number; start: number; end: number; series: { name: string; points: Point[] }[] }
+type Metric = "cpu" | "ram" | "net_tx" | "net_rx";
+const METRICS: Metric[] = ["cpu", "ram", "net_tx", "net_rx"];
+const METRIC_KEY: Record<Metric, string> = { cpu: "vm.cpu", ram: "vm.ram", net_tx: "vm.net_tx", net_rx: "vm.net_rx" };
+const METRIC_LONG: Record<Metric, string> = {
+  cpu: "vm.cpu_long", ram: "vm.ram_long", net_tx: "vm.net_tx_long", net_rx: "vm.net_rx_long",
+};
+
+export function VmsView() {
+  const { t, locale } = useI18n();
+  const { range } = useTime();
+  const status = useApi<{ vms: VmRow[] }>("/api/vms");
+  const [metric, setMetricState] = useState<Metric>(() => {
+    const m = prefs.get("vmMetric");
+    return (METRICS as string[]).includes(m ?? "") ? (m as Metric) : "cpu";
+  });
+  const setMetric = (m: Metric) => {
+    setMetricState(m);
+    prefs.set("vmMetric", m);
+  };
+  const [chartRef, width] = useChartWidth();
+  const series = useApi<SeriesResp>("/api/vm/series", { metric, range, points: width });
+  const targets = useApi<{ jobs: JobRow[] }>("/api/targets");
+
+  const vmNames = useMemo(() => {
+    const names = new Set<string>();
+    status.data?.vms.forEach((v) => names.add(v.vm));
+    series.data?.series.forEach((s) => names.add(s.name));
+    return Array.from(names).sort();
+  }, [status.data, series.data]);
+
+  const isPct = metric === "cpu" || metric === "ram";
+  const yFormat = useCallback(
+    (v: number) => (isPct ? fmtPct(locale, v, 0) : fmtRate(locale, t, v)),
+    [isPct, locale, t],
+  );
+  const chartSeries: ChartSeries[] = useMemo(
+    () =>
+      (series.data?.series ?? []).map((s) => ({
+        id: s.name,
+        label: s.name,
+        colorVar: seriesVar(vmNames.indexOf(s.name)),
+        points: s.points,
+      })),
+    [series.data, vmNames],
+  );
+
+  return (
+    <div className="space-y-5">
+      <Panel title={t("vm.status_title")} meta={t("vm.status_meta")}>
+        {status.error ? (
+          <ErrorState error={status.error} onRetry={status.reload} />
+        ) : !status.data ? (
+          <Skeleton lines={5} />
+        ) : status.data.vms.length === 0 ? (
+          <EmptyState title={t("vm.empty")} hint={t("vm.empty_hint")} />
+        ) : (
+          <>
+
+            <div className="hidden md:block">
+              <table className="w-full text-sm">
+                <caption className="sr-only">{t("vm.status_title")}</caption>
+                <thead>
+                  <tr className="border-b border-line text-left text-ink-2">
+                    <th scope="col" className="py-2 pr-3 font-medium">{t("vm.name")}</th>
+                    <th scope="col" className="py-2 pr-3 font-medium">{t("vm.state")}</th>
+                    <th scope="col" className="py-2 pr-3 font-medium">{t("vm.cpu")}</th>
+                    <th scope="col" className="py-2 pr-3 font-medium">{t("vm.ram")}</th>
+                    <th scope="col" className="py-2 pr-3 text-right font-medium">{t("vm.net_tx")}</th>
+                    <th scope="col" className="py-2 text-right font-medium">{t("vm.net_rx")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {status.data.vms.map((v) => (
+                    <tr key={v.vm} className="border-b border-line last:border-0">
+                      <th scope="row" className="py-2.5 pr-3 text-left font-medium">
+                        <span className="flex items-center gap-2">
+                          {swatches.lane(seriesVar(vmNames.indexOf(v.vm)))}
+                          <Mono>{v.vm}</Mono>
+                        </span>
+                      </th>
+                      <td className="py-2.5 pr-3">
+                        <StatusBadge status={v.up ? "good" : "critical"} label={v.up ? t("vm.up") : t("vm.down")} />
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <span className="flex items-center gap-2">
+                          <Meter value={v.cpu} label={t("vm.cpu")} />
+                          <span className="num">{fmtPct(locale, v.cpu)}</span>
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <span className="flex items-center gap-2">
+                          <Meter value={v.ram} label={t("vm.ram")} />
+                          <span className="num">{fmtPct(locale, v.ram)}</span>
+                        </span>
+                      </td>
+                      <td className="num py-2.5 pr-3 text-right">{fmtRate(locale, t, v.net_tx)}</td>
+                      <td className="num py-2.5 text-right">{fmtRate(locale, t, v.net_rx)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <ul className="grid gap-3 md:hidden">
+              {status.data.vms.map((v) => (
+                <li key={v.vm} className="rounded-lg bg-surface-2 p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-2 font-medium">
+                      {swatches.lane(seriesVar(vmNames.indexOf(v.vm)))}
+                      <Mono>{v.vm}</Mono>
+                    </span>
+                    <StatusBadge status={v.up ? "good" : "critical"} label={v.up ? t("vm.up") : t("vm.down")} />
+                  </div>
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
+                    <dt className="text-ink-2">{t("vm.cpu")}</dt>
+                    <dd className="num text-right">{fmtPct(locale, v.cpu)}</dd>
+                    <dt className="text-ink-2">{t("vm.ram")}</dt>
+                    <dd className="num text-right">{fmtPct(locale, v.ram)}</dd>
+                    <dt className="text-ink-2">{t("vm.net_tx")}</dt>
+                    <dd className="num text-right">{fmtRate(locale, t, v.net_tx)}</dd>
+                    <dt className="text-ink-2">{t("vm.net_rx")}</dt>
+                    <dd className="num text-right">{fmtRate(locale, t, v.net_rx)}</dd>
+                  </dl>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </Panel>
+
+      <Panel
+        title={t("vm.chart_title")}
+        meta={
+          <>
+            {rangeLabel(t, range)}
+            {series.data && (
+              <>
+                {" · "}
+                <StepNote step={series.data.step} rateWindow={isPct && metric === "ram" ? undefined : series.data.rate_window} />
+              </>
+            )}
+          </>
+        }
+        actions={
+          <Segmented<Metric>
+            label={t("vm.metric")}
+            hideLabel
+            value={metric}
+            onChange={setMetric}
+            options={METRICS.map((m) => ({ value: m, label: t(METRIC_KEY[m]) }))}
+          />
+        }
+      >
+        <div ref={chartRef}>
+          {series.error ? (
+            <ErrorState error={series.error} onRetry={series.reload} />
+          ) : !series.data ? (
+            <Skeleton height={280} />
+          ) : (
+            <>
+              <TimeChart
+                series={chartSeries}
+                xMin={series.data.start}
+                xMax={series.data.end}
+                height={280}
+                yFormat={yFormat}
+                yMin={0}
+                yMax={isPct ? 100 : undefined}
+                ariaLabel={t("chart.aria", { title: t(METRIC_LONG[metric]), count: fmtNum(locale, chartSeries.length, 0), range: rangeLabel(t, range) })}
+              />
+              <Legend
+                label={t("chart.legend")}
+                items={chartSeries.map((s) => ({ key: s.id, label: s.label, swatch: swatches.line(s.colorVar) }))}
+              />
+            </>
+          )}
+        </div>
+      </Panel>
+
+      <Panel title={t("targets.title")} meta={t("targets.meta")}>
+        {targets.error ? (
+          <ErrorState error={targets.error} onRetry={targets.reload} />
+        ) : !targets.data ? (
+          <Skeleton lines={4} />
+        ) : targets.data.jobs.length === 0 ? (
+          <EmptyState title={t("targets.empty")} hint={t("targets.empty_hint")} />
+        ) : (
+          <table className="w-full text-sm">
+            <caption className="sr-only">{t("targets.title")}</caption>
+            <thead>
+              <tr className="border-b border-line text-left text-ink-2">
+                <th scope="col" className="py-2 pr-3 font-medium">{t("targets.job")}</th>
+                <th scope="col" className="py-2 pr-3 font-medium">{t("vm.state")}</th>
+                <th scope="col" className="py-2 text-right font-medium">{t("targets.up_total")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {targets.data.jobs.map((j) => (
+                <tr key={j.job} className="border-b border-line last:border-0">
+                  <th scope="row" className="py-2 pr-3 text-left font-medium"><Mono>{j.job}</Mono></th>
+                  <td className="py-2 pr-3">
+                    <StatusBadge status={j.up === j.total ? "good" : "critical"} label={j.up === j.total ? t("vm.up") : t("vm.down")} />
+                  </td>
+                  <td className="num py-2 text-right">{t("targets.count", { up: fmtNum(locale, j.up, 0), total: fmtNum(locale, j.total, 0) })}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
+    </div>
+  );
+}

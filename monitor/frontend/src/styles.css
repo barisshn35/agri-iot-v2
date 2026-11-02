@@ -1,0 +1,171 @@
+@import "@fontsource/fira-sans/400.css";
+@import "@fontsource/fira-sans/500.css";
+@import "@fontsource/fira-sans/600.css";
+@import "@fontsource/fira-code/400.css";
+@import "@fontsource/fira-code/500.css";
+@import "uplot/dist/uPlot.min.css";
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --ground: #f4f5f1;
+  --surface: #fcfcfb;
+  --surface-2: #eceee8;
+  --surface-3: #e2e5dd;
+  --ink: #141a16;
+  --ink-2: #4a524c;
+  --muted: #626b64;
+  --line: rgba(20, 26, 22, 0.11);
+  --line-strong: rgba(20, 26, 22, 0.22);
+  --accent: #15803d;
+  --accent-hover: #116b33;
+  --on-accent: #ffffff;
+  --accent-soft: #e3f1e6;
+  --focus: #15803d;
+
+  --good: #0ca30c;
+  --warning: #c98500;
+  --critical: #d03b3b;
+  --good-soft: #e4f3e4;
+  --warning-soft: #fbf0d6;
+  --critical-soft: #fbe6e6;
+
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
+  --s5: #e87ba4; --s6: #008300; --s7: #4a3aa7; --s8: #e34948;
+  --arch-edge: #1baf7a;
+  --arch-fog: #eb6834;
+  --arch-cloud: #2a78d6;
+
+  --chart-grid: #e1e0d9;
+  --chart-axis: #898781;
+  --band-wan: rgba(208, 59, 59, 0.10);
+  --band-wan-line: rgba(208, 59, 59, 0.55);
+  --band-tls: rgba(42, 120, 214, 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ground: #0e110f;
+    --surface: #161a17;
+    --surface-2: #1e2420;
+    --surface-3: #283029;
+    --ink: #eef2ee;
+    --ink-2: #bcc5be;
+    --muted: #9aa49c;
+    --line: rgba(255, 255, 255, 0.10);
+    --line-strong: rgba(255, 255, 255, 0.22);
+    --accent: #3fb565;
+    --accent-hover: #55c779;
+    --on-accent: #06200e;
+    --accent-soft: #19301f;
+    --focus: #6fd690;
+    --good-soft: #142a16;
+    --warning-soft: #2e2512;
+    --critical-soft: #331a1a;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+    --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
+    --arch-edge: #199e70; --arch-fog: #d95926; --arch-cloud: #3987e5;
+    --chart-grid: #2c2c2a;
+    --chart-axis: #898781;
+    --band-wan: rgba(230, 103, 103, 0.13);
+    --band-wan-line: rgba(230, 103, 103, 0.6);
+    --band-tls: rgba(57, 135, 229, 0.12);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0e110f;
+  --surface: #161a17;
+  --surface-2: #1e2420;
+  --surface-3: #283029;
+  --ink: #eef2ee;
+  --ink-2: #bcc5be;
+  --muted: #9aa49c;
+  --line: rgba(255, 255, 255, 0.10);
+  --line-strong: rgba(255, 255, 255, 0.22);
+  --accent: #3fb565;
+  --accent-hover: #55c779;
+  --on-accent: #06200e;
+  --accent-soft: #19301f;
+  --focus: #6fd690;
+  --good-soft: #142a16;
+  --warning-soft: #2e2512;
+  --critical-soft: #331a1a;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500;
+  --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
+  --arch-edge: #199e70; --arch-fog: #d95926; --arch-cloud: #3987e5;
+  --chart-grid: #2c2c2a;
+  --chart-axis: #898781;
+  --band-wan: rgba(230, 103, 103, 0.13);
+  --band-wan-line: rgba(230, 103, 103, 0.6);
+  --band-tls: rgba(57, 135, 229, 0.12);
+}
+
+@theme inline {
+  --font-sans: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Fira Code", ui-monospace, "Cascadia Mono", monospace;
+  --color-ground: var(--ground);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-good: var(--good);
+  --color-warning: var(--warning);
+  --color-critical: var(--critical);
+  --color-good-soft: var(--good-soft);
+  --color-warning-soft: var(--warning-soft);
+  --color-critical-soft: var(--critical-soft);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.5;
+    font-feature-settings: "kern";
+    overflow-x: hidden;
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  button, select, input { font: inherit; color: inherit; }
+  button:not(:disabled), select:not(:disabled), [role="tab"] { cursor: pointer; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  
+  .wrap-anywhere { overflow-wrap: anywhere; }
+
+}
+
+@keyframes pulse-tone { 50% { opacity: 0.55; } }
+.skeleton { background: var(--surface-2); border-radius: 6px; animation: pulse-tone 1.6s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+.uplot { font-family: var(--font-sans); }
+.uplot .u-legend { display: none; }
+.uplot .u-cursor-x, .uplot .u-cursor-y { border-color: var(--line-strong); }
+.uplot .u-select { background: var(--line); }
+
+@media (forced-colors: active) {
+  .swatch { forced-color-adjust: none; }
+}

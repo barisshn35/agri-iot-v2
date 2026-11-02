@@ -1,0 +1,45 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: node
+    scrape_interval: 5s
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/node.json"]
+        refresh_interval: 30s
+
+  - job_name: cadvisor
+    scrape_interval: 10s
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/cadvisor.json"]
+        refresh_interval: 30s
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: container_cpu_usage_seconds_total|container_memory_working_set_bytes
+        action: keep
+
+  - job_name: mosquitto-exporter
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/mosquitto-exporter.json"]
+        refresh_interval: 30s
+
+  - job_name: decision
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/decision.json"]
+        refresh_interval: 30s
+
+  - job_name: gateway
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/gateway.json"]
+        refresh_interval: 30s
+
+  - job_name: vsensors
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/vsensors.json"]
+        refresh_interval: 30s
+
+  - job_name: nodewatch
+    file_sd_configs:
+      - files: ["/etc/prometheus/targets/nodewatch.json"]
+        refresh_interval: 30s
