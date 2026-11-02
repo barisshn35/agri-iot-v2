@@ -1,0 +1,10 @@
+[Unit]
+Description=agri-iot router: export counters every 5 s
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=5s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
