@@ -74,6 +74,20 @@ Corrected from the old code: deduplication by `msg_id` instead of `ts`; the one-
 
 Known gaps: the panel uses clean sessions, so it misses messages while down. Hub-only data in field edge and fog modes does not reach the panel.
 
+## M5 Virtual orchestrator
+
+Done: `experiments/` with matrices, run loop, collection, invalid and incomplete logic, resume from the state file. `experiments/README.md` documents the run data layout.
+
+Tests: experiments 147 passed with fake SSH, broker and Prometheus. Dry-run: full 324 runs, 108 conditions, 3 d 6 h; pilot 10 runs, 44 min 30 s.
+
+Not run: real SSH, Docker, Mosquitto, Prometheus. `compose.sh up -d vsensors` under `--no-fleet` relies on Compose activating a targeted profile, which is unverified.
+
+Changed from the old code: outage times come only from `outage.sh` stdout; stopping sends TERM with `sudo -n pkill -TERM -x outage.sh`, because closing the session does not stop it; exit 4 stops the campaign; the energy family, `summary.json` and the ping check are gone.
+
+Choices to review: `anomaly_rate` 0.02; `interval_s` {5, 1} replaces `rate_hz`; missing router counters or chrony data also give `incomplete`.
+
+Manual: `setup-router.sh` writes no sudoers rule, so the operator must allow `sudo -n` for the router scripts and `pkill`.
+
 ## Decisions and corrections
 
 - `barisshn35/agri-iot-v2` did not exist at the start. It was created as a private repository at the owner's request.

@@ -1,0 +1,31 @@
+name: pilot
+description: Short chain check, not enough for statistics
+seed: 20261016
+randomize: true
+defaults:
+  repetitions: 1
+  anomaly_rate: 0.02
+  timing:
+    warmup_s: 30
+    measure_s: 120
+    outage_at_s: 30
+    recovery_s: 90
+    drain_s: 10
+    cooldown_s: 5
+    overhead_s: 90
+  outage_mode: link
+experiments:
+  - name: latency
+    factors:
+      arch: [edge, fog, cloud]
+      profile: [good, poor]
+      devices: [10]
+      interval_s: [5]
+  - name: outage
+    factors:
+      arch: [fog, cloud]
+      profile: [good]
+      devices: [10]
+      interval_s: [5]
+      outage_s: [30s]
+      store_forward: [true, false]

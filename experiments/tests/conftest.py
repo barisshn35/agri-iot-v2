@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+import json
+import urllib.parse
+from pathlib import Path
+
+import pytest
+import yaml
+
+from agri_common.testing import FakeBroker
+from agri_exp import collect, prom
+from agri_exp.capture import BrokerCapture
+from agri_exp.envconfig import build_env
+from agri_exp.matrix import build_matrix
+from agri_exp.orchestrator import Clock, Orchestrator
+from agri_exp.remote import CommandError, Result
+
+EXPERIMENTS = Path(__file__).resolve().parents[1]
+REPO = EXPERIMENTS.parent
+LABEL_HEADER = "run_id,device_id,ts,seq,kind,field,episode\n"
+CHRONY_OK = "A,ntp,3,1790000000.0,0.0002,0.0001,0.0001,1.0,0.0,0.01,0.001,0.001,64.0,Normal\n"
+
+
+def base_env_data(tmp_path: Path, edges: int = 2) -> dict:
+    inventory = yaml.safe_load((REPO / "infra" / "inventory.yml").read_text(encoding="utf-8"))
+    inventory["edges"]["count"] = edges
+    path = tmp_path / "inventory.yml"
+    path.write_text(yaml.safe_dump(inventory), encoding="utf-8")
+    return {"inventory": str(path), "brokers": {"fog": {"user": "orchestrator"}, "cloud": {"user": "orchestrator"}}}
+
+
+class FakeClock(Clock):
+    def __init__(self, testbed: "Testbed | None" = None, start: float = 1_790_000_000.0):
+        self.current = start
+        self.testbed = testbed
+
+    def now(self) -> float:
+        return self.current
+
+    def sleep(self, seconds: float) -> None:
+        self.current += max(0.0, seconds)
+        if self.testbed:
+            self.testbed.tick()
+
+
+class OutageHandle:
+    def __init__(self, testbed: "Testbed", seconds: int):
+        self.testbed = testbed
+        self.seconds = seconds
+        self.waits = 0
+
+    def wait(self, timeout_s: float) -> Result:
+        testbed = self.testbed
+        self.waits += 1
+        down = testbed.clock.now() + testbed.router_clock_shift
+        if testbed.interrupt_outage and self.waits == 1:
+            testbed.outage_down_ts = down
+            raise KeyboardInterrupt
+        if testbed.interrupt_outage:
+            return Result(143, f"wan_state=down ts={testbed.outage_down_ts:.3f}\nwan_state=up ts={down + 3:.3f}\n", "")
+        testbed.clock.current += self.seconds + 1.5
+        testbed.tick()
+        if testbed.outage_result is not None:
+            return testbed.outage_result
+        return Result(0, f"wan_state=down ts={down:.3f}\nwan_state=up ts={down + self.seconds + 0.25:.3f}\n", "")
+
+
+class Testbed:
+    dry_run = False
+    __test__ = False
+
+    def __init__(self, env, brokers):
+        self.env = env
+        self.brokers = brokers
+        self.clock = FakeClock(self)
+        self.log: list = []
+        self.config: dict = {}
+        self.fleet: set[str] = set()
+        self.seq = 0
+        self.router_bytes = 1000
+        self.table = collect.load_placement(env.placement_table)
+        self.results = {}
+        self.fail_on: dict[str, Result] = {}
+        self.labels_missing: set[str] = set()
+        self.labels_stale = False
+        self.old_labels: set[str] = set()
+        self.router_unreadable = False
+        self.chrony_unreadable = False
+        self.outage_result = None
+        self.router_clock_shift = 0.7
+        self.interrupt_outage = False
+        self.interrupt_on: str | None = None
+        self.outage_down_ts = 0.0
+        self.prometheus_down = False
+        self.missing_series: set[tuple[str, str]] = set()
+        self.forced_publisher: dict[str, str] = {}
+        self.forced_enabled: dict[tuple[str, str], float] = {}
+        self.no_sf_series = False
+        self.metric_values: dict[str, float] = {}
+        self.missing_metrics: set[str] = set()
+        self.emit_results = True
+
+    def _publish_for_arch(self) -> str:
+        return self.env.brokers["cloud" if self.config["arch"] == "cloud" else "fog"].host
+
+    def tick(self) -> None:
+        if not self.fleet or not self.emit_results:
+            return
+        run_id = self.config["run_id"]
+        arch = self.config["arch"]
+        now = self.clock.now()
+        for edge in sorted(self.fleet):
+            device = f"vs-{edge}-0000"
+            msg_id = f"{run_id}.{device}.{self.seq}"
+            self.seq += 1
+            result = {
+                "msg_id": msg_id,
+                "arch": arch,
+                "profile": self.config["profile"],
+                "devices": self.config["devices"],
+                "t_sensor": round(now - 0.2, 3),
+                "t_decision": round(now - 0.1, 3),
+                "t_actuator": round(now, 3),
+            }
+            primary = self.brokers[self._publish_for_arch()]
+            primary.inject(f"agri/results/{arch}", result)
+            primary.inject(f"agri/results/{arch}", result)
+            primary.inject(
+                f"agri/anomaly/{device}",
+                {"device_id": device, "arch": arch, "ts": round(now, 3), "score": 0.1, "is_anomaly": False, "msg_id": msg_id},
+            )
+            primary.inject(
+                f"agri/sensors/{device}",
+                {
+                    "device_id": device,
+                    "arch": arch,
+                    "ts": round(now, 3),
+                    "soil_moisture": 40.0,
+                    "temp_c": 20.0,
+                    "humidity": 50.0,
+                    "source": "virtual",
+                    "msg_id": msg_id,
+                },
+            )
+
+    def texts(self) -> list[str]:
+        return [command.shell() for command in self.log]
+
+    def _answer(self, command) -> Result:
+        text = command.shell()
+        for fragment, result in self.fail_on.items():
+            if fragment in text:
+                return result
+        argv = command.argv
+        if "wan-profile.sh" in text:
+            return Result(0)
+        if "switch-placement.sh" in argv:
+            self._switch(argv)
+            return Result(0)
+        if "compose.sh" in argv and "vsensors" in argv:
+            if "up" in argv:
+                self.fleet.add(command.vm)
+                self.tick()
+            else:
+                self.fleet.discard(command.vm)
+            return Result(0)
+        if "compose.sh" in argv:
+            return Result(0)
+        if argv[:2] == ("test", "-e"):
+            return Result(0 if command.vm in self.old_labels else 1)
+        if argv[0] == "cat":
+            return self._labels(command.vm)
+        if argv[0] == "chronyc":
+            return Result(1) if self.chrony_unreadable else Result(0, CHRONY_OK)
+        if "traffic-counters.sh" in text:
+            return self._counters()
+        if argv[0] == "git":
+            return Result(0, "0123456789012345678901234567890123456789 2026-11-01T00:00:00+00:00\n")
+        if argv[0] == "sha256sum":
+            return Result(0, "abc  /opt/agri-router/outage.sh\n")
+        if argv[0] == "docker":
+            return Result(0, f"agri-{self.env.role_of(command.vm)}-mosquitto-1 eclipse-mosquitto:2.0\n")
+        if argv[0] == "pkill":
+            return Result(0)
+        raise AssertionError(f"unexpected command: {text}")
+
+    def _switch(self, argv) -> None:
+        arguments = list(argv)
+        arch = arguments[2]
+        if "--reset-state" in arguments:
+            self.config = {"arch": arch}
+            return
+        settings = dict(arguments[index + 1].split("=", 1) for index, value in enumerate(arguments) if value == "--set")
+        self.config.update(
+            arch=arch,
+            profile=arguments[arguments.index("--net-profile") + 1],
+            publisher=arguments[arguments.index("--gateway-publisher") + 1],
+            store_forward=arguments[arguments.index("--store-and-forward") + 1],
+            run_id=settings["RUN_ID"],
+            devices=int(settings["EXPERIMENT_DEVICES"]),
+        )
+
+    def _labels(self, vm: str) -> Result:
+        if vm in self.labels_missing:
+            return Result(1, "", "cat: no such file")
+        run_id = "older-run" if self.labels_stale else self.config.get("run_id", "x")
+        ts = self.clock.now() - 5
+        return Result(0, LABEL_HEADER + f"{run_id},vs-{vm}-0000,{ts:.3f},3,spike,soil_moisture,1\n")
+
+    def _counters(self) -> Result:
+        if self.router_unreadable:
+            return Result(1, "", "cannot read table")
+        self.router_bytes += 500
+        value = self.router_bytes
+        return Result(
+            0,
+            f'agri_wan_tx_bytes_total{{iface="wan-a"}} {value}\nagri_wan_tx_bytes_total{{iface="wan-b"}} {value * 2}\n'
+            f'agri_wan_rx_bytes_total{{iface="wan-a"}} {value * 3}\nagri_wan_rx_bytes_total{{iface="wan-b"}} {value * 4}\n',
+        )
+
+    def run(self, command) -> Result:
+        self.log.append(command)
+        if self.interrupt_on and self.interrupt_on in command.shell():
+            self.interrupt_on = None
+            raise KeyboardInterrupt
+        result = self._answer(command)
+        if command.check and result.rc != 0:
+            raise CommandError(command, result)
+        return result
+
+    def start(self, command) -> OutageHandle:
+        self.log.append(command)
+        return OutageHandle(self, int(command.argv[1]))
+
+    def services(self):
+        return collect.expected_services(self.config["arch"], self.env.edges, self.table)
+
+    def http_get(self, url: str) -> str:
+        if self.prometheus_down:
+            raise OSError("connection refused")
+        parsed = urllib.parse.urlparse(url)
+        query = urllib.parse.parse_qs(parsed.query)["query"][0]
+        if parsed.path.endswith("query_range"):
+            start = float(urllib.parse.parse_qs(parsed.query)["start"][0])
+            series = self._range(query, start)
+            return json.dumps({"status": "success", "data": {"resultType": "matrix", "result": series}})
+        at = float(urllib.parse.parse_qs(parsed.query)["time"][0])
+        return json.dumps({"status": "success", "data": {"resultType": "vector", "result": self._instant(query, at)}})
+
+    def _range(self, query: str, start: float) -> list[dict]:
+        if "container_" in query:
+            value = "0.25" if "cpu" in query else "1048576"
+            series = []
+            for vm, service in self.services():
+                if (vm, service) not in self.missing_series:
+                    name = f"agri-{self.env.role_of(vm)}-{service}-1"
+                    series.append({"metric": {"vm": vm, "name": name}, "values": [[start, value], [start + 10, value]]})
+            for vm in self.env.stack_vms():
+                name = f"agri-{self.env.role_of(vm)}-cadvisor-1"
+                series.append({"metric": {"vm": vm, "name": name}, "values": [[start, "0.01"]]})
+            for vm in ("fog", "cloud"):
+                series.append({"metric": {"vm": vm, "name": f"agri-{vm}-mosquitto-exporter-1"}, "values": [[start, "0.02"]]})
+            return series
+        return [{"metric": {"vm": vm}, "values": [[start, "12.5"]]} for vm in self.env.stack_vms()]
+
+    def _instant(self, query: str, at: float) -> list[dict]:
+        name = query.split("{", 1)[0]
+        rows = []
+        for vm, service in self.services():
+            if service not in ("gateway", "decision", "vsensors"):
+                continue
+            base = {"job": service, "vm": vm, "instance": f"{vm}:1"}
+            if name == "gw_info" and service == "gateway" and not self.no_sf_series:
+                publisher = self.forced_publisher.get(vm, self.config["publisher"])
+                rows.append({"metric": {**base, "placement": self.config["arch"], "publisher": publisher}, "value": [at, "1"]})
+            elif name == "decision_info" and service == "decision" and not self.no_sf_series:
+                rows.append({"metric": {**base, "placement": self.config["arch"], "store_and_forward": self.config["store_forward"]}, "value": [at, "1"]})
+            elif name == "sf_store_enabled" and service != "vsensors" and not self.no_sf_series:
+                wanted = 1.0 if self.config["store_forward"] == "on" else 0.0
+                rows.append({"metric": base, "value": [at, str(self.forced_enabled.get((vm, service), wanted))]})
+            elif name in prom.SERVICE_METRICS and name not in self.missing_metrics and _metric_job(name, service):
+                rows.append({"metric": base, "value": [at, str(self.metric_values.get(name, 0.0))]})
+        return rows
+
+
+def _metric_job(metric: str, service: str) -> bool:
+    if metric.startswith("sf_"):
+        return service in ("gateway", "decision")
+    return {"decision": "decision_", "gateway": "gw_", "vsensors": "vs_"}[service] == metric[: len({"decision": "decision_", "gateway": "gw_", "vsensors": "vs_"}[service])]
+
+
+def one_run_matrix(**factors) -> object:
+    chosen = {"arch": ["fog"], "profile": ["good"], "devices": [10], "interval_s": [5]}
+    chosen.update(factors)
+    return build_matrix(
+        {
+            "name": "unit",
+            "seed": 7,
+            "defaults": {
+                "anomaly_rate": 0.02,
+                "timing": {"warmup_s": 30, "measure_s": 120, "outage_at_s": 30, "recovery_s": 60, "drain_s": 10, "cooldown_s": 5, "overhead_s": 10},
+            },
+            "experiments": [{"name": "unit", "factors": chosen}],
+        }
+    )
+
+
+class Rig:
+    def __init__(self, tmp_path: Path, edges: int = 2):
+        self.tmp_path = tmp_path
+        self.env = build_env(base_env_data(tmp_path, edges))
+        self.brokers = {broker.host: FakeBroker(name) for name, broker in self.env.brokers.items()}
+        self.testbed = Testbed(self.env, self.brokers)
+        self.unreachable: set[str] = set()
+        self.output: list[str] = []
+        self.phases: list[tuple[str, str]] = []
+        self.campaign_dir = tmp_path / "campaign"
+
+    def client_factory(self, settings):
+        connected = settings.host not in self.unreachable
+        return self.brokers[settings.host].client(settings.client_id, settings.clean_session, connected=connected)
+
+    def orchestrator(self, matrix, state=None) -> Orchestrator:
+        capture = BrokerCapture(self.env, client_factory=self.client_factory, clock=self.testbed.clock.now, connect_wait_s=0, log=self.output.append)
+        prometheus = prom.Prometheus(self.env.prometheus_url, get=self.testbed.http_get, attempts=1)
+        return Orchestrator(
+            self.env,
+            matrix,
+            self.testbed,
+            capture,
+            prometheus,
+            campaign_dir=self.campaign_dir,
+            state=state,
+            clock=self.testbed.clock,
+            out=self.output.append,
+            on_phase=lambda run_id, phase, moment: self.phases.append((run_id, phase)),
+        )
+
+    def run_single(self, matrix) -> tuple[str, Path, dict]:
+        condition = matrix.conditions[0]
+        status = self.orchestrator(matrix).run_one(condition, 1)
+        run_dir = self.campaign_dir / condition.run_id
+        return status, run_dir, json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def rig(tmp_path) -> Rig:
+    return Rig(tmp_path)

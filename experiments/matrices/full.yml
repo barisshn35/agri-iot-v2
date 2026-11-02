@@ -1,0 +1,31 @@
+name: full
+description: Full virtual campaign
+seed: 20261101
+randomize: true
+defaults:
+  repetitions: 3
+  anomaly_rate: 0.02
+  timing:
+    warmup_s: 60
+    measure_s: 600
+    outage_at_s: 120
+    recovery_s: 600
+    drain_s: 15
+    cooldown_s: 10
+    overhead_s: 120
+  outage_mode: link
+experiments:
+  - name: latency
+    factors:
+      arch: [edge, fog, cloud]
+      profile: [good, rural, poor]
+      devices: [10, 50, 100, 500, 1000]
+      interval_s: [5, 1]
+  - name: outage
+    factors:
+      arch: [edge, fog, cloud]
+      profile: [rural]
+      devices: [100]
+      interval_s: [5]
+      outage_s: [30s, 2m, 10m]
+      store_forward: [true, false]

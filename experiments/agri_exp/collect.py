@@ -1,0 +1,290 @@
+from __future__ import annotations
+
+import csv
+import gzip
+import io
+import json
+import os
+import re
+import shutil
+from pathlib import Path
+from typing import Any, Iterable, Iterator, Mapping, Sequence
+
+from agri_common import schema
+
+from .capture import raw_file
+
+RESULT_COLUMNS = ["run_id", "msg_id", "arch", "profile", "devices", "t_sensor", "t_decision", "t_actuator", "latency_ms", "decision_ms", "broker", "rx_ts"]
+ANOMALY_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "score", "is_anomaly", "broker", "rx_ts"]
+READING_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "broker", "rx_ts"]
+LABEL_COLUMNS = ["run_id", "device_id", "ts", "seq", "kind", "field", "episode"]
+ROUTER_COLUMNS = ["run_id", "phase", "ts", "iface", "tx_bytes", "rx_bytes"]
+RESOURCE_COLUMNS = ["run_id", "series", "vm", "service", "ts", "value"]
+SERVICE_METRIC_COLUMNS = ["run_id", "phase", "ts", "job", "vm", "metric", "labels", "value"]
+OUTAGE_COLUMNS = ["run_id", "requested_s", "mode", "down_ts", "up_ts", "duration_s", "exit_code"]
+INDEX_COLUMNS = [
+    "run_id", "experiment", "rep", "seed", "arch", "profile", "devices", "interval_s", "outage_s",
+    "store_forward", "status", "window_start", "window_end", "results", "gaps", "warnings",
+]
+CHRONY_TARGET_MS = 1.0
+WAN_LINE = re.compile(r'^agri_wan_(tx|rx)_bytes_total\{iface="(wan-[ab])"\}\s+(\d+)\s*$')
+OUTAGE_LINE = re.compile(r"^wan_state=(down|up) ts=(\d+(?:\.\d+)?)\s*$")
+TABLE_VMS = ("edge", "fog", "cloud")
+
+
+def write_csv(path: Path, columns: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> int:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    count = 0
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(columns), extrasaction="ignore", lineterminator="\n")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+            count += 1
+    return count
+
+
+def write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def update_index(path: Path, row: Mapping[str, Any]) -> None:
+    rows: list[dict[str, Any]] = []
+    if path.exists():
+        with path.open(encoding="utf-8", newline="") as stream:
+            rows = [existing for existing in csv.DictReader(stream) if existing["run_id"] != row["run_id"]]
+    rows.append(dict(row))
+    temporary = path.with_suffix(".csv.tmp")
+    write_csv(temporary, INDEX_COLUMNS, rows)
+    os.replace(temporary, path)
+
+
+def load_placement(path: Path) -> dict[tuple[str, str], list[str]]:
+    table: dict[tuple[str, str], list[str]] = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        columns = line.split("\t")
+        if len(columns) != 3:
+            raise ValueError(f"{path}: bad row {line!r}")
+        placement, vm, services = columns
+        if vm in TABLE_VMS:
+            table[(placement, vm)] = services.split()
+    return table
+
+
+def expected_services(arch: str, edges: Sequence[str], table: Mapping[tuple[str, str], list[str]]) -> list[tuple[str, str]]:
+    expected = []
+    for vm in ("cloud", "fog", *edges):
+        role = vm if vm in ("cloud", "fog") else "edge"
+        if (arch, role) not in table:
+            raise ValueError(f"placement table has no row for {arch} and {role}")
+        expected.extend((vm, service) for service in table[(arch, role)])
+    return expected
+
+
+def parse_chrony(text: str) -> dict[str, Any] | None:
+    for row in csv.reader(io.StringIO(text.strip())):
+        if len(row) < 14:
+            continue
+        try:
+            stratum = int(row[2])
+            system_s = float(row[4])
+            last_s = float(row[5])
+            rms_s = float(row[6])
+            root_delay = float(row[10])
+            root_dispersion = float(row[11])
+        except ValueError:
+            continue
+        leap = row[13].strip()
+        return {
+            "reference": row[1],
+            "stratum": stratum,
+            "offset_ms": system_s * 1000,
+            "last_offset_ms": last_s * 1000,
+            "rms_offset_ms": rms_s * 1000,
+            "max_error_ms": (abs(system_s) + root_dispersion + root_delay / 2) * 1000,
+            "leap": leap,
+            "ok": stratum < 16 and leap == "Normal" and abs(system_s) * 1000 < CHRONY_TARGET_MS,
+        }
+    return None
+
+
+def parse_git_head(text: str) -> dict[str, Any]:
+    parts = text.strip().split()
+    if parts and re.fullmatch(r"[0-9a-f]{40}", parts[0]):
+        return {"commit": parts[0], "date": parts[1] if len(parts) > 1 else None}
+    return {"commit": None, "date": None}
+
+
+def parse_outage_stdout(text: str) -> dict[str, float | None]:
+    times: dict[str, float | None] = {"down": None, "up": None}
+    for line in text.splitlines():
+        match = OUTAGE_LINE.match(line.strip())
+        if match:
+            times[match.group(1)] = float(match.group(2))
+    return {"down_ts": times["down"], "up_ts": times["up"]}
+
+
+def parse_wan_counters(text: str) -> dict[str, dict[str, int]]:
+    counters: dict[str, dict[str, int]] = {}
+    for line in text.splitlines():
+        match = WAN_LINE.match(line.strip())
+        if match:
+            counters.setdefault(match.group(2), {})[f"{match.group(1)}_bytes"] = int(match.group(3))
+    complete = {iface: values for iface, values in counters.items() if set(values) == {"tx_bytes", "rx_bytes"}}
+    return complete if set(complete) == {"wan-a", "wan-b"} else {}
+
+
+def router_rows(run_id: str, phase: str, ts: float, counters: Mapping[str, Mapping[str, int]]) -> list[dict[str, Any]]:
+    return [{"run_id": run_id, "phase": phase, "ts": ts, "iface": iface, **values} for iface, values in sorted(counters.items())]
+
+
+def router_deltas(start: Mapping[str, Mapping[str, int]], end: Mapping[str, Mapping[str, int]]) -> dict[str, dict[str, int]]:
+    return {
+        iface: {key: end[iface][key] - start[iface][key] for key in ("tx_bytes", "rx_bytes")}
+        for iface in sorted(set(start) & set(end))
+    }
+
+
+def parse_labels(text: str) -> list[dict[str, str]] | None:
+    lines = [line for line in text.splitlines() if line.strip()]
+    if not lines or lines[0].strip().split(",") != LABEL_COLUMNS:
+        return None
+    return [{key: row.get(key, "") for key in LABEL_COLUMNS} for row in csv.DictReader(lines)]
+
+
+def merge_labels(run_dir: Path, run_id: str, answers: Mapping[str, Any], warnings: list[str]) -> dict[str, Any]:
+    edges: dict[str, dict[str, Any]] = {}
+    merged: list[dict[str, str]] = []
+    for vm, answer in answers.items():
+        rows = parse_labels(answer.stdout) if answer.rc == 0 else None
+        if rows is None:
+            edges[vm] = {"found": False, "rows": 0, "stale_rows": 0}
+            continue
+        fresh = [row for row in rows if row["run_id"] == run_id]
+        stale = len(rows) - len(fresh)
+        edges[vm] = {"found": True, "rows": len(fresh), "stale_rows": stale}
+        merged.extend(fresh)
+        if stale:
+            warnings.append(f"labels: {stale} rows on {vm} belong to another run and were dropped")
+    missing = sorted(vm for vm, entry in edges.items() if not entry["found"])
+    merged.sort(key=lambda row: (float(row["ts"]), row["device_id"], int(row["seq"])))
+    target = "partial-labels.csv" if missing else "labels.csv"
+    write_csv(run_dir / target, LABEL_COLUMNS, merged)
+    if missing:
+        warnings.append(f"labels: no labels.csv from {', '.join(missing)}, wrote partial-labels.csv")
+    return {"file": target, "rows": len(merged), "missing_edges": missing, "edges": edges}
+
+
+def _records(path: Path) -> Iterator[tuple[float, str, str]]:
+    if not path.exists():
+        return
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            try:
+                record = json.loads(line)
+                yield float(record["rx_ts"]), str(record["topic"]), str(record["payload"])
+            except (ValueError, KeyError, TypeError):
+                continue
+
+
+def results_broker(arch: str) -> str:
+    return "cloud" if arch == "cloud" else "fog"
+
+
+class _Derived:
+    def __init__(self, columns: Sequence[str], path: Path):
+        self.stream = path.open("w", encoding="utf-8", newline="")
+        self.writer = csv.DictWriter(self.stream, fieldnames=list(columns), extrasaction="ignore", lineterminator="\n")
+        self.writer.writeheader()
+        self.seen: set[str] = set()
+        self.rows = 0
+        self.duplicates = 0
+        self.per_broker: dict[str, int] = {}
+
+    def add(self, key: str, row: Mapping[str, Any]) -> None:
+        if key in self.seen:
+            self.duplicates += 1
+            return
+        self.seen.add(key)
+        self.rows += 1
+        broker = str(row["broker"])
+        self.per_broker[broker] = self.per_broker.get(broker, 0) + 1
+        self.writer.writerow(row)
+
+    def info(self) -> dict[str, Any]:
+        return {"rows": self.rows, "duplicates": self.duplicates, "per_broker": self.per_broker}
+
+    def close(self) -> None:
+        self.stream.close()
+
+
+def derive_messages(run_dir: Path, run_id: str, arch: str, has_outage: bool, brokers: Sequence[str]) -> dict[str, Any]:
+    primary = results_broker(arch)
+    order = sorted(brokers, key=lambda name: name != primary)
+    results = _Derived(RESULT_COLUMNS, run_dir / "results.csv")
+    anomaly = _Derived(ANOMALY_COLUMNS, run_dir / "anomaly.csv")
+    readings = _Derived(READING_COLUMNS, run_dir / "readings.csv") if has_outage else None
+    rejected: dict[str, int] = {}
+    foreign = 0
+    wrong_arch = 0
+    prefix = f"{run_id}."
+    try:
+        for broker in order:
+            for rx_ts, topic, payload in _records(raw_file(run_dir, broker)):
+                try:
+                    kind, _key = schema.split_topic(topic, "agri")
+                    if kind not in ("results", "anomaly", "sensor") or (kind == "sensor" and readings is None):
+                        continue
+                    message = schema.parse(kind, payload)
+                except schema.InvalidMessage as error:
+                    rejected[error.reason] = rejected.get(error.reason, 0) + 1
+                    continue
+                if not str(message["msg_id"]).startswith(prefix):
+                    foreign += 1
+                    continue
+                base = {**message, "run_id": run_id, "broker": broker, "rx_ts": rx_ts}
+                if kind == "results":
+                    if message["arch"] != arch:
+                        wrong_arch += 1
+                        continue
+                    base["latency_ms"] = round((message["t_actuator"] - message["t_sensor"]) * 1000, 3)
+                    base["decision_ms"] = round((message["t_decision"] - message["t_sensor"]) * 1000, 3)
+                    results.add(message["msg_id"], base)
+                elif kind == "anomaly":
+                    anomaly.add(f"{message['device_id']}|{message['msg_id']}", base)
+                else:
+                    readings.add(f"{message['device_id']}|{message['msg_id']}", base)
+    finally:
+        results.close()
+        anomaly.close()
+        if readings is not None:
+            readings.close()
+    return {
+        "primary_broker": primary,
+        "results": results.info(),
+        "anomaly": anomaly.info(),
+        "readings": readings.info() if readings is not None else None,
+        "rejected": rejected,
+        "foreign_run": foreign,
+        "wrong_arch": wrong_arch,
+    }
+
+
+def compress_raw(run_dir: Path, brokers: Sequence[str]) -> list[str]:
+    done = []
+    for broker in brokers:
+        source = raw_file(run_dir, broker)
+        if not source.exists():
+            continue
+        target = source.with_suffix(".jsonl.gz")
+        with source.open("rb") as reader, target.open("wb") as sink:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=sink, mtime=0) as writer:
+                shutil.copyfileobj(reader, writer)
+        source.unlink()
+        done.append(target.name)
+    return done

@@ -1,0 +1,368 @@
+# experiments
+
+Experiment orchestrator for the virtual testbed. It runs on the Monitoring VM, drives the other VMs by SSH with the repository scripts, and writes one folder per run. Specification section 4.5. `analysis/` reads what is described under "Run data layout".
+
+```
+python run.py matrices/pilot.yml --dry-run
+python run.py matrices/pilot.yml
+python run.py matrices/full.yml --limit 20
+```
+
+Setup on the Monitoring VM, from a checkout of the repository:
+
+1. `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt`
+2. `cp env.example.yml env.yml` and adjust it. The file is ignored by git.
+3. Create the `orchestrator` user on both brokers, see `broker/README.md`. Put each password in its own file, mode 0600, at `brokers.<name>.password_file`, and the project CA at `brokers.cloud.ca_file`.
+4. Install an SSH key for `ssh.user` on Cloud, Fog, Router and every Edge VM. The same checkout must be at `paths.repo_dir` on Cloud, Fog and the Edge VMs.
+5. On the Router VM, give `ssh.user` password-less `sudo` for `/opt/agri-router/*.sh` and `pkill`. `setup-router.sh` does not write a sudoers rule. Every router command uses `sudo -n`.
+6. Run `router/validate-profiles.sh` before a campaign.
+
+## SSH
+
+The orchestrator connects directly to the mgmt address of each VM. `infra/firewall-role.sh` allows SSH from the access VM and the Monitoring VM on every VM. Addresses and the number of Edge VMs come from `infra/inventory.yml`, never from this folder. Commands for the Monitoring VM itself (clock offset, own version) run locally without SSH.
+
+## Environment file
+
+| Key | Default | Meaning |
+|---|---|---|
+| `inventory` | `../infra/inventory.yml` | Relative to the environment file |
+| `data_dir` | `data` | Relative to `experiments/`. `--data` overrides it |
+| `ssh.user`, `ssh.identity_file`, `ssh.connect_timeout_s`, `ssh.options` | `agri`, none, 10, none | |
+| `paths.repo_dir` | `~/agri-iot-v2` | Checkout on the VMs |
+| `paths.router_dir` | `/opt/agri-router` | Installed router scripts |
+| `paths.labels_csv` | `/var/lib/agri-iot/vsensors/labels.csv` | On each Edge VM |
+| `brokers.fog.user`, `.password_file` | `orchestrator` | Address from the inventory: Fog mgmt, `fog_monitor_listener_port`, 1884 |
+| `brokers.cloud.user`, `.password_file`, `.ca_file` | `orchestrator` | Cloud mgmt, port 8883, TLS |
+| `prometheus.url` | `http://127.0.0.1:9090` | |
+| `prometheus.step_s` | 10 | Step of range queries, the cAdvisor scrape interval |
+
+Unknown keys are refused. A real run refuses to start when a broker password file is missing or empty. MQTT client ids are `orchestrator-fog` and `orchestrator-cloud`, with persistent sessions; the reset of each run removes them from the brokers.
+
+## Command line
+
+| Option | Effect |
+|---|---|
+| `--dry-run` | Prints the plan, `conditions`, `runs`, `estimated_total_s`, `estimated_total` and the commands. Connects to nothing and writes nothing |
+| `--detail N` or `all` | Runs whose commands `--dry-run` prints, default 1 |
+| `--list` | Plan with run id, seed and duration of each run |
+| `--yes` | No confirmation |
+| `--retry-failed` | Also runs `failed`, `incomplete` and `invalid` runs again. `interrupted` always runs again |
+| `--only RUN_ID...`, `--limit N` | A part of the pending runs |
+| `--env`, `--data` | Environment file, data root |
+
+Exit codes: 0 all runs `ok`, 1 some run not `ok` or the campaign stopped, 2 bad matrix, environment or state file, 130 stopped by the operator.
+
+## Matrices
+
+`matrices/pilot.yml`: 10 runs, 44 min 30 s estimated. Latency: `arch{edge,fog,cloud}` × `profile{good,poor}` × 10 devices, 6 runs. Outage: `arch{fog,cloud}` × `store_forward{true,false}` × 30 s, 4 runs, so the verification of store-and-forward off runs in the pilot.
+
+`matrices/full.yml`: 324 runs in 108 conditions, estimated 3 d 6 h 0 min. The specification says about 330 and about 3 d 7 h; the old matrix reached those with six energy runs that now belong to field F1.
+
+| Family | Factors | Conditions | Runs |
+|---|---|---|---|
+| `latency` | `arch{edge,fog,cloud}` × `profile{good,rural,poor}` × `devices{10,50,100,500,1000}` × `interval_s{5,1}` | 90 | 270 |
+| `outage` | `arch{edge,fog,cloud}` × `outage_s{30,120,600}` × `store_forward{true,false}`, `rural`, 100 devices, 5 s | 18 | 54 |
+
+A matrix has `name`, `seed`, `randomize`, `defaults` (`repetitions`, `anomaly_rate`, `timing`, `outage_mode`) and `experiments`, each with `name`, `factors` and optional overrides. Durations accept `30`, `30s`, `2m`, `1h`. Unknown keys are refused.
+
+| Timing key | Meaning |
+|---|---|
+| `warmup_s` | Fleet running, before the window |
+| `measure_s` | Window of a run without an outage, 600 in `full` |
+| `outage_at_s`, `recovery_s` | Window of an outage run: `outage_at_s`, the outage, then `recovery_s` |
+| `drain_s` | After the fleet stops, while results still arrive |
+| `cooldown_s` | After the services stop |
+| `overhead_s` | Used only for the estimate: SSH, placement, collection |
+
+`anomaly_rate` is 0.02 in both matrices, the same as the contamination of the Isolation Forest, so `labels.csv` has content. The specification gives no value. This is a choice to review.
+
+Run id: `<experiment>-<arch>-<profile>-n<devices>-i<interval>[-o<outage_s>][-sf<0|1>]-k<rep>`, `rep` counted from 0, at most 40 characters, the `RUN_ID` rule of `services/vsensors`. It appears in every reading as `msg_id` `<run_id>.<device_id>.<seq>`. Seed: the first 31 bits of `sha256("<matrix seed>:<run id>")`, so it does not depend on the order.
+
+Order: repetition k of every condition forms round k, and each round is a permutation seeded with the matrix seed. The first round finishes before the second starts. The state file stores the plan, so a resumed campaign keeps its order.
+
+## Life of a run
+
+The phases below are the only states of the run loop. `agri_exp.orchestrator.PHASES` lists them. Each transition goes through `Orchestrator._phase`, which stores the time in `meta.json`, writes `phase` to the state file, and calls the `on_phase(run_id, phase, ts)` callback.
+
+| Phase | Action |
+|---|---|
+| `versions` | Git heads, router script hashes, first clock offsets |
+| `profile` | `sudo -n wan-profile.sh <profile>` |
+| `reset` | Edge VMs, Fog, Cloud: `bash switch-placement.sh <P> --vm <role> --reset-state --no-up`. Removes volumes, broker sessions and `labels.csv` |
+| `services` | Cloud, Fog, Edge VMs: `bash switch-placement.sh <P> --vm <role> --metrics --no-fleet --net-profile --gateway-publisher --store-and-forward --set ... --wait` |
+| `capture` | Subscribes to both brokers before any reading exists |
+| `fleet` | `bash compose.sh --vm edge up -d vsensors` on each Edge VM |
+| `warmup` | Waits `warmup_s` |
+| `window` | Reads router counters, waits `measure_s` or `outage_at_s` |
+| `outage` | Outage runs only: `sudo -n outage.sh <s> <mode>`, blocks until it ends |
+| `recovery` | Outage runs only: waits `recovery_s` |
+| `fleet_stop` | Window end, reads router counters, `compose.sh --vm edge stop vsensors`. The 30 s stop grace lets SIGTERM flush `labels.csv` |
+| `drain` | Waits `drain_s`. Its end is the `final` moment of `service_metrics.csv` |
+| `capture_stop` | Leaves both brokers |
+| `teardown` | `AGRI_ALL_PROFILES=1 bash compose.sh --vm <role> stop`, then `cooldown_s` |
+| `collect` | Writes the data files and decides the status |
+
+Devices are split evenly over the Edge VMs in inventory order, earlier VMs taking the remainder. Store-and-forward on is `--gateway-publisher sf_queue --store-and-forward on`; off is `direct` and `off` on every VM.
+
+### Outage
+
+Outage times come only from the stdout of `outage.sh`, `wan_state=down ts=<epoch>` and `wan_state=up ts=<epoch>`, never from the local clock.
+
+| Exit | Meaning | Result |
+|---|---|---|
+| 0, both times | Normal | Continues |
+| 0, a time missing | Output broken | Gap `outage_times`, status `incomplete` |
+| 1, 2, 3 | Runtime, usage, outage active | `failed` |
+| 4 | Link or profile not restored | `failed`, and the campaign stops, because later runs would measure a broken network |
+| 129, 130, 131, 143 | Signal from outside, restored, outage cut short | `failed` |
+| 124 | No end after duration + 120 s | TERM sent, `failed` |
+| Other, such as SSH 255 | Session lost | TERM sent, `failed` |
+
+### Stopping
+
+Ctrl+C and SIGTERM: if an outage runs, it gets TERM through `sudo -n pkill -TERM -x outage.sh`, because `outage.sh` ignores a closed SSH session. Then the capture stops, `wan-profile.sh clear` (retried on exit 3), the fleets stop and all stacks stop. The run gets status `interrupted` and runs again on the next start. A failed run takes the same reset. Three `failed` runs in a row stop the campaign. The end of a campaign also resets.
+
+A killed orchestrator cannot reset. On the next start the run found as `running` becomes `interrupted` and runs again. Its `reset` phase cleans the stacks; `outage.sh` restores the link by itself when its time ends.
+
+## Run status
+
+Exactly `ok`, `invalid`, `incomplete`, `failed`, `interrupted`. The first rule that holds wins.
+
+| Status | When |
+|---|---|
+| `interrupted` | Stopped by the operator, or the orchestrator died |
+| `failed` | A step failed, the lifecycle did not finish |
+| `invalid` | The metrics contradict the store-and-forward setting, or a store-and-forward-off run cannot be verified |
+| `incomplete` | At least one entry in `gaps` |
+| `ok` | None of these |
+
+`meta.json` of `invalid` and `incomplete` runs still has `gaps`, and the data files are complete as far as they could be read.
+
+Store-and-forward verification, for each `gateway` and `decision` in `placement.tsv`, by instant query at the window start, and again at the window end if a series was missing:
+
+| Service | `off` needs | `on` needs |
+|---|---|---|
+| `gateway` | `gw_info{publisher="direct",placement=<P>}`, `sf_store_enabled` 0 | `publisher="sf_queue"`, 1 |
+| `decision` | `decision_info{store_and_forward="off",placement=<P>}`, `sf_store_enabled` 0 | `"on"`, 1 |
+
+Series present with another value: `invalid` in both modes. Series missing: `invalid` for `off`, gap `store_forward_unverified` for `on`.
+
+Gap kinds, each `{"kind", "detail"}` in `meta.json`:
+
+| Kind | Cause |
+|---|---|
+| `broker` | A broker never connected, or was not connected at the end. Disconnects with a working end are only warnings, since the session is persistent |
+| `container_series` | A container from `placement.tsv` has no CPU or no memory series. `missing_containers` lists them |
+| `prometheus` | A query failed twice |
+| `service_counters` | A required metric is missing at the `final` moment, see below |
+| `router_counters` | `traffic-counters.sh show` unreadable, or a counter went backwards |
+| `clock_offset` | `chronyc` unreadable on a VM |
+| `outage_times` | `outage.sh` printed no times |
+| `store_forward_unverified` | See above |
+
+These are warnings, and do not change the status: missing labels from an Edge VM, dropped anomaly scoring, clock offset above 1 ms, no result records, unknown containers, missing overhead series, an old `labels.csv` after the reset.
+
+Required metrics: on each `decision`, `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `sf_drain_seconds`; on each `gateway`, the three `sf_` ones; on each `vsensors`, `vs_messages_published_total`.
+
+## Run data layout
+
+All paths are below `<data_dir>/<matrix name>/`. Timestamps are epoch seconds, UTC. CSV files use `,`, LF, a header row, UTF-8. Empty cells are empty strings. Analysis takes runs from `index.csv` or `*/meta.json`, ignores `_attempts/`, and uses only `status` `ok` for statistics.
+
+```
+<matrix name>/
+  campaign.json
+  state.json
+  index.csv
+  _attempts/<run_id>.<n>/
+  <run_id>/
+    meta.json
+    results.csv
+    anomaly.csv
+    readings.csv          outage runs only
+    outage.csv            outage runs only
+    labels.csv            or partial-labels.csv
+    router_counters.csv
+    resources.csv
+    service_metrics.csv
+    mqtt_fog.jsonl.gz
+    mqtt_cloud.jsonl.gz
+```
+
+`failed` and `interrupted` runs hold what existed when they ended: always `meta.json`, possibly `outage.csv`, and uncompressed `mqtt_<broker>.jsonl`.
+
+### campaign.json
+
+`format` (1), `matrix`, `matrix_sha256`, `seed`, `edges` (list), `plan` (run ids in order).
+
+### state.json
+
+Used by the orchestrator only. `format`, `matrix`, `matrix_sha`, `seed`, `created`, `resumed`, `plan`, `runs`. Each entry of `runs`: `attempts`, `started`, `finished`, `status` (`running` or a run status), `phase`, `phase_since`, `error`.
+
+### index.csv
+
+One row per run that ended, the latest attempt.
+
+```
+run_id,experiment,rep,seed,arch,profile,devices,interval_s,outage_s,store_forward,status,window_start,window_end,results,gaps,warnings
+```
+
+`store_forward` is `true` or `false`. `outage_s` is 0 without an outage. `results` is the row count of `results.csv`. `gaps` and `warnings` are counts.
+
+### _attempts
+
+The folder of an earlier attempt, moved when the run starts again. `<n>` is the attempt number.
+
+### meta.json
+
+| Key | Type | Content |
+|---|---|---|
+| `format` | int | 1 |
+| `run_id` | string | |
+| `status` | string | Run status |
+| `error` | string or null | Reason for `failed`, `interrupted`, `invalid` |
+| `traceback` | string | Only for `failed` by an unexpected error |
+| `seed` | int | `SEED` of the fleet |
+| `attempt` | int | From 1 |
+| `plan_index` | int | Position among the runs of this start, from 1 |
+| `matrix` | object | `name`, `sha256`, `seed` |
+| `condition` | object | `experiment`, `rep`, `arch`, `profile`, `devices`, `interval_s`, `outage_s`, `store_forward`, `anomaly_rate`, `outage_mode` (null without an outage) |
+| `timing` | object | The timing keys above, in seconds |
+| `edges` | list | Edge VM names |
+| `devices_per_edge` | object | VM name to device count |
+| `phases` | object | Phase name to the time it began, plus `finished`, in order |
+| `window` | object or null | `start`, `end`, `seconds`. Measurement window on the Monitoring clock. Null if not reached |
+| `outage` | object or null | `requested_s`, `mode`, `down_ts`, `up_ts`, `duration_s`, `exit_code`, `source` (`outage.sh stdout`) |
+| `store_forward_check` | object or null | `expected`, `checked_at`, `verified`, `ok`, `mismatch`, `problems`, `services`. Each service: `vm`, `service`, `observed_info`, `observed_placement`, `observed_store_enabled`, `expected_info`, `expected_store_enabled`, `verifiable`, `ok` |
+| `expected_containers` | list | `<vm>/<service>` from `placement.tsv`, without hub rows |
+| `missing_containers` | list | `<vm>/<service>/<cpu_cores or memory_bytes>` |
+| `unexpected_containers` | list | `<vm>/<service>` seen but not expected |
+| `gaps` | list | `{"kind", "detail"}` |
+| `warnings` | list | Text |
+| `brokers` | object | `fog`, `cloud`, each `address`, `tls`, `user`, `ever_connected`, `connected_at_stop`, `disconnects`, `messages` |
+| `messages` | object or null | `primary_broker`, `results`, `anomaly`, `readings` (null without an outage), each `rows`, `duplicates`, `per_broker`; `rejected` (reason to count), `foreign_run`, `wrong_arch` |
+| `labels` | object or null | `file`, `rows`, `missing_edges`, `edges`. Each edge: `found`, `rows`, `stale_rows` |
+| `clock_offset` | object | `start`, `end`: VM to null or `reference`, `stratum`, `offset_ms`, `last_offset_ms`, `rms_offset_ms`, `max_error_ms`, `leap`, `ok`. `max_abs_offset_ms` |
+| `versions` | object | `orchestrator` (`package`, `commit`, `date`), `vms` (VM to `commit`, `date`), `router_scripts` (`sha256sum` lines), `images` (VM to `<name> <image>` lines) |
+| `router_wan` | object | `wan-a`, `wan-b`, each `tx_bytes`, `rx_bytes`: end minus start of the window |
+| `counters` | object | At the `final` moment, summed over VMs: `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `vs_messages_published_total` |
+
+A run with dropped scoring stays `ok`. M6 must report `counters.decision_anomaly_dropped_total`, because the anomaly metrics of that run cover fewer readings.
+
+### results.csv
+
+One row per `msg_id`, validated against the `results` schema. Topics `agri/results/+` from both brokers, primary broker first (`cloud` for `arch=cloud`, otherwise `fog`), then earliest arrival. Messages of another run or another `arch` are counted, not written.
+
+```
+run_id,msg_id,arch,profile,devices,t_sensor,t_decision,t_actuator,latency_ms,decision_ms,broker,rx_ts
+```
+
+`latency_ms` is `t_actuator - t_sensor`, `decision_ms` is `t_decision - t_sensor`. `rx_ts` is the arrival at the orchestrator, on the Monitoring clock. Includes records after the window, such as a drained backlog. Filter on `t_sensor` and `window` for window statistics.
+
+### anomaly.csv
+
+One row per `(device_id, msg_id)`, same rules, `agri/anomaly/+`.
+
+```
+run_id,msg_id,device_id,ts,score,is_anomaly,broker,rx_ts
+```
+
+`is_anomaly` is `True` or `False`.
+
+### readings.csv
+
+Outage runs only. One row per `(device_id, msg_id)` from `agri/sensors/+`. The rows with `broker` equal to the primary broker tell which readings reached the decision side, and `rx_ts` when.
+
+```
+run_id,msg_id,device_id,ts,broker,rx_ts
+```
+
+### outage.csv
+
+Outage runs that reached the outage phase. One row.
+
+```
+run_id,requested_s,mode,down_ts,up_ts,duration_s,exit_code
+```
+
+`down_ts` and `up_ts` are the times printed by `outage.sh`, on the Router clock, empty if not printed. `duration_s` is their difference.
+
+### labels.csv and partial-labels.csv
+
+Exactly one of the two exists in a run that reached `collect`. `labels.csv` when every Edge VM answered. `partial-labels.csv` when an Edge VM gave no valid file, with the rows of the others. Do not use a partial file as complete ground truth. Sorted by `ts`. Rows of another `run_id` are dropped.
+
+```
+run_id,device_id,ts,seq,kind,field,episode
+```
+
+`kind` is `spike`, `stuck` or `drift`. `field` is a message field. Join to `anomaly.csv` with `msg_id` = `<run_id>.<device_id>.<seq>`. A reading without a row is not anomalous. A header alone is a valid file.
+
+### router_counters.csv
+
+Two phases, four rows each when readable, at `start` and `end` of the window.
+
+```
+run_id,phase,ts,iface,tx_bytes,rx_bytes
+```
+
+`iface` is `wan-a` or `wan-b`. Bytes as read from `traffic-counters.sh show`, IP layer, tx counted before netem. Use differences.
+
+### resources.csv
+
+Long format, range queries over the window with step `prometheus.step_s`.
+
+```
+run_id,series,vm,service,ts,value
+```
+
+| `series` | `service` | Value | Query |
+|---|---|---|---|
+| `container_cpu_cores` | Compose service | CPU cores | `rate(container_cpu_usage_seconds_total[60s])` |
+| `container_memory_bytes` | Compose service | Bytes | `container_memory_working_set_bytes` |
+| `overhead_cadvisor_cpu_cores` | `cadvisor` | CPU cores | Same |
+| `overhead_cadvisor_memory_bytes` | `cadvisor` | Bytes | Same |
+| `overhead_mosquitto_exporter_cpu_cores` | `mosquitto-exporter` | CPU cores | Same |
+| `overhead_mosquitto_exporter_memory_bytes` | `mosquitto-exporter` | Bytes | Same |
+| `vm_cpu_pct` | empty | Percent of all CPUs of the VM | `node_cpu_seconds_total`, idle, 60 s rate |
+| `vm_memory_used_bytes` | empty | Bytes | Total minus available |
+| `vm_net_rx_bytes_per_s` | empty | Bytes per second | Physical interfaces, 60 s rate |
+| `vm_net_tx_bytes_per_s` | empty | Bytes per second | Physical interfaces, 60 s rate |
+
+`vm` is the Prometheus label: `cloud`, `fog`, `edge<k>`, and for the `vm_` series also `router`, `monitoring`, `access`. The tools of the metrics profile appear only on `overhead_` rows. With a warm-up below 60 s, the first points of a CPU series use a shorter range than 60 s, as in the pilot; the full matrix warms up for 60 s.
+
+### service_metrics.csv
+
+Instant queries at three moments: `start` and `end` of the window, `final` at the end of `drain`. Long format, one row per series.
+
+```
+run_id,phase,ts,job,vm,metric,labels,value
+```
+
+`job` is `decision`, `gateway` or `vsensors`. `labels` is `key=value` pairs joined by `,`, sorted, for example `kind=sensors,result=accepted`, without `job`, `vm`, `instance`, `role`. Parse this column with the CSV reader, since it is quoted when it has commas.
+
+Metrics: `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `decision_messages_total`, `decision_commands_total`, `decision_results_total`, `decision_outputs_total`, `decision_anomalies_total`, `decision_inference_seconds_sum`, `decision_inference_seconds_count`, `gw_received_messages_total`, `gw_routed_messages_total`, `gw_invalid_messages_total`, `sf_queue_length`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `sf_drain_seconds`, `sf_drains_total`, `vs_messages_published_total`, `vs_publish_errors_total`, `vs_skipped_ticks_total`.
+
+Services restart in every run, so counters start near 0 when the fleet starts. `sf_drain_seconds` is a gauge and holds the last completed drain, so read it at `final`. A store-and-forward-off run counts its losses in `sf_lost_messages_total` of each service.
+
+### mqtt_fog.jsonl.gz and mqtt_cloud.jsonl.gz
+
+Everything received from that broker, one JSON object per line: `rx_ts`, `topic`, `payload` (the message as a string, unparsed). Topics: `agri/results/+`, `agri/actuator/+`, `agri/anomaly/+`, `agri/status/+`, and `agri/sensors/+` in outage runs. Latency runs do not capture readings, to keep the disk usage low; use `vs_messages_published_total` and `decision_messages_total` there. Compare `agri/status/router` to `outage.csv` only as a check.
+
+## Not carried over
+
+| Old code | Why |
+|---|---|
+| Energy family and operator prompts | Node energy belongs to field F1 |
+| `capture.sh`, packet capture | Removed in M3 |
+| `summary.json`, per-run statistics | M6 computes them. The old file mixed a second analysis into the orchestrator |
+| Fog to Cloud ping check | `validate-profiles.sh` validates profiles. The exit code of `wan-profile.sh` covers a failed switch |
+| Local-clock and log fallbacks for outage times | Times now come only from `outage.sh` stdout |
+| Prometheus through `docker exec` | Prometheus publishes `127.0.0.1:9090` |
+| `/metrics` read with curl on the VM | Metrics ports are published on the mgmt address only. Prometheus has them |
+
+## Tests
+
+Linux: `python3.12 tools/run_tests.py experiments`
+
+Windows: `py -3.12 tools\run_tests.py experiments`
+
+No VM, Docker or real broker. `tests/conftest.py` has a fake testbed that answers the remote commands and acts as Prometheus, and it uses `FakeBroker` from `agri_common.testing`. `tests/fake_ssh.py` stands in for the `ssh` program, so the real subprocess code runs. One test uses a real HTTP client against a local fake Prometheus. `tests/test_contracts.py` checks the interfaces against the real files of `infra/`, `router/`, `broker/`, `monitor/` and `services/`, and calls the real `switch-placement.sh --dry-run`. That test skips visibly when bash is missing.

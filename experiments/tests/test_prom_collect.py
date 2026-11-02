@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import http.server
+import json
+import threading
+from types import SimpleNamespace
+
+import pytest
+from conftest import CHRONY_OK, EXPERIMENTS, Rig
+
+from agri_exp import collect, prom
+from agri_exp.envconfig import PLACEMENT_TABLE
+
+
+def test_cpu_query_uses_a_60_second_rate_and_memory_is_working_set():
+    assert "rate(container_cpu_usage_seconds_total" in prom.CONTAINER_QUERIES["cpu_cores"]
+    assert "[60s]" in prom.CONTAINER_QUERIES["cpu_cores"]
+    assert "container_memory_working_set_bytes" in prom.CONTAINER_QUERIES["memory_bytes"]
+    assert 'job="cadvisor"' in prom.CONTAINER_QUERIES["memory_bytes"]
+
+
+def test_real_http_client_against_a_local_fake_prometheus(tmp_path):
+    rig = Rig(tmp_path)
+    rig.testbed.config = {"arch": "fog", "publisher": "direct", "store_forward": "off"}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = rig.testbed.http_get(f"http://fake{self.path}").encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *arguments):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = prom.Prometheus(f"http://127.0.0.1:{server.server_address[1]}")
+        services = collect.expected_services("fog", rig.env.edges, rig.testbed.table)
+        check = prom.check_store_forward(client, 1790000000.0, "fog", services, False)
+        rows, seen = prom.collect_resources(client, "r", 1790000000.0, 1790000100.0, 10)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert check["ok"]
+    assert ("fog", "decision") in seen["cpu_cores"]
+    assert any(row["series"] == "vm_cpu_pct" for row in rows)
+    assert client.failures == []
+
+
+def test_prometheus_error_answers_are_recorded_after_retry():
+    calls = []
+
+    def get(url):
+        calls.append(url)
+        return json.dumps({"status": "error", "error": "bad"})
+
+    client = prom.Prometheus("http://x", get=get)
+    assert client.query("up", 1.0) == []
+    assert len(calls) == 2
+    assert "status error" in client.failures[0]
+
+
+def test_prometheus_not_json_is_a_failure():
+    client = prom.Prometheus("http://x", get=lambda url: "<html>", attempts=1)
+    assert client.query_range("up", 1.0, 2.0, 1) == []
+    assert client.failures
+
+
+def test_placement_filters_hub_rows():
+    table = collect.load_placement(PLACEMENT_TABLE)
+    assert {vm for _, vm in table} == {"edge", "fog", "cloud"}
+    assert table[("edge", "edge")] == ["vsensors", "gateway", "decision"]
+    assert table[("fog", "fog")] == ["mosquitto", "gateway", "decision"]
+    assert table[("cloud", "cloud")] == ["mosquitto", "decision"]
+
+
+def test_expected_services_expand_every_edge():
+    table = collect.load_placement(PLACEMENT_TABLE)
+    expected = collect.expected_services("edge", ("edge1", "edge2", "edge3"), table)
+    assert ("edge3", "decision") in expected
+    assert ("fog", "mosquitto") in expected
+    assert ("fog", "gateway") not in expected
+
+
+def test_bad_placement_row_is_an_error(tmp_path):
+    path = tmp_path / "placement.tsv"
+    path.write_text("edge edge vsensors\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        collect.load_placement(path)
+    with pytest.raises(ValueError):
+        collect.expected_services("edge", ("edge1",), {})
+
+
+def test_split_container_names():
+    assert prom.split_container("agri-edge-vsensors-1") == "vsensors"
+    assert prom.split_container("agri-fog-mosquitto-exporter-1") == "mosquitto-exporter"
+    assert prom.split_container("agri-monitor-prometheus-1") is None
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("wan_state=down ts=100.5\nwan_state=up ts=130.75\n", {"down_ts": 100.5, "up_ts": 130.75}),
+        ("wan_state=down ts=100\n", {"down_ts": 100.0, "up_ts": None}),
+        ("noise\nwan_state=sideways ts=1\n", {"down_ts": None, "up_ts": None}),
+        ("", {"down_ts": None, "up_ts": None}),
+    ],
+)
+def test_parse_outage_stdout(text, expected):
+    assert collect.parse_outage_stdout(text) == expected
+
+
+def test_parse_wan_counters_needs_all_four():
+    full = (
+        '# HELP x\nagri_wan_tx_bytes_total{iface="wan-a"} 1\nagri_wan_tx_bytes_total{iface="wan-b"} 2\n'
+        'agri_wan_rx_bytes_total{iface="wan-a"} 3\nagri_wan_rx_bytes_total{iface="wan-b"} 4\n'
+    )
+    assert collect.parse_wan_counters(full)["wan-b"] == {"tx_bytes": 2, "rx_bytes": 4}
+    assert collect.parse_wan_counters('agri_wan_tx_bytes_total{iface="wan-a"} 1\n') == {}
+
+
+def test_parse_chrony():
+    parsed = collect.parse_chrony(CHRONY_OK)
+    assert parsed["offset_ms"] == pytest.approx(0.2)
+    assert parsed["ok"] is True
+    assert collect.parse_chrony("506 Cannot talk to chronyd") is None
+    far = CHRONY_OK.replace("0.0002,", "0.5,", 1)
+    assert collect.parse_chrony(far)["ok"] is False
+
+
+def test_parse_labels_requires_the_exact_header():
+    assert collect.parse_labels("") is None
+    assert collect.parse_labels("device_id,ts\nx,1\n") is None
+    rows = collect.parse_labels("run_id,device_id,ts,seq,kind,field,episode\nr,d,1.5,2,stuck,temp_c,4\n")
+    assert rows == [{"run_id": "r", "device_id": "d", "ts": "1.5", "seq": "2", "kind": "stuck", "field": "temp_c", "episode": "4"}]
+    assert collect.parse_labels("run_id,device_id,ts,seq,kind,field,episode\n") == []
+
+
+def test_merge_labels_is_sorted_by_time(tmp_path):
+    head = "run_id,device_id,ts,seq,kind,field,episode\n"
+    answers = {
+        "edge1": SimpleNamespace(rc=0, stdout=head + "r,a,5.0,1,spike,temp_c,1\n"),
+        "edge2": SimpleNamespace(rc=0, stdout=head + "r,b,2.0,1,spike,temp_c,1\n"),
+    }
+    warnings = []
+    info = collect.merge_labels(tmp_path, "r", answers, warnings)
+    assert info["file"] == "labels.csv"
+    assert (tmp_path / "labels.csv").read_text(encoding="utf-8").splitlines()[1].startswith("r,b,2.0")
+    assert warnings == []
+
+
+def test_index_keeps_one_row_per_run(tmp_path):
+    path = tmp_path / "index.csv"
+    collect.update_index(path, {"run_id": "a", "status": "failed"})
+    collect.update_index(path, {"run_id": "b", "status": "ok"})
+    collect.update_index(path, {"run_id": "a", "status": "ok"})
+    text = path.read_text(encoding="utf-8").splitlines()
+    assert text[0].split(",") == collect.INDEX_COLUMNS
+    assert len(text) == 3
+
+
+def test_git_head_parser():
+    assert collect.parse_git_head("nonsense") == {"commit": None, "date": None}
+    assert collect.parse_git_head("a" * 40 + " 2026-01-01\n")["commit"] == "a" * 40
+
+
+def test_readme_lists_every_column_and_meta_key(tmp_path):
+    readme = (EXPERIMENTS / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Run data layout", 1)[1]
+    for columns in (
+        collect.RESULT_COLUMNS,
+        collect.ANOMALY_COLUMNS,
+        collect.READING_COLUMNS,
+        collect.LABEL_COLUMNS,
+        collect.ROUTER_COLUMNS,
+        collect.RESOURCE_COLUMNS,
+        collect.SERVICE_METRIC_COLUMNS,
+        collect.OUTAGE_COLUMNS,
+        collect.INDEX_COLUMNS,
+    ):
+        assert ",".join(columns) in section
+    rig = Rig(tmp_path)
+    from conftest import one_run_matrix
+
+    _, _, meta = rig.run_single(one_run_matrix())
+    for key in meta:
+        assert f"`{key}`" in section, key
+    for series in ("container_cpu_cores", "overhead_cadvisor_cpu_cores", "overhead_mosquitto_exporter_memory_bytes", "vm_cpu_pct"):
+        assert f"`{series}`" in section
+    for metric in prom.SERVICE_METRICS:
+        assert f"`{metric}`" in section
