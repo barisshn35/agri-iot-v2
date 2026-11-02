@@ -71,6 +71,10 @@ def http_get(url: str, timeout: float = 15.0) -> str:
         return response.read().decode("utf-8", "replace")
 
 
+def quick_http_get(url: str) -> str:
+    return http_get(url, timeout=3.0)
+
+
 class Prometheus:
     def __init__(self, url: str, get: Callable[[str], str] = http_get, attempts: int = 2):
         self.url = url.rstrip("/")

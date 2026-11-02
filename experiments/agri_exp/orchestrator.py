@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import time
 import traceback
@@ -10,6 +11,7 @@ from typing import Any, Callable
 from . import __version__, collect, prom
 from .capture import Capture, topics_for
 from .envconfig import MONITORING, Env
+from .live import LiveMonitor, StatePublisher
 from .matrix import Condition, Matrix
 from .remote import TIMEOUT_RC, CommandError, Commands, Executor, Result, split_devices
 from .state import FAILED, INCOMPLETE, INTERRUPTED, INVALID, OK, RUNNING, StateFile
@@ -22,7 +24,7 @@ PHASES = (
     "capture",
     "fleet",
     "warmup",
-    "window",
+    "measure",
     "outage",
     "recovery",
     "fleet_stop",
@@ -40,6 +42,8 @@ RESTORED_SIGNAL_CODES = (129, 130, 131, 143)
 PROFILE_RETRIES = 3
 PROFILE_RETRY_WAIT_S = 2.0
 META_FORMAT = 1
+PANEL_CHECK_ATTEMPTS = 5
+PANEL_CHECK_WAIT_S = 2.0
 RAW_BROKERS = ("fog", "cloud")
 PhaseListener = Callable[[str, str, float], None]
 
@@ -97,6 +101,9 @@ class Orchestrator:
         out: Callable[[str], None] = print,
         on_phase: PhaseListener | None = None,
         max_consecutive_failures: int = 3,
+        publisher: StatePublisher | None = None,
+        panel_get: Callable[[str], str] = prom.quick_http_get,
+        live_interval_s: float = 5.0,
     ):
         self.env = env
         self.matrix = matrix
@@ -116,13 +123,33 @@ class Orchestrator:
         self._outage_handle = None
         self._current_meta: dict[str, Any] | None = None
         self._versions: dict[str, Any] | None = None
+        self.publisher = publisher
+        self.panel_get = panel_get
+        self.live_interval_s = live_interval_s
+        quick_get = prom.quick_http_get if prometheus.get is prom.http_get else prometheus.get
+        self.live_prometheus = prom.Prometheus(prometheus.url, get=quick_get, attempts=1)
+        self._monitor: LiveMonitor | None = None
+        self._remaining: list[Condition] = []
+        self._finished: set[str] = set()
+        self._active_profile: str | None = None
+        self._wan_state: str | None = None
+        self._run_started = 0.0
 
     def run(self, run_ids: list[str]) -> CampaignReport:
+        self.publish_idle()
+        try:
+            return self._run_campaign(run_ids)
+        finally:
+            self.publish_idle()
+
+    def _run_campaign(self, run_ids: list[str]) -> CampaignReport:
         report = CampaignReport()
         conditions = self.matrix.by_run_id()
         consecutive = 0
+        self._remaining = [conditions[run_id] for run_id in run_ids]
         for number, run_id in enumerate(run_ids, 1):
             self.out(f"=== [{number}/{len(run_ids)}] {run_id}")
+            self._remaining = self._remaining[1:]
             try:
                 status = self.run_one(conditions[run_id], number)
             except KeyboardInterrupt:
@@ -145,6 +172,69 @@ class Orchestrator:
             self.reset_testbed()
         return report
 
+    def _done_count(self) -> int:
+        if self.state:
+            return sum(1 for run_id in self.state.plan if self.state.status(run_id) in (OK, INVALID, INCOMPLETE, FAILED))
+        return len(self._finished)
+
+    def publish_idle(self) -> None:
+        if self.publisher:
+            self.publisher.idle(self._active_profile, self._wan_state, self._done_count(), len(self.matrix.conditions))
+
+    def _publish_phase(self, condition: Condition, phase: str, moment: float, duration_s: float | None) -> None:
+        if not self.publisher:
+            return
+        elapsed = max(0.0, moment - self._run_started)
+        eta = max(0.0, condition.estimate_s() - elapsed) + sum(item.estimate_s() for item in self._remaining)
+        self.publisher.write_current(
+            {
+                "phase": phase,
+                "run_id": condition.run_id,
+                "family": condition.experiment,
+                "condition": {
+                    "arch": condition.arch,
+                    "profile": condition.profile,
+                    "devices": condition.devices,
+                    "outage_s": condition.outage_s,
+                    "store_forward": condition.store_forward,
+                },
+                "round": condition.rep + 1,
+                "phase_started_at": moment,
+                "phase_ends_at": None if duration_s is None else moment + duration_s,
+                "done": self._done_count(),
+                "total": len(self.matrix.conditions),
+                "eta_s": round(eta, 1),
+                "placement": condition.arch,
+                "profile": self._active_profile,
+                "wan_state": self._wan_state,
+            }
+        )
+
+    def _start_monitor(self, condition: Condition, expected: list[tuple[str, str]]) -> None:
+        if not self.publisher:
+            return
+        decision_vms = [vm for vm, service in expected if service == "decision"]
+        queue_vms = [vm for vm, service in expected if service in ("decision", "gateway")]
+        self._monitor = LiveMonitor(
+            condition.run_id,
+            self.publisher,
+            self.live_prometheus,
+            self.clock.now,
+            decision_vms,
+            sorted(set(queue_vms)),
+            self.live_interval_s,
+            self.out,
+        )
+        self.capture.set_listener(self._monitor.on_message)
+        self._monitor.start()
+
+    def _stop_monitor(self) -> None:
+        monitor, self._monitor = self._monitor, None
+        if monitor is None:
+            return
+        self.capture.set_listener(None)
+        monitor.stop()
+
     def run_one(self, condition: Condition, plan_index: int = 0) -> str:
         run_dir = self.campaign_dir / condition.run_id
         attempt = self.state.attempts(condition.run_id) + 1 if self.state else 1
@@ -153,6 +243,7 @@ class Orchestrator:
             run_dir.mkdir(parents=True)
         meta = self._new_meta(condition, plan_index, attempt)
         self._current_meta = meta
+        self._run_started = self.clock.now()
         if self.state:
             self.state.mark(condition.run_id, RUNNING, self.clock.now())
         try:
@@ -209,6 +300,7 @@ class Orchestrator:
             "window": None,
             "outage": None,
             "store_forward_check": None,
+            "panel_check": None,
             "expected_containers": [],
             "missing_containers": [],
             "unexpected_containers": [],
@@ -223,10 +315,11 @@ class Orchestrator:
             "counters": {},
         }
 
-    def _phase(self, condition: Condition, meta: dict[str, Any], phase: str) -> None:
+    def _phase(self, condition: Condition, meta: dict[str, Any], phase: str, duration_s: float | None = None) -> None:
         moment = self.clock.now()
         meta["phases"][phase] = moment
         self.out(f"  phase {phase}")
+        self._publish_phase(condition, phase, moment, duration_s)
         if self.state:
             self.state.mark_phase(condition.run_id, phase, moment)
         if self.on_phase:
@@ -246,6 +339,8 @@ class Orchestrator:
 
         self._phase(condition, meta, "profile")
         self.executor.run(self.commands.wan_profile(condition.profile))
+        self._active_profile = condition.profile
+        self._wan_state = "up"
 
         self._phase(condition, meta, "reset")
         for vm in [*self.env.edges, "fog", "cloud"]:
@@ -259,6 +354,7 @@ class Orchestrator:
         meta["versions"]["images"] = {vm: self.executor.run(self.commands.images(vm)).stdout.splitlines() for vm in self.env.stack_vms()}
 
         self._phase(condition, meta, "capture")
+        self._start_monitor(condition, expected)
         self.capture.start(run_dir, topics_for(condition.has_outage))
         self._capture_active = True
 
@@ -266,17 +362,18 @@ class Orchestrator:
         for vm in self.env.edges:
             self.executor.run(self.commands.fleet_start(vm))
 
-        self._phase(condition, meta, "warmup")
-        self.clock.sleep(timing.warmup_s)
+        self._phase(condition, meta, "warmup", timing.warmup_s)
+        self._warmup_with_panel_check(meta, timing.warmup_s)
 
-        self._phase(condition, meta, "window")
+        self._phase(condition, meta, "measure", timing.outage_at_s if condition.has_outage else timing.measure_s)
         window_start = self.clock.now()
         counters_start = self._read_router("start", condition, meta, window_start)
         if condition.has_outage:
             self.clock.sleep(timing.outage_at_s)
-            self._phase(condition, meta, "outage")
+            self._wan_state = "down"
+            self._phase(condition, meta, "outage", condition.outage_s)
             self._run_outage(condition, run_dir, meta)
-            self._phase(condition, meta, "recovery")
+            self._phase(condition, meta, "recovery", timing.recovery_s)
             self.clock.sleep(timing.recovery_s)
         else:
             self.clock.sleep(timing.measure_s)
@@ -288,13 +385,14 @@ class Orchestrator:
         for vm in self.env.edges:
             self.executor.run(self.commands.fleet_stop(vm))
 
-        self._phase(condition, meta, "drain")
+        self._phase(condition, meta, "drain", timing.drain_s)
         self.clock.sleep(timing.drain_s)
         final_moment = self.clock.now()
 
         self._phase(condition, meta, "capture_stop")
         self._capture_status = dict(self.capture.stop())
         self._capture_active = False
+        self._stop_monitor()
 
         self._phase(condition, meta, "teardown")
         self._stop_stacks()
@@ -303,6 +401,39 @@ class Orchestrator:
         self._phase(condition, meta, "collect")
         if not self.dry:
             self._collect(condition, run_dir, meta, expected, final_moment, counters_start, counters_end)
+
+    def _warmup_with_panel_check(self, meta: dict[str, Any], warmup_s: float) -> None:
+        budget = PANEL_CHECK_ATTEMPTS * PANEL_CHECK_WAIT_S
+        started = self.clock.now()
+        self.clock.sleep(max(0.0, warmup_s - budget))
+        meta["panel_check"] = self._check_panel()
+        self.clock.sleep(max(0.0, warmup_s - (self.clock.now() - started)))
+
+    def _check_panel(self) -> dict[str, Any]:
+        url = self.env.panel_internal_url
+        record: dict[str, Any] = {"status": "skipped", "url": url, "checked_at": self.clock.now(), "attempts": 0, "brokers": None, "detail": ""}
+        if not url:
+            record["detail"] = "panel_internal_url is empty, no panel deployed"
+            return record
+        if self.dry:
+            self.out(f"    [panel] GET {url}")
+            return record
+        for attempt in range(1, PANEL_CHECK_ATTEMPTS + 1):
+            record["attempts"] = attempt
+            record["checked_at"] = self.clock.now()
+            try:
+                answer = json.loads(self.panel_get(url))
+                brokers = answer.get("brokers") or {}
+                connected = answer["connected"] is True or any(value is True for value in brokers.values())
+            except (OSError, ValueError, KeyError, AttributeError) as error:
+                record.update(status="unreachable", brokers=None, detail=f"{type(error).__name__}: {error}")
+            else:
+                record.update(status="connected" if connected else "clear", brokers=brokers, detail="")
+                if not connected:
+                    return record
+            if attempt < PANEL_CHECK_ATTEMPTS:
+                self.clock.sleep(PANEL_CHECK_WAIT_S)
+        return record
 
     def _start_services(self, condition: Condition, per_edge: list[int]) -> None:
         publisher = "sf_queue" if condition.store_forward else "direct"
@@ -315,6 +446,7 @@ class Orchestrator:
                 "SEED": str(condition.seed),
                 "ANOMALY_RATE": f"{condition.anomaly_rate:g}",
                 "SENSOR_INTERVAL_S": f"{condition.interval_s:g}",
+                "TIME_SCALE": f"{condition.time_scale:g}",
             }
             if vm in devices_by_edge:
                 settings["DEVICES"] = str(devices_by_edge[vm])
@@ -335,6 +467,7 @@ class Orchestrator:
         self._outage_handle = self.executor.start(command)
         result = self._outage_handle.wait(command.timeout_s)
         self._outage_handle = None
+        self._wan_state = "down" if result.rc == OUTAGE_NOT_RESTORED else "up"
         self._record_outage(condition, run_dir, record, result, meta)
         if result.rc == 0:
             return
@@ -419,7 +552,10 @@ class Orchestrator:
             except Exception as error:
                 self.out(f"  warning: capture did not stop cleanly: {error}")
             self._capture_active = False
-        self._soft(self.commands.wan_profile("clear"), attempts=PROFILE_RETRIES)
+        self._stop_monitor()
+        cleared = self._soft(self.commands.wan_profile("clear"), attempts=PROFILE_RETRIES)
+        if cleared.rc == 0:
+            self._active_profile = "clear"
         for vm in self.env.edges:
             self._soft(self.commands.fleet_stop(vm))
         self._stop_stacks()
@@ -541,10 +677,18 @@ class Orchestrator:
     def _classify(self, meta: dict[str, Any]) -> str:
         if self.dry:
             return OK
+        reasons = []
+        panel = meta["panel_check"]
+        if panel["status"] == "connected":
+            reasons.append(f"panel holds a broker connection during the run: {panel['brokers']}")
+        elif panel["status"] == "unreachable":
+            reasons.append(f"panel state unreachable, non-interference cannot be shown: {panel['detail']}")
         check = meta["store_forward_check"]
         expected_off = not meta["condition"]["store_forward"]
         if check["mismatch"] or (expected_off and not check["verified"]):
-            meta["error"] = "store-and-forward setting not verified: " + "; ".join(check["problems"])
+            reasons.append("store-and-forward setting not verified: " + "; ".join(check["problems"]))
+        if reasons:
+            meta["error"] = " | ".join(reasons)
             return INVALID
         return INCOMPLETE if meta["gaps"] else OK
 
@@ -553,6 +697,7 @@ class Orchestrator:
         meta["status"] = status
         meta["phases"]["finished"] = self.clock.now()
         self._current_meta = None
+        self._finished.add(condition.run_id)
         if self.dry:
             return
         collect.write_json(run_dir / "meta.json", meta)

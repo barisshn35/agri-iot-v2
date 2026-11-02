@@ -5,6 +5,7 @@ randomize: true
 defaults:
   repetitions: 1
   anomaly_rate: 0.02
+  time_scale: 360
   timing:
     warmup_s: 30
     measure_s: 120

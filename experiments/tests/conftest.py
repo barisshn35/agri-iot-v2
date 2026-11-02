@@ -11,6 +11,7 @@ from agri_common.testing import FakeBroker
 from agri_exp import collect, prom
 from agri_exp.capture import BrokerCapture
 from agri_exp.envconfig import build_env
+from agri_exp.live import StatePublisher
 from agri_exp.matrix import build_matrix
 from agri_exp.orchestrator import Clock, Orchestrator
 from agri_exp.remote import CommandError, Result
@@ -26,7 +27,7 @@ def base_env_data(tmp_path: Path, edges: int = 2) -> dict:
     inventory["edges"]["count"] = edges
     path = tmp_path / "inventory.yml"
     path.write_text(yaml.safe_dump(inventory), encoding="utf-8")
-    return {"inventory": str(path), "brokers": {"fog": {"user": "orchestrator"}, "cloud": {"user": "orchestrator"}}}
+    return {"inventory": str(path), "state_dir": str(tmp_path / "state"), "textfile_dir": str(tmp_path / "textfile"), "brokers": {"fog": {"user": "orchestrator"}, "cloud": {"user": "orchestrator"}}}
 
 
 class FakeClock(Clock):
@@ -99,6 +100,7 @@ class Testbed:
         self.metric_values: dict[str, float] = {}
         self.missing_metrics: set[str] = set()
         self.emit_results = True
+        self.commands_by_time: dict[float, float] | None = None
 
     def _publish_for_arch(self) -> str:
         return self.env.brokers["cloud" if self.config["arch"] == "cloud" else "fog"].host
@@ -264,6 +266,8 @@ class Testbed:
         return [{"metric": {"vm": vm}, "values": [[start, "12.5"]]} for vm in self.env.stack_vms()]
 
     def _instant(self, query: str, at: float) -> list[dict]:
+        if query.startswith("sum("):
+            return self._live_instant(query, at)
         name = query.split("{", 1)[0]
         rows = []
         for vm, service in self.services():
@@ -281,6 +285,20 @@ class Testbed:
             elif name in prom.SERVICE_METRICS and name not in self.missing_metrics and _metric_job(name, service):
                 rows.append({"metric": base, "value": [at, str(self.metric_values.get(name, 0.0))]})
         return rows
+
+
+    def _live_value(self, query: str, at: float):
+        if "decision_commands_total" in query:
+            if self.commands_by_time is None:
+                return 100.0 + (at - 1_790_000_000.0) / 10.0
+            return self.commands_by_time.get(at)
+        if "sf_queue_length" in query:
+            return 7.0
+        return 0.25
+
+    def _live_instant(self, query: str, at: float) -> list[dict]:
+        value = self._live_value(query, at)
+        return [] if value is None else [{"metric": {}, "value": [at, str(value)]}]
 
 
 def _metric_job(metric: str, service: str) -> bool:
@@ -306,15 +324,25 @@ def one_run_matrix(**factors) -> object:
 
 
 class Rig:
-    def __init__(self, tmp_path: Path, edges: int = 2):
+    def __init__(self, tmp_path: Path, edges: int = 2, **env_values):
         self.tmp_path = tmp_path
-        self.env = build_env(base_env_data(tmp_path, edges))
+        self.env = build_env({**base_env_data(tmp_path, edges), **env_values})
         self.brokers = {broker.host: FakeBroker(name) for name, broker in self.env.brokers.items()}
         self.testbed = Testbed(self.env, self.brokers)
         self.unreachable: set[str] = set()
         self.output: list[str] = []
         self.phases: list[tuple[str, str]] = []
         self.campaign_dir = tmp_path / "campaign"
+        self.panel_answers: list = []
+        self.panel_calls: list[str] = []
+        self.publisher = StatePublisher(self.env.state_path(), self.env.textfile_dir, self.testbed.clock.now, self.output.append)
+
+    def panel_get(self, url: str) -> str:
+        self.panel_calls.append(url)
+        answer = self.panel_answers.pop(0) if len(self.panel_answers) > 1 else self.panel_answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer if isinstance(answer, str) else json.dumps(answer)
 
     def client_factory(self, settings):
         connected = settings.host not in self.unreachable
@@ -334,6 +362,9 @@ class Rig:
             clock=self.testbed.clock,
             out=self.output.append,
             on_phase=lambda run_id, phase, moment: self.phases.append((run_id, phase)),
+            publisher=self.publisher,
+            panel_get=self.panel_get,
+            live_interval_s=3600.0,
         )
 
     def run_single(self, matrix) -> tuple[str, Path, dict]:

@@ -74,6 +74,18 @@ Corrected from the old code: deduplication by `msg_id` instead of `ts`; the one-
 
 Known gaps: the panel uses clean sessions, so it misses messages while down. Hub-only data in field edge and fog modes does not reach the panel.
 
+## M4b Observation layer
+
+The owner's addendum arrived after M4, so this milestone holds its work. `panel_summary.json` and the hub access need M6 and M7, so they are finished in those milestones.
+
+Done so far:
+- SSH is allowed from the access and Monitoring VMs, with addresses from the inventory. The reason is in `docs/testbed.md`.
+- Orchestrator: `experiments/state/current.json` and `live.json`, written atomically; textfile `agri_orchestrator.prom` with `agri_run_phase{phase}` and `agri_run_results_total`; `GET /api/internal/broker-state` before warmup ends, where an open panel connection or an unreachable panel makes the run `invalid`, recorded under `panel_check` in `meta.json`. Tests: experiments 185 passed.
+
+Manual: `textfile_dir` on Monitoring is root-only after `prepare.sh`. Give the orchestrator user write access, for example `sudo setfacl -m u:<user>:rwx /var/lib/node_exporter/textfile_collector`, or the alert metrics stay missing and the orchestrator only warns.
+
+Validity finding: a result exists only per valve command, so latency samples are few. Measured over 200 seeds, 10 devices, 600 s: `TIME_SCALE` 60 gives a mean of 10.3 results (minimum 2), 360 gives 29.2 (minimum 17). The pilot had zero results in 84 of 200 seeds at 60 and in none at 360. The matrices now use 360. Message-level p99 at low device counts remains weak, so the run-level statistics carry the interpretation.
+
 ## M5 Virtual orchestrator
 
 Done: `experiments/` with matrices, run loop, collection, invalid and incomplete logic, resume from the state file. `experiments/README.md` documents the run data layout.

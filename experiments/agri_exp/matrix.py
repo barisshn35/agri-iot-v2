@@ -30,6 +30,7 @@ TIMING_DEFAULTS = {
 RE_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_:-]{0,39}")
 RE_NAME = re.compile(r"[a-z0-9][a-z0-9_]{0,15}")
 MAX_OUTAGE_S = 86400
+DEFAULT_TIME_SCALE = 60.0
 
 
 class MatrixError(ValueError):
@@ -60,6 +61,7 @@ class Condition:
     outage_s: int
     store_forward: bool
     anomaly_rate: float
+    time_scale: float
     outage_mode: str
     timing: Timing
 
@@ -92,6 +94,7 @@ class Condition:
             "outage_s": self.outage_s,
             "store_forward": self.store_forward,
             "anomaly_rate": self.anomaly_rate,
+            "time_scale": self.time_scale,
             "outage_mode": self.outage_mode if self.has_outage else None,
         }
 
@@ -213,6 +216,12 @@ def _anomaly_rate(value: Any) -> float:
     return float(value)
 
 
+def _time_scale(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        raise MatrixError(f"time_scale must be above 0, got {value!r}")
+    return float(value)
+
+
 def _levels(name: str, factors: Mapping[str, Any]) -> dict[str, list[Any]]:
     levels: dict[str, list[Any]] = {}
     for key in FACTORS:
@@ -236,7 +245,7 @@ def _build_experiment(experiment, index, defaults, base_timing, seed, names, war
     if name in names:
         raise MatrixError(f"duplicate experiment name {name!r}")
     names.add(name)
-    unknown = set(experiment) - {"name", "factors", "repetitions", "timing", "anomaly_rate", "outage_mode", "description"}
+    unknown = set(experiment) - {"name", "factors", "repetitions", "timing", "anomaly_rate", "time_scale", "outage_mode", "description"}
     if unknown:
         raise MatrixError(f"{name}: unknown keys {sorted(unknown)}")
     repetitions = experiment.get("repetitions", defaults.get("repetitions", 1))
@@ -246,6 +255,7 @@ def _build_experiment(experiment, index, defaults, base_timing, seed, names, war
     if mode not in OUTAGE_MODES:
         raise MatrixError(f"{name}: outage_mode must be one of {OUTAGE_MODES}")
     rate = _anomaly_rate(experiment.get("anomaly_rate", defaults.get("anomaly_rate", 0)))
+    time_scale = _time_scale(experiment.get("time_scale", defaults.get("time_scale", DEFAULT_TIME_SCALE)))
     timing = _timing(experiment.get("timing"), base_timing)
     factors = experiment.get("factors")
     if not isinstance(factors, dict) or not factors:
@@ -271,6 +281,7 @@ def _build_experiment(experiment, index, defaults, base_timing, seed, names, war
                     rep=rep,
                     seed=run_seed(seed, run_id),
                     anomaly_rate=rate,
+                    time_scale=time_scale,
                     outage_mode=mode,
                     timing=timing,
                     **chosen,
@@ -291,7 +302,7 @@ def build_matrix(data: Any) -> Matrix:
     defaults = data.get("defaults") or {}
     if not isinstance(defaults, dict):
         raise MatrixError("defaults must be a mapping")
-    unknown = set(defaults) - {"repetitions", "anomaly_rate", "timing", "outage_mode"}
+    unknown = set(defaults) - {"repetitions", "anomaly_rate", "time_scale", "timing", "outage_mode"}
     if unknown:
         raise MatrixError(f"unknown defaults: {sorted(unknown)}")
     experiments = data.get("experiments")

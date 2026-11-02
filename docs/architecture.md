@@ -51,6 +51,8 @@ This table is the single definition of names not fixed elsewhere. Use them uncha
 | Decision metrics | `decision_ack_timeouts_total`, `decision_info{placement,store_and_forward}` |
 | Router metrics | `agri_wan_tx_bytes_total{iface}`, `agri_wan_rx_bytes_total{iface}`; `iface` is `wan-a` or `wan-b`; textfile `agri_router.prom` |
 | Router variables | `MQTT_PUBLISH_TIMEOUT_S` |
+| Orchestrator metrics | `agri_run_phase{phase}`, `agri_run_results_total`; textfile `agri_orchestrator.prom` |
+| Orchestrator settings | `state_dir`, `textfile_dir`, `panel_internal_url` |
 | Run status | `ok`, `invalid`, `incomplete`, `failed`, `interrupted` |
 | Status node names | `router`, `fieldfog`, `hub`, `n1`, `n2`, `nodewatch`, `gateway-<NODE_ID>`, `decision-<NODE_ID>` |
 

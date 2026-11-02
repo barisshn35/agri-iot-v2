@@ -27,6 +27,8 @@ class Capture(Protocol):
 
     def stop(self) -> dict[str, dict[str, Any]]: ...
 
+    def set_listener(self, listener: Callable[[str, bytes, float], None] | None) -> None: ...
+
 
 class BrokerCapture:
     def __init__(
@@ -46,6 +48,10 @@ class BrokerCapture:
         self._files: dict[str, Any] = {}
         self._status: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
+        self._listener: Callable[[str, bytes, float], None] | None = None
+
+    def set_listener(self, listener: Callable[[str, bytes, float], None] | None) -> None:
+        self._listener = listener
 
     def _attach(self, name: str, run_dir: Path, topics: Sequence[str]) -> None:
         broker = self.env.brokers[name]
@@ -70,14 +76,21 @@ class BrokerCapture:
                     status["disconnects"] += 1
 
         def on_message(topic: str, payload: bytes) -> None:
+            rx_ts = self.clock()
             line = json.dumps(
-                {"rx_ts": round(self.clock(), 6), "topic": topic, "payload": payload.decode("utf-8", "replace")},
+                {"rx_ts": round(rx_ts, 6), "topic": topic, "payload": payload.decode("utf-8", "replace")},
                 separators=(",", ":"),
             )
             with self._lock:
                 if not stream.closed:
                     stream.write(line + "\n")
                     status["messages"] += 1
+            listener = self._listener
+            if listener is not None:
+                try:
+                    listener(topic, payload, rx_ts)
+                except Exception as error:
+                    self.log(f"  warning: live listener failed: {error}")
 
         client = self.client_factory(broker.settings())
         client.add_connection_listener(on_connection)
@@ -131,3 +144,6 @@ class NullCapture:
 
     def stop(self) -> dict[str, dict[str, Any]]:
         return {}
+
+    def set_listener(self, listener: Callable[[str, bytes, float], None] | None) -> None:
+        pass

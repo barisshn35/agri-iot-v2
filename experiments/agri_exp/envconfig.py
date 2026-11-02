@@ -14,7 +14,7 @@ EXPERIMENTS_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = EXPERIMENTS_DIR.parent
 PLACEMENT_TABLE = REPO_ROOT / "infra" / "compose" / "placement.tsv"
 CLOUD_BROKER_PORT = 8883
-TOP_KEYS = {"inventory", "data_dir", "ssh", "paths", "brokers", "prometheus"}
+TOP_KEYS = {"inventory", "data_dir", "state_dir", "textfile_dir", "panel_internal_url", "ssh", "paths", "brokers", "prometheus"}
 SSH_KEYS = {"user", "identity_file", "connect_timeout_s", "options"}
 PATH_KEYS = {"repo_dir", "router_dir", "labels_csv"}
 BROKER_KEYS = {"user", "password_file", "ca_file"}
@@ -73,7 +73,14 @@ class Env:
     prometheus_url: str
     prometheus_step_s: float
     data_dir: str
+    state_dir: str = "state"
+    textfile_dir: str = ""
+    panel_internal_url: str = ""
     placement_table: Path = PLACEMENT_TABLE
+
+    def state_path(self) -> Path:
+        path = Path(self.state_dir)
+        return path if path.is_absolute() else EXPERIMENTS_DIR / path
 
     def host_of(self, vm: str) -> str:
         if vm not in self.hosts:
@@ -181,6 +188,9 @@ def build_env(data: Any, base_dir: Path = EXPERIMENTS_DIR) -> Env:
         prometheus_url=str(prometheus.get("url", "http://127.0.0.1:9090")).rstrip("/"),
         prometheus_step_s=float(prometheus.get("step_s", 10)),
         data_dir=str(data.get("data_dir", "data")),
+        state_dir=str(data.get("state_dir") or "state"),
+        textfile_dir=str(data.get("textfile_dir") or ""),
+        panel_internal_url=str(data.get("panel_internal_url") or ""),
     )
 
 

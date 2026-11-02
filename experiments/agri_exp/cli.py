@@ -7,6 +7,7 @@ from typing import Callable, Sequence
 
 from . import collect, prom
 from .capture import BrokerCapture, NullCapture
+from .live import StatePublisher
 from .envconfig import EXPERIMENTS_DIR, EnvError, load_env
 from .matrix import MatrixError, format_duration, load_matrix, summary_lines
 from .orchestrator import Clock, Orchestrator, VirtualClock
@@ -39,6 +40,8 @@ def main(
     prometheus_factory=None,
     clock: Clock | None = None,
     on_phase=None,
+    panel_get=None,
+    live_interval_s: float = 5.0,
 ) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -77,6 +80,11 @@ def main(
     state_path = campaign_dir / "state.json"
     plan_ids = [condition.run_id for condition in plan]
     state = None
+    publisher = None
+    run_clock = clock or Clock()
+    if not args.dry_run:
+        publisher = StatePublisher(env.state_path(), env.textfile_dir, run_clock.now, out)
+        publisher.idle(total=len(plan))
     if args.dry_run:
         peek = StateFile.peek(state_path) or {}
         pending = pending_runs(plan_ids, peek.get("runs", {}), args.retry_failed)
@@ -163,9 +171,12 @@ def main(
         prometheus,
         campaign_dir=campaign_dir,
         state=state,
-        clock=clock or Clock(),
+        clock=run_clock,
         out=out,
         on_phase=on_phase,
+        publisher=publisher,
+        panel_get=panel_get or prom.quick_http_get,
+        live_interval_s=live_interval_s,
     )
 
     def on_terminate(signum, frame):

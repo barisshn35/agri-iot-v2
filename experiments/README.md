@@ -35,6 +35,9 @@ The orchestrator connects directly to the mgmt address of each VM. `infra/firewa
 | `brokers.cloud.user`, `.password_file`, `.ca_file` | `orchestrator` | Cloud mgmt, port 8883, TLS |
 | `prometheus.url` | `http://127.0.0.1:9090` | |
 | `prometheus.step_s` | 10 | Step of range queries, the cAdvisor scrape interval |
+| `state_dir` | `state` | Relative to `experiments/`. See "Live state" |
+| `textfile_dir` | empty, no file | node_exporter textfile folder. The example has `/var/lib/node_exporter/textfile_collector` |
+| `panel_internal_url` | empty, check skipped | Full URL of the panel endpoint. The example has `http://127.0.0.1:8081/api/internal/broker-state` |
 
 Unknown keys are refused. A real run refuses to start when a broker password file is missing or empty. MQTT client ids are `orchestrator-fog` and `orchestrator-cloud`, with persistent sessions; the reset of each run removes them from the brokers.
 
@@ -74,6 +77,20 @@ A matrix has `name`, `seed`, `randomize`, `defaults` (`repetitions`, `anomaly_ra
 | `cooldown_s` | After the services stop |
 | `overhead_s` | Used only for the estimate: SSH, placement, collection |
 
+`time_scale` is 360 in both matrices, passed as `TIME_SCALE`. A result exists only per valve command, so this setting decides the number of latency samples. Measured offline with the real `vsensors` model and decision rule, 200 seeds per row, `anomaly_rate` 0.02:
+
+| Run | `TIME_SCALE` 60 (service default) | `TIME_SCALE` 360 |
+|---|---|---|
+| One device, 600 s window, 5 s interval | mean 1.03 results | mean 2.92 |
+| One device, 120 s window, 5 s interval | mean 0.12 | mean 1.00 |
+| 10 devices, 600 s, 5 s | mean 10.3, min 2 | mean 29.2, min 17, p5 23 |
+| 10 devices, 600 s, 1 s | mean 11.7, min 4 | mean 31.0, min 17, p5 25 |
+| 10 devices, pilot 120 s window after 30 s warm-up | mean 1.1, zero results in 84 of 200 runs | mean 8.9, min 3, zero in 0 of 200 |
+
+360 gave the highest mean at a 600 s window of the values tried from 60 to 900. Above it the mean falls: a 60 s hold spans so many simulated hours that the soil dries below 45 % before the close is allowed, and the valve stays open. A simulated day lasts 240 s real time. The value is the same in all runs, so placements stay comparable. Individual 10-device runs can still fall below 30.
+
+The same offline model with the real Isolation Forest, 40 devices at 5 s, 600 s, shows anomaly detection near chance at both values: F1 0.037 at 60, 0.028 at 360. Recall falls from 0.56 to 0.08 and false positives from 1779 to 284. The analysis should not present anomaly scores from these windows without this caveat.
+
 `anomaly_rate` is 0.02 in both matrices, the same as the contamination of the Isolation Forest, so `labels.csv` has content. The specification gives no value. This is a choice to review.
 
 Run id: `<experiment>-<arch>-<profile>-n<devices>-i<interval>[-o<outage_s>][-sf<0|1>]-k<rep>`, `rep` counted from 0, at most 40 characters, the `RUN_ID` rule of `services/vsensors`. It appears in every reading as `msg_id` `<run_id>.<device_id>.<seq>`. Seed: the first 31 bits of `sha256("<matrix seed>:<run id>")`, so it does not depend on the order.
@@ -82,7 +99,7 @@ Order: repetition k of every condition forms round k, and each round is a permut
 
 ## Life of a run
 
-The phases below are the only states of the run loop. `agri_exp.orchestrator.PHASES` lists them. Each transition goes through `Orchestrator._phase`, which stores the time in `meta.json`, writes `phase` to the state file, and calls the `on_phase(run_id, phase, ts)` callback.
+The phases below are the only states of the run loop, apart from `idle` in `state/current.json`. `agri_exp.orchestrator.PHASES` lists them. Each transition goes through `Orchestrator._phase`, which stores the time in `meta.json`, writes `phase` to the state file, and calls the `on_phase(run_id, phase, ts)` callback.
 
 | Phase | Action |
 |---|---|
@@ -92,8 +109,8 @@ The phases below are the only states of the run loop. `agri_exp.orchestrator.PHA
 | `services` | Cloud, Fog, Edge VMs: `bash switch-placement.sh <P> --vm <role> --metrics --no-fleet --net-profile --gateway-publisher --store-and-forward --set ... --wait` |
 | `capture` | Subscribes to both brokers before any reading exists |
 | `fleet` | `bash compose.sh --vm edge up -d vsensors` on each Edge VM |
-| `warmup` | Waits `warmup_s` |
-| `window` | Reads router counters, waits `measure_s` or `outage_at_s` |
+| `warmup` | Waits `warmup_s`, and asks the panel for its broker state before it ends |
+| `measure` | Reads router counters, waits `measure_s` or `outage_at_s` |
 | `outage` | Outage runs only: `sudo -n outage.sh <s> <mode>`, blocks until it ends |
 | `recovery` | Outage runs only: waits `recovery_s` |
 | `fleet_stop` | Window end, reads router counters, `compose.sh --vm edge stop vsensors`. The 30 s stop grace lets SIGTERM flush `labels.csv` |
@@ -132,7 +149,7 @@ Exactly `ok`, `invalid`, `incomplete`, `failed`, `interrupted`. The first rule t
 |---|---|
 | `interrupted` | Stopped by the operator, or the orchestrator died |
 | `failed` | A step failed, the lifecycle did not finish |
-| `invalid` | The metrics contradict the store-and-forward setting, or a store-and-forward-off run cannot be verified |
+| `invalid` | The metrics contradict the store-and-forward setting, a store-and-forward-off run cannot be verified, or the panel held a broker connection or could not be asked |
 | `incomplete` | At least one entry in `gaps` |
 | `ok` | None of these |
 
@@ -163,6 +180,69 @@ Gap kinds, each `{"kind", "detail"}` in `meta.json`:
 These are warnings, and do not change the status: missing labels from an Edge VM, dropped anomaly scoring, clock offset above 1 ms, no result records, unknown containers, missing overhead series, an old `labels.csv` after the reset.
 
 Required metrics: on each `decision`, `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `sf_drain_seconds`; on each `gateway`, the three `sf_` ones; on each `vsensors`, `vs_messages_published_total`.
+
+## Non-interference check
+
+The panel must hold no broker connection during a run, because an extra subscriber loads the Fog or Cloud VM depending on the placement. Before the warm-up ends the orchestrator asks `panel_internal_url`, which answers `{"connected": bool, "brokers": {"fog": bool, "cloud": bool, "hub": bool}}`. The panel closes its connections after it sees a non-idle phase, so up to 5 attempts are made 2 s apart, inside the warm-up. Any connection, an unreachable panel or an unusable answer after the last attempt makes the run `invalid`, with the reason in `meta.json`. An empty URL records `skipped`.
+
+## Live state
+
+Indicative only, for the panel. Statistics come from `analysis/`. The panel mounts `state/` read only. Files are written to a temporary file in the same folder and renamed, mode 0644. A write failure only warns and never stops a run. `state/.gitignore` keeps the folder in the repository and the outputs out of it.
+
+### state/current.json
+
+```
+{phase, run_id, family, condition, round, phase_started_at, phase_ends_at, done, total, eta_s, placement, profile, wan_state, updated_at}
+```
+
+| Key | Content |
+|---|---|
+| `phase` | `idle` or a phase of "Life of a run" |
+| `run_id`, `family` | Run id, experiment name. Null when idle |
+| `condition` | `arch`, `profile`, `devices`, `outage_s`, `store_forward`. Null when idle |
+| `round` | Repetition, from 1. Null when idle |
+| `phase_started_at` | Epoch seconds |
+| `phase_ends_at` | Planned end for `warmup`, `measure`, `outage`, `recovery`, `drain`, otherwise null |
+| `done`, `total` | Finished runs of the matrix (`interrupted` not counted), runs in the matrix |
+| `eta_s` | Estimate for this start, from the matrix durations. Null when idle |
+| `placement` | Same as `arch`. Null when idle |
+| `profile` | Netem profile last applied, null if none yet |
+| `wan_state` | `up` or `down`, as commanded by the orchestrator, null if not known yet |
+| `updated_at` | Time of this write. `live.json` has it too. An old value in a non-idle phase means a killed orchestrator |
+
+`idle` is written before work starts, at the campaign end and on a stop, after the testbed reset. Between runs of a campaign the phase is never `idle`, so the panel stays off the brokers.
+
+### state/live.json
+
+Written every 5 s while the capture runs. Empty `windows` and null `run_id` when idle.
+
+```
+{run_id, updated_at, windows: [{t, n_results, n_expected, p50_ms, p95_ms, queue_len, decision_cpu}]}
+```
+
+At most 90 windows of 10 s, the last 15 minutes, oldest first, including the open one and windows without results.
+
+| Key | Content |
+|---|---|
+| `t` | Window start, epoch seconds, a multiple of 10 |
+| `n_results` | Unique `agri/results/+` records of this run by arrival time at the orchestrator, from the existing capture |
+| `p50_ms`, `p95_ms` | `t_actuator - t_sensor` of those records, linear interpolation. Null without records |
+| `n_expected` | Increase of `decision_commands_total` over the window, summed over the active decision services. A result exists only per command, not per reading, so readings would be the wrong base. Taken as the difference of two instant queries, because `increase` over 10 s has too few samples at a 10 s scrape |
+| `queue_len` | `sum(sf_queue_length)` of the active gateways and decision services at the window end |
+| `decision_cpu` | CPU cores of the active decision containers, cAdvisor, 60 s rate, at the window end |
+
+The three Prometheus values are null in the open window, when no series exists, and when Prometheus fails. A failure never stops the run or the file writes, and a later write tries again. With a 10 s scrape, `n_expected` can differ from `n_results` by one window.
+
+### agri_orchestrator.prom
+
+Written atomically to `textfile_dir` at every phase change and every live write. The Monitoring VM node_exporter exports it, with label `vm="monitoring"`.
+
+```
+agri_run_phase{phase="measure"} 1
+agri_run_results_total 123
+```
+
+`agri_run_phase` exists only for the current phase. `agri_run_results_total` is a counter of unique results since the orchestrator started. `infra/template/prepare.sh` makes this folder writable only by root, so the operator must grant the orchestrator user write access, or the file is missing and only a warning appears.
 
 ## Run data layout
 
@@ -225,7 +305,7 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `attempt` | int | From 1 |
 | `plan_index` | int | Position among the runs of this start, from 1 |
 | `matrix` | object | `name`, `sha256`, `seed` |
-| `condition` | object | `experiment`, `rep`, `arch`, `profile`, `devices`, `interval_s`, `outage_s`, `store_forward`, `anomaly_rate`, `outage_mode` (null without an outage) |
+| `condition` | object | `experiment`, `rep`, `arch`, `profile`, `devices`, `interval_s`, `outage_s`, `store_forward`, `anomaly_rate`, `time_scale`, `outage_mode` (null without an outage) |
 | `timing` | object | The timing keys above, in seconds |
 | `edges` | list | Edge VM names |
 | `devices_per_edge` | object | VM name to device count |
@@ -233,6 +313,7 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `window` | object or null | `start`, `end`, `seconds`. Measurement window on the Monitoring clock. Null if not reached |
 | `outage` | object or null | `requested_s`, `mode`, `down_ts`, `up_ts`, `duration_s`, `exit_code`, `source` (`outage.sh stdout`) |
 | `store_forward_check` | object or null | `expected`, `checked_at`, `verified`, `ok`, `mismatch`, `problems`, `services`. Each service: `vm`, `service`, `observed_info`, `observed_placement`, `observed_store_enabled`, `expected_info`, `expected_store_enabled`, `verifiable`, `ok` |
+| `panel_check` | object or null | `status` (`skipped`, `clear`, `connected`, `unreachable`), `url`, `checked_at`, `attempts`, `brokers` (panel answer), `detail` |
 | `expected_containers` | list | `<vm>/<service>` from `placement.tsv`, without hub rows |
 | `missing_containers` | list | `<vm>/<service>/<cpu_cores or memory_bytes>` |
 | `unexpected_containers` | list | `<vm>/<service>` seen but not expected |
