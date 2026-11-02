@@ -1,0 +1,87 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "agri-iot/sensor.json",
+  "title": "sensor",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "device_id",
+    "arch",
+    "ts",
+    "soil_moisture",
+    "temp_c",
+    "humidity",
+    "source",
+    "msg_id"
+  ],
+  "properties": {
+    "device_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "arch": {
+      "type": "string",
+      "enum": [
+        "edge",
+        "fog",
+        "cloud"
+      ]
+    },
+    "ts": {
+      "type": "number",
+      "minimum": 1000000000,
+      "maximum": 10000000000
+    },
+    "soil_moisture": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "temp_c": {
+      "type": "number",
+      "minimum": -50,
+      "maximum": 100
+    },
+    "humidity": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "esp32",
+        "virtual"
+      ]
+    },
+    "msg_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "soil_moisture_30": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "soil_temp_c": {
+      "type": "number",
+      "minimum": -50,
+      "maximum": 100
+    },
+    "pressure_hpa": {
+      "type": "number",
+      "minimum": 300,
+      "maximum": 1200
+    },
+    "lux": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 200000
+    },
+    "rain": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    }
+  }
+}

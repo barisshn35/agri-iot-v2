@@ -14,7 +14,9 @@ Timestamps are epoch seconds (float, UTC, millisecond resolution). Every message
 | `agri/results/<arch>` | `msg_id, arch, profile, devices, t_sensor, t_decision, t_actuator` | |
 | `agri/cmd/<device_id>` | `action, ts, msg_id` | |
 
-Value sets: `arch` is `edge`, `fog` or `cloud`. `source` is `esp32` or `virtual`. `action` is `open` or `close`. `wan_state` is `up` or `down`. `event` is `node_lost` or `node_back`. `tls` is a boolean.
+Value sets: `arch` is `edge`, `fog` or `cloud`. `source` is `esp32` or `virtual`. `action` is `open` or `close`. `wan_state` is `up` or `down`. `event` is `node_lost` or `node_back`. `tls` is a boolean. `reason` is free text, at most 64 characters; devices use `threshold`. Unknown fields are rejected. Numeric ranges are in the schema files. Timestamps are floored to milliseconds, which keeps them ordered on one clock.
+
+The `ts` of a command is `t_decision`. Delivery is at least once, so every receiver drops repeats by `msg_id`. A reading is never rejected for being old: store-and-forward replays them after an outage. The hold time of the rule is measured between reading timestamps.
 
 ## Command, confirmation and result
 

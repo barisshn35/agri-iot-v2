@@ -1,0 +1,58 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "agri-iot/power.json",
+  "title": "power",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "device_id",
+    "ts",
+    "arch",
+    "tls",
+    "current_ma",
+    "voltage_v",
+    "power_mw",
+    "msg_id"
+  ],
+  "properties": {
+    "device_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "ts": {
+      "type": "number",
+      "minimum": 1000000000,
+      "maximum": 10000000000
+    },
+    "arch": {
+      "type": "string",
+      "enum": [
+        "edge",
+        "fog",
+        "cloud"
+      ]
+    },
+    "tls": {
+      "type": "boolean"
+    },
+    "current_ma": {
+      "type": "number",
+      "minimum": -5000,
+      "maximum": 5000
+    },
+    "voltage_v": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 60
+    },
+    "power_mw": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "msg_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    }
+  }
+}

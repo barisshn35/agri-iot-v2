@@ -34,15 +34,21 @@ This table is the single definition of names not fixed elsewhere. Use them uncha
 | Extra test package | `services/integration`: end-to-end tests across the services with the fake broker from `agri_common.testing` |
 | Compose services | `vsensors`, `gateway`, `decision`, `nodewatch`, `mosquitto`, `cadvisor`, `mosquitto-exporter` |
 | Images | `agri-iot/<service>:<version>` |
-| Shared variables | `PLACEMENT`, `EDGE_ID`, `NODE_ID`, `NET_PROFILE`, `MQTT_HOST`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PASSWORD`, `MQTT_TLS`, `MQTT_CA_FILE`, `UPSTREAM_MQTT_HOST`, `UPSTREAM_MQTT_PORT`, `UPSTREAM_MQTT_USER`, `UPSTREAM_MQTT_PASSWORD`, `DEVICE_FILTER`, `MGMT_IP`, `METRICS_PORT`, `DECISION_STORE_AND_FORWARD`, `GATEWAY_PUBLISHER`, `ANOMALY_RATE`, `ACK_TIMEOUT_S` |
+| Shared variables | `PLACEMENT`, `EDGE_ID`, `NODE_ID`, `NET_PROFILE`, `MQTT_HOST`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PASSWORD`, `MQTT_TLS`, `MQTT_CA_FILE`, `UPSTREAM_MQTT_HOST`, `UPSTREAM_MQTT_PORT`, `UPSTREAM_MQTT_USER`, `UPSTREAM_MQTT_PASSWORD`, `DEVICE_FILTER`, `MGMT_IP`, `METRICS_PORT`, `DECISION_STORE_AND_FORWARD`, `GATEWAY_PUBLISHER`, `ANOMALY_RATE`, `ACK_TIMEOUT_S`, `UPSTREAM_MQTT_TLS`, `UPSTREAM_MQTT_CA_FILE`, `MQTT_KEEPALIVE_S`, `DEDUP_SIZE`, `LOG_LEVEL` |
+| Queue variables | `SF_DB_PATH`, `SF_MAX_MESSAGES`, `SF_DRAIN_RATE`, `SF_MAX_INFLIGHT`, `SF_INFLIGHT_TIMEOUT_S`, `SF_STATUS_INTERVAL_S`, `SF_SQLITE_SYNC` |
+| Decision variables | `EXPERIMENT_DEVICES`, `ANOMALY_QUEUE_SIZE` |
+| Gateway variables | `RAW_PREFIX`, `MAX_PAYLOAD_BYTES`, `FUTURE_TOLERANCE_S` |
+| Sensor fleet variables | `DEVICES`, `SENSOR_INTERVAL_S`, `VSENSORS_MODE`, `SEED`, `DURATION_S`, `RUN_ID`, `TIME_SCALE`, `SIM_START_HOUR`, `JITTER`, `RATE_SKEW`, `DATASET_PATH`, `SCAN_STATION`, `SCAN_START`, `SCAN_END`, `REPLAY_PATH`, `REPLAY_DEVICE`, `LABELS_PATH`, `ACK_DELAY_MS` |
+| MQTT client ids | `decision-<NODE_ID>`, `gateway-<NODE_ID>`, `gateway-<NODE_ID>-up`, `vsensors-<EDGE_ID>` |
 | Device ids | Virtual: `vs-<EDGE_ID>-<nnnn>`; field: `n1`, `n2` |
+| Reading `msg_id` | Virtual: `<RUN_ID>.<device_id>.<seq>` |
 | Metrics ports | decision 9108, vsensors 9109, gateway 9110, cAdvisor 9111, node_exporter 9100, mosquitto-exporter 9234, nodewatch 9112 |
-| Queue metrics | `sf_queue_length`, `sf_dropped_messages_total`, `sf_drain_seconds`, `sf_store_enabled` |
+| Queue metrics | `sf_queue_length`, `sf_dropped_messages_total`, `sf_drain_seconds` (gauge, last completed drain), `sf_store_enabled`, `sf_lost_messages_total`, `sf_drains_total` |
 | Gateway metric | `gw_info{placement,publisher}` |
 | Decision metrics | `decision_ack_timeouts_total`, `decision_info{placement,store_and_forward}` |
 | Router metrics | `agri_wan_tx_bytes_total{iface}`, `agri_wan_rx_bytes_total{iface}` |
 | Run status | `ok`, `invalid`, `incomplete`, `failed`, `interrupted` |
-| Status node names | `router`, `fieldfog`, `hub`, `n1`, `n2`, `nodewatch` |
+| Status node names | `router`, `fieldfog`, `hub`, `n1`, `n2`, `nodewatch`, `gateway-<NODE_ID>`, `decision-<NODE_ID>` |
 
 ## Source layout
 

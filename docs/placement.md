@@ -22,7 +22,7 @@ Devices are the virtual sensors on an Edge VM. `P` is `raw/agri/<EDGE_ID>`.
 | Confirmation | same path as a reading, topic `actuator` | same path as a reading, topic `actuator` | same path as a reading, topic `actuator` |
 | Result | Fog broker `agri/results/edge` | Fog broker `agri/results/fog` | Cloud broker `agri/results/cloud` |
 
-Each Edge decision service handles only its own devices, selected by `DEVICE_FILTER=vs-<EDGE_ID>-*`.
+Each Edge decision service and each Edge gateway handles only its own devices, selected by `DEVICE_FILTER=vs-<EDGE_ID>-*`, the default when `EDGE_ID` is set. The Fog gateway subscribes to `raw/agri/+/...` and returns each command on the prefix of the device.
 
 ## What crosses the WAN
 
