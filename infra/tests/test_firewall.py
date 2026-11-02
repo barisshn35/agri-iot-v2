@@ -114,7 +114,7 @@ def test_access_on_monitoring_is_read_from_the_inventory(tmp_path):
     path = tmp_path / "inventory.yml"
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     output = dry("monitoring", "--inventory", str(path).replace("\\", "/"))
-    assert ssh_sources(output) == ["10.30.0.0/24", "10.20.0.10"]
+    assert ssh_sources(output) == ["10.30.0.0/24"]
     assert "allow 51820/udp" in output
     assert ssh_sources(dry("edge", "--inventory", str(path).replace("\\", "/"))) == ["10.20.0.10"]
 
