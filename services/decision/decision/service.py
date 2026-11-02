@@ -158,6 +158,8 @@ class DecisionService:
                 result = "duplicate" if self.confirmed.seen((device_id, confirmation["msg_id"])) else "unmatched"
                 if result == "unmatched":
                     self.confirmed.forget((device_id, confirmation["msg_id"]))
+                    if pending is None:
+                        self._follow_device_state(device_id, confirmation)
                 metrics.messages.labels("actuator", result).inc()
                 return
             del self.pending[device_id]
@@ -165,6 +167,11 @@ class DecisionService:
             metrics.pending.set(len(self.pending))
         metrics.messages.labels("actuator", "ok").inc()
         self._publish_result(pending, confirmation["ts"])
+
+    def _follow_device_state(self, device_id: str, confirmation: dict) -> None:
+        state = self.rule.state(device_id)
+        if state.changed_at is None or confirmation["ts"] >= state.changed_at:
+            self.rule.restore(device_id, confirmation["action"] == "open", confirmation["ts"])
 
     def _publish_result(self, pending: Pending, t_actuator: float) -> None:
         self.metrics.end_to_end.observe(max(0.0, t_actuator - pending.t_sensor))

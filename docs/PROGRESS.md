@@ -88,6 +88,22 @@ Choices to review: `anomaly_rate` 0.02; `interval_s` {5, 1} replaces `rate_hz`; 
 
 Manual: `setup-router.sh` writes no sudoers rule, so the operator must allow `sudo -n` for the router scripts and `pkill`.
 
+## M8 Firmware
+
+Done: `firmware/` with two roles, three modes, TLS on and off, safety behaviour, native tests. Rule vectors are the same file the decision service uses.
+
+Tests: `pio test -e native` 39 passed with a 32-bit MinGW g++; `pio run` built all 4 environments without `secrets.h`; pytest 65 passed.
+
+Not run: real devices, Linux, a real broker, a TLS handshake, driver code. mbedTLS IP SAN matching is unverified, so the hub certificate carries both `hub.agri-field` and `192.168.50.1`.
+
+Beyond the specification: no flow for 10 s closes the pump; a 10 min lockout follows the maximum run time. `MODE` is a build flag, so a mode change means reflashing.
+
+Open question for the owner: `sensor.json` requires `soil_moisture`, `temp_c`, `humidity` on every reading, but N1 has no air humidity and N2 no soil sensor. The firmware sends placeholders: N1 `humidity` 0, N2 `soil_moisture` 100. Analysis must not read those fields as measurements.
+
+Corrected in `services/decision`: it ignored closes started by the device and stayed open, so irrigation never resumed. It now follows the reported state.
+
+Manual: `n1` and `n2` users, `include/secrets.h` per node, calibration of soil, rain and flow (committed values are not measurements), a 10 kOhm pull-down on GPIO26, fixed leases for the MAC addresses.
+
 ## Decisions and corrections
 
 - `barisshn35/agri-iot-v2` did not exist at the start. It was created as a private repository at the owner's request.

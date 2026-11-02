@@ -23,7 +23,8 @@ The `ts` of a command is `t_decision`. Delivery is at least once, so every recei
 1. The decision service evaluates a reading from `agri/sensors/<device_id>`. A state change produces `agri/cmd/<device_id>`. Its `msg_id` is the `msg_id` of the reading that caused it, so one reading maps to one result record.
 2. The device acts and publishes `agri/actuator/<device_id>`. There is no separate acknowledgement topic: this message is the confirmation. It repeats the command `msg_id`, and its `ts` is `t_actuator`.
 3. The decision service matches the confirmation by `device_id`, `action` and `msg_id`, then publishes `agri/results/<arch>` with `t_sensor` (reading `ts`), `t_decision` (when the rule finished) and `t_actuator`.
-4. Without a confirmation before `ACK_TIMEOUT_S`, the service increments `decision_ack_timeouts_total` and publishes no result.
+4. A device can change its pump state by itself, for a lost connection, the maximum run time or missing flow. It then publishes `agri/actuator/<device_id>` with its own `msg_id` (`<id>.link_lost`, `.max_run`, `.no_flow`). No result is produced, and the decision service follows the reported state, so irrigation can resume after the hold time.
+5. Without a confirmation before `ACK_TIMEOUT_S`, the service increments `decision_ack_timeouts_total` and publishes no result.
 
 ## Raw prefix
 

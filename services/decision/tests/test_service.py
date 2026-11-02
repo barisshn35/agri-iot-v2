@@ -273,3 +273,25 @@ def test_process_exits_with_2_on_bad_configuration():
     process = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={"PLACEMENT": "moon", "SYSTEMROOT": __import__("os").environ.get("SYSTEMROOT", "")}, timeout=120)
     assert process.returncode == 2
     assert "PLACEMENT" in process.stderr
+
+
+def test_device_initiated_close_lets_irrigation_resume(harness):
+    harness.reading(20.0, msg_id="r1")
+    harness.confirm(harness.commands()[0])
+    assert harness.service.rule.state("d1").is_open
+    harness.clock.advance(5)
+    safety_close = {"action": "close", "msg_id": "r1.link_lost"}
+    harness.confirm(safety_close)
+    assert harness.results()[1:] == []
+    assert not harness.service.rule.state("d1").is_open
+    harness.clock.advance(61)
+    harness.reading(20.0, msg_id="r2")
+    assert [c["action"] for c in harness.commands()] == ["open", "open"]
+
+
+def test_old_device_state_does_not_replace_newer_state(harness):
+    harness.reading(20.0, msg_id="r1")
+    harness.confirm(harness.commands()[0])
+    changed_at = harness.service.rule.state("d1").changed_at
+    harness.confirm({"action": "close", "msg_id": "old"}, ts=changed_at - 30)
+    assert harness.service.rule.state("d1").is_open
