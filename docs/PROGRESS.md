@@ -44,7 +44,7 @@ Not run: Docker, a real Mosquitto (ACLs are tested on a model), ufw and iptables
 Corrected from the old code: Cloud route to field-net added; `max_queued_bytes` raised because 64 MB would cut the queue; `SF_MAX_MESSAGES` set to 660000; ACLs narrowed from `agri/#`; `max_connections` moved under each listener; vsensors restart is `on-failure:3` because a restart truncates labels; SSH no longer open to any source.
 
 Choices to review:
-- The orchestrator jumps through the access VM for SSH, so the specification rule holds on every other VM.
+- SSH is allowed from the access VM and the Monitoring VM, by decision of the project owner. The first version allowed only the access VM, which would have blocked the orchestrator.
 - DOCKER-USER also covers 1884, 9108, 9109, 9110, 9234, because published ports bypass ufw.
 - The `monitor` role cannot read `agri/cmd/+` (least privilege), so the panel shows no command count. `agri/actuator` and `agri/results` carry the outcome.
 

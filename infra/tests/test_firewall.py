@@ -20,9 +20,27 @@ def ssh_sources(output):
 
 
 @needs_bash
-@pytest.mark.parametrize("role", ["monitoring", "cloud", "fog", "router", "edge"])
-def test_ssh_only_from_the_access_vm(role):
-    assert ssh_sources(dry(role)) == ["10.20.0.5"]
+@pytest.mark.parametrize("role", ["cloud", "fog", "router", "edge"])
+def test_ssh_only_from_the_access_and_monitoring_vms(role):
+    assert ssh_sources(dry(role)) == ["10.20.0.5", "10.20.0.10"]
+
+
+@needs_bash
+def test_monitoring_takes_ssh_only_from_the_access_vm():
+    assert ssh_sources(dry("monitoring")) == ["10.20.0.5"]
+
+
+@needs_bash
+def test_ssh_sources_come_from_the_inventory(tmp_path):
+    raw = yaml.safe_load((INFRA / "inventory.yml").read_text(encoding="utf-8"))
+    for vm in raw["vms"]:
+        if vm["role"] == "access":
+            vm["mgmt_ip"] = "10.20.0.6"
+        if vm["role"] == "monitoring":
+            vm["mgmt_ip"] = "10.20.0.9"
+    path = tmp_path / "inventory.yml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    assert ssh_sources(dry("edge", "--inventory", str(path).replace("\\", "/"))) == ["10.20.0.6", "10.20.0.9"]
 
 
 @needs_bash
@@ -34,7 +52,7 @@ def test_access_role_takes_ssh_from_vpn_and_opens_wireguard():
 
 @needs_bash
 def test_extra_ssh_source_is_explicit():
-    assert ssh_sources(dry("edge", "--also-ssh-from", "10.20.0.10")) == ["10.20.0.5", "10.20.0.10"]
+    assert ssh_sources(dry("edge", "--also-ssh-from", "10.20.0.40")) == ["10.20.0.5", "10.20.0.10", "10.20.0.40"]
     assert run_script(SCRIPT, "edge", "--also-ssh-from", "any", "--dry-run").returncode == 2
 
 

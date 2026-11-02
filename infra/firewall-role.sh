@@ -50,12 +50,12 @@ allow() {
 base_rules() {
   if [ "$ROLE" = "$ACCESS_ROLE" ]; then
     allow "$VPN_CIDR" 22 tcp "ssh from vpn clients"
-    if [ "$MONITORING_IP" != "$ACCESS_IP" ]; then
-      allow "$MONITORING_IP" 22 tcp "ssh jump from orchestrator"
-    fi
     ufw_do allow "$WIREGUARD_PORT/udp" comment wireguard
   else
     allow "$ACCESS_IP" 22 tcp "ssh from access vm"
+  fi
+  if [ "$ROLE" != "monitoring" ] && [ "$MONITORING_IP" != "$ACCESS_IP" ]; then
+    allow "$MONITORING_IP" 22 tcp "ssh from orchestrator on monitoring"
   fi
   local address
   for address in "${ALSO_SSH[@]+"${ALSO_SSH[@]}"}"; do

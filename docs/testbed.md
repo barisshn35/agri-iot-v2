@@ -19,6 +19,10 @@ mgmt-net is 10.20.0.0/24 with gateway 10.20.0.1 (NSX-T Edge Gateway). SSH, NTP, 
 
 Ubuntu Server 24.04 LTS from one template, with Docker and the compose plugin, chrony client (server 10.20.0.10), node_exporter with the textfile collector, ufw, and key-only SSH. Monitoring is the chrony server (`allow 10.20.0.0/24`), target offset below 1 ms. The decision container on an Edge VM is limited to 0.25 CPU and 256 MB.
 
+## SSH access
+
+SSH is allowed only from the access VM and the Monitoring VM. The access VM is the entry point for people, through WireGuard. The Monitoring VM runs the orchestrator, which manages the other VMs over SSH during a campaign. A rule that allowed only the access VM would stop the orchestrator from working, and a jump through the access VM would make a management VM part of every experiment step. `infra/firewall-role.sh` reads both addresses from `infra/inventory.yml`.
+
 ## NSX-T, managed by hand
 
 | Rule | Target | Note |

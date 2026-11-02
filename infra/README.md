@@ -41,8 +41,8 @@ Addresses come from the inventory. Rules go by source network, never by interfac
 
 | Rule | Roles | Source |
 |---|---|---|
-| SSH 22 | All except the access host | `access_host` address, 10.20.0.5 |
-| SSH 22, UDP 51820 | Access host | VPN 10.30.0.0/24 and Monitoring for the orchestrator jump, any |
+| SSH 22 | All except the access host | Access host 10.20.0.5 and Monitoring 10.20.0.10 (Monitoring itself: access host only). Addresses come from the inventory |
+| SSH 22, UDP 51820 | Access host | VPN 10.30.0.0/24 and Monitoring, any |
 | node_exporter 9100 | All | Monitoring 10.20.0.10. Monitoring also from its own Prometheus container, `monitor_docker_cidr` 172.28.0.0/24, the network in `monitor/docker-compose.yml` |
 | cAdvisor 9111 | Cloud, Fog, Edge | Monitoring |
 | MQTT 1883 | Fog | field-net |
@@ -68,7 +68,7 @@ The block is written once between markers. A second run with the same content do
 
 ### SSH from the orchestrator
 
-The specification allows SSH only from the access VM. The orchestrator runs on Monitoring and uses SSH, so it jumps through the access VM (`ssh -J`, the `ssh_jump` setting in `experiments/env.example.yml`). The access VM therefore accepts SSH from Monitoring as well, and every other VM still sees only the access VM as the source. With `access_host: monitoring` no jump is needed. `--also-ssh-from` stays available for special cases.
+The orchestrator runs on Monitoring and manages the other VMs over SSH directly, so SSH is allowed from the access VM and the Monitoring VM. The reason is in `docs/testbed.md`. `--also-ssh-from` stays available for special cases.
 
 ## Access
 
