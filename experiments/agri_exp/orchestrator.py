@@ -301,6 +301,7 @@ class Orchestrator:
             "outage": None,
             "store_forward_check": None,
             "panel_check": None,
+            "profile_check": {"status": "skipped", "detail": "the run ended before the check"},
             "expected_containers": [],
             "missing_containers": [],
             "unexpected_containers": [],
@@ -341,6 +342,11 @@ class Orchestrator:
         self.executor.run(self.commands.wan_profile(condition.profile))
         self._active_profile = condition.profile
         self._wan_state = "up"
+        answer = self.executor.run(self.commands.netem_show())
+        if self.dry:
+            meta["profile_check"] = {"status": "skipped", "detail": "dry run"}
+        else:
+            meta["profile_check"] = collect.check_profile(condition.profile, answer, self.env.profiles_conf)
 
         self._phase(condition, meta, "reset")
         for vm in [*self.env.edges, "fog", "cloud"]:
@@ -678,6 +684,8 @@ class Orchestrator:
         if self.dry:
             return OK
         reasons = []
+        if meta["profile_check"]["status"] == "fail":
+            reasons.append("network profile not as planned: " + meta["profile_check"]["detail"])
         panel = meta["panel_check"]
         if panel["status"] == "connected":
             reasons.append(f"panel holds a broker connection during the run: {panel['brokers']}")

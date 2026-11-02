@@ -89,6 +89,8 @@ Not verified: alert rules have not been executed here, so CI is their first run.
 
 Manual: `mkdir -p ../experiments/state ../experiments/data ../analysis/out` before the panel compose.
 
+- `meta.json` records `profile_check` from `tc qdisc show` on the router; a mismatch makes the run invalid. The parser was tested only against sample output written from memory, so run it on the real router before a campaign: a format mismatch would mark every run invalid.
+
 Manual: `textfile_dir` on Monitoring is root-only after `prepare.sh`. Give the orchestrator user write access, for example `sudo setfacl -m u:<user>:rwx /var/lib/node_exporter/textfile_collector`, or the alert metrics stay missing and the orchestrator only warns.
 
 Validity finding: a result exists only per valve command, so latency samples are few. Measured over 200 seeds, 10 devices, 600 s: `TIME_SCALE` 60 gives a mean of 10.3 results (minimum 2), 360 gives 29.2 (minimum 17). The pilot had zero results in 84 of 200 seeds at 60 and in none at 360. The matrices now use 360. Message-level p99 at low device counts remains weak, so the run-level statistics carry the interpretation.

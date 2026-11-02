@@ -30,6 +30,22 @@ def base_env_data(tmp_path: Path, edges: int = 2) -> dict:
     return {"inventory": str(path), "state_dir": str(tmp_path / "state"), "textfile_dir": str(tmp_path / "textfile"), "brokers": {"fog": {"user": "orchestrator"}, "cloud": {"user": "orchestrator"}}}
 
 
+NETEM_OPTIONS = {
+    "good": "delay 10ms  2ms",
+    "rural": "delay 60ms  15ms loss 1% rate 2Mbit",
+    "poor": "delay 150ms  40ms loss 5% rate 512Kbit",
+}
+
+
+def netem_lines(profile: str) -> str:
+    return (
+        "qdisc noqueue 0: dev lo root refcnt 2\n"
+        "qdisc fq_codel 0: dev ens192 root refcnt 2 limit 10240p flows 1024 quantum 1514\n"
+        f"qdisc netem 8001: dev ens224 root refcnt 2 limit 1000 {NETEM_OPTIONS[profile]}\n"
+        f"qdisc netem 8002: dev ens256 root refcnt 2 limit 1000 {NETEM_OPTIONS[profile]}\n"
+    )
+
+
 class FakeClock(Clock):
     def __init__(self, testbed: "Testbed | None" = None, start: float = 1_790_000_000.0):
         self.current = start
@@ -101,6 +117,8 @@ class Testbed:
         self.missing_metrics: set[str] = set()
         self.emit_results = True
         self.commands_by_time: dict[float, float] | None = None
+        self.applied_profile = "clear"
+        self.tc_answer: Result | None = None
 
     def _publish_for_arch(self) -> str:
         return self.env.brokers["cloud" if self.config["arch"] == "cloud" else "fog"].host
@@ -155,7 +173,10 @@ class Testbed:
                 return result
         argv = command.argv
         if "wan-profile.sh" in text:
+            self.applied_profile = argv[1]
             return Result(0)
+        if argv[:3] == ("tc", "qdisc", "show"):
+            return self.tc_answer or Result(0, netem_lines(self.applied_profile))
         if "switch-placement.sh" in argv:
             self._switch(argv)
             return Result(0)

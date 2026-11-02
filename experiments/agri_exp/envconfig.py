@@ -13,6 +13,7 @@ from agri_infra import inventory as inventory_module
 EXPERIMENTS_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = EXPERIMENTS_DIR.parent
 PLACEMENT_TABLE = REPO_ROOT / "infra" / "compose" / "placement.tsv"
+PROFILES_CONF = REPO_ROOT / "router" / "profiles.conf"
 CLOUD_BROKER_PORT = 8883
 TOP_KEYS = {"inventory", "data_dir", "state_dir", "textfile_dir", "panel_internal_url", "ssh", "paths", "brokers", "prometheus"}
 SSH_KEYS = {"user", "identity_file", "connect_timeout_s", "options"}
@@ -77,6 +78,7 @@ class Env:
     textfile_dir: str = ""
     panel_internal_url: str = ""
     placement_table: Path = PLACEMENT_TABLE
+    profiles_conf: Path = PROFILES_CONF
 
     def state_path(self) -> Path:
         path = Path(self.state_dir)

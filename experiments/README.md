@@ -104,7 +104,7 @@ The phases below are the only states of the run loop, apart from `idle` in `stat
 | Phase | Action |
 |---|---|
 | `versions` | Git heads, router script hashes, first clock offsets |
-| `profile` | `sudo -n wan-profile.sh <profile>` |
+| `profile` | `sudo -n wan-profile.sh <profile>`, then `tc qdisc show` is compared to `router/profiles.conf` |
 | `reset` | Edge VMs, Fog, Cloud: `bash switch-placement.sh <P> --vm <role> --reset-state --no-up`. Removes volumes, broker sessions and `labels.csv` |
 | `services` | Cloud, Fog, Edge VMs: `bash switch-placement.sh <P> --vm <role> --metrics --no-fleet --net-profile --gateway-publisher --store-and-forward --set ... --wait` |
 | `capture` | Subscribes to both brokers before any reading exists |
@@ -149,7 +149,7 @@ Exactly `ok`, `invalid`, `incomplete`, `failed`, `interrupted`. The first rule t
 |---|---|
 | `interrupted` | Stopped by the operator, or the orchestrator died |
 | `failed` | A step failed, the lifecycle did not finish |
-| `invalid` | The metrics contradict the store-and-forward setting, a store-and-forward-off run cannot be verified, or the panel held a broker connection or could not be asked |
+| `invalid` | The metrics contradict the store-and-forward setting, a store-and-forward-off run cannot be verified, the panel held a broker connection or could not be asked, or `profile_check` is `fail` |
 | `incomplete` | At least one entry in `gaps` |
 | `ok` | None of these |
 
@@ -180,6 +180,10 @@ Gap kinds, each `{"kind", "detail"}` in `meta.json`:
 These are warnings, and do not change the status: missing labels from an Edge VM, dropped anomaly scoring, clock offset above 1 ms, no result records, unknown containers, missing overhead series, an old `labels.csv` after the reset.
 
 Required metrics: on each `decision`, `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `sf_drain_seconds`; on each `gateway`, the three `sf_` ones; on each `vsensors`, `vs_messages_published_total`.
+
+## Profile check
+
+After `wan-profile.sh` the orchestrator reads `tc qdisc show` on the Router VM, without traffic and without `sudo`, and compares it to the row of `router/profiles.conf` in its own checkout. It needs netem on exactly two devices, the two exits, each with the delay, jitter, loss and rate of the profile, within 1 %. Devices are not named, because interface names are not fixed. `tc` does not print the distribution, so that is not compared. A difference, an exit without netem, a failing `tc` or an unreadable table gives `fail`, and the run ends as `invalid`. The check confirms the configuration only; `router/validate-profiles.sh` measures the behaviour.
 
 ## Non-interference check
 
@@ -313,6 +317,7 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `window` | object or null | `start`, `end`, `seconds`. Measurement window on the Monitoring clock. Null if not reached |
 | `outage` | object or null | `requested_s`, `mode`, `down_ts`, `up_ts`, `duration_s`, `exit_code`, `source` (`outage.sh stdout`) |
 | `store_forward_check` | object or null | `expected`, `checked_at`, `verified`, `ok`, `mismatch`, `problems`, `services`. Each service: `vm`, `service`, `observed_info`, `observed_placement`, `observed_store_enabled`, `expected_info`, `expected_store_enabled`, `verifiable`, `ok` |
+| `profile_check` | object | `status` (`pass`, `fail`, `skipped`), `detail`. `skipped` means the run ended before the check |
 | `panel_check` | object or null | `status` (`skipped`, `clear`, `connected`, `unreachable`), `url`, `checked_at`, `attempts`, `brokers` (panel answer), `detail` |
 | `expected_containers` | list | `<vm>/<service>` from `placement.tsv`, without hub rows |
 | `missing_containers` | list | `<vm>/<service>/<cpu_cores or memory_bytes>` |

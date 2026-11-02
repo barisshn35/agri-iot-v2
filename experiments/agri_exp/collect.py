@@ -30,6 +30,14 @@ CHRONY_TARGET_MS = 1.0
 WAN_LINE = re.compile(r'^agri_wan_(tx|rx)_bytes_total\{iface="(wan-[ab])"\}\s+(\d+)\s*$')
 OUTAGE_LINE = re.compile(r"^wan_state=(down|up) ts=(\d+(?:\.\d+)?)\s*$")
 TABLE_VMS = ("edge", "fog", "cloud")
+ROUTER_EXITS = 2
+NETEM_LINE = re.compile(r"^qdisc netem \S+ dev (\S+) (.*)$")
+TIME_VALUE = r"(\d+(?:\.\d+)?)(us|ms|s)"
+NETEM_DELAY = re.compile(rf"\bdelay\s+{TIME_VALUE}(?:\s+{TIME_VALUE})?")
+NETEM_LOSS = re.compile(r"\bloss\s+(?:random\s+)?(\d+(?:\.\d+)?)%")
+NETEM_RATE = re.compile(r"\brate\s+(\d+(?:\.\d+)?)([KMG]?)bit\b", re.IGNORECASE)
+TIME_MS = {"us": 0.001, "ms": 1.0, "s": 1000.0}
+RATE_KBIT = {"": 0.001, "K": 1.0, "M": 1000.0, "G": 1000000.0}
 
 
 def write_csv(path: Path, columns: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> int:
@@ -111,6 +119,98 @@ def parse_chrony(text: str) -> dict[str, Any] | None:
             "ok": stratum < 16 and leap == "Normal" and abs(system_s) * 1000 < CHRONY_TARGET_MS,
         }
     return None
+
+
+def _time_ms(number: str, unit: str) -> float:
+    return float(number) * TIME_MS[unit]
+
+
+def _conf_time(text: str) -> float:
+    if text == "-":
+        return 0.0
+    match = re.fullmatch(TIME_VALUE, text)
+    if not match:
+        raise ValueError(f"bad time {text!r}")
+    return _time_ms(match.group(1), match.group(2))
+
+
+def _conf_rate(text: str) -> float | None:
+    if text == "-":
+        return None
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([kmg]?)bit", text)
+    if not match:
+        raise ValueError(f"bad rate {text!r}")
+    return float(match.group(1)) * RATE_KBIT[match.group(2).upper()]
+
+
+def load_profiles(path: Path) -> dict[str, dict[str, Any]]:
+    profiles: dict[str, dict[str, Any]] = {}
+    aliases: dict[str, str] = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        fields = line.split()
+        if not fields:
+            continue
+        if fields[0] == "alias" and len(fields) == 3:
+            aliases[fields[1]] = fields[2]
+            continue
+        if len(fields) != 6:
+            raise ValueError(f"{path}: bad row {line!r}")
+        name, delay, jitter, _distribution, loss, rate = fields
+        profiles[name] = {
+            "delay_ms": _conf_time(delay),
+            "jitter_ms": _conf_time(jitter),
+            "loss_pct": 0.0 if loss == "-" else float(loss.rstrip("%")),
+            "rate_kbit": _conf_rate(rate),
+        }
+    for alias, target in aliases.items():
+        profiles[alias] = profiles[target]
+    return profiles
+
+
+def parse_netem(text: str) -> dict[str, dict[str, Any]]:
+    found: dict[str, dict[str, Any]] = {}
+    for line in text.splitlines():
+        match = NETEM_LINE.match(line.strip())
+        if not match:
+            continue
+        options = match.group(2)
+        delay = NETEM_DELAY.search(options)
+        loss = NETEM_LOSS.search(options)
+        rate = NETEM_RATE.search(options)
+        found[match.group(1)] = {
+            "delay_ms": _time_ms(delay.group(1), delay.group(2)) if delay else 0.0,
+            "jitter_ms": _time_ms(delay.group(3), delay.group(4)) if delay and delay.group(3) else 0.0,
+            "loss_pct": float(loss.group(1)) if loss else 0.0,
+            "rate_kbit": float(rate.group(1)) * RATE_KBIT[rate.group(2).upper()] if rate else None,
+        }
+    return found
+
+
+def _close(observed: float | None, wanted: float | None) -> bool:
+    if observed is None or wanted is None:
+        return observed is None and wanted is None
+    return abs(observed - wanted) <= max(0.01, abs(wanted) * 0.01)
+
+
+def check_profile(profile: str, answer: Any, profiles_conf: Path) -> dict[str, str]:
+    try:
+        wanted = load_profiles(profiles_conf)[profile]
+    except (OSError, ValueError, KeyError) as error:
+        return {"status": "fail", "detail": f"expected profile {profile} unknown: {type(error).__name__}: {error}"}
+    if answer.rc != 0:
+        return {"status": "fail", "detail": f"tc qdisc show failed with exit {answer.rc}: {answer.stderr.strip()[:200]}"}
+    active = parse_netem(answer.stdout)
+    if len(active) != ROUTER_EXITS:
+        return {"status": "fail", "detail": f"profile {profile}: expected netem on {ROUTER_EXITS} exits, found {sorted(active) or 'none'}"}
+    problems = []
+    for device, observed in sorted(active.items()):
+        for key, value in wanted.items():
+            if not _close(observed[key], value):
+                problems.append(f"{device} {key} {observed[key]}, expected {value}")
+    if problems:
+        return {"status": "fail", "detail": f"profile {profile}: " + "; ".join(problems)}
+    values = ", ".join(f"{key} {value}" for key, value in wanted.items())
+    return {"status": "pass", "detail": f"profile {profile} on {', '.join(sorted(active))}: {values}. tc does not show the distribution"}
 
 
 def parse_git_head(text: str) -> dict[str, Any]:
