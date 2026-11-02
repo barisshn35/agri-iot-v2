@@ -1,0 +1,25 @@
+{
+  "data": "fake",
+  "format": 1,
+  "outputs": {
+    "rq1_performance/dunn.csv": "fixture",
+    "rq1_performance/kruskal.csv": "fixture",
+    "rq1_performance/latency_good.csv": "fixture",
+    "rq1_performance/latency_poor.csv": "fixture",
+    "rq1_performance/latency_rural.csv": "fixture",
+    "rq1_performance/panel_summary.json": "fixture",
+    "rq1_performance/scaling.csv": "fixture",
+    "rq2_resilience/field_f2.csv": "fixture",
+    "rq2_resilience/outage.csv": "fixture",
+    "rq2_resilience/panel_summary.json": "fixture",
+    "rq3_cost_security/anomaly.csv": "fixture",
+    "rq3_cost_security/energy_tahmini.csv": "fixture",
+    "rq3_cost_security/field_f1.csv": "fixture",
+    "rq3_cost_security/panel_summary.json": "fixture",
+    "rq3_cost_security/resources.csv": "fixture",
+    "rq3_cost_security/traffic.csv": "fixture"
+  },
+  "runs_excluded": 6,
+  "runs_used": 324,
+  "source": "synthetic fixture, not M6 output"
+}

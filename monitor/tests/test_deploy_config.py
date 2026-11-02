@@ -53,7 +53,6 @@ def test_targets_directory_is_mounted_read_only_as_a_directory():
 
 def test_prometheus_is_only_on_loopback_for_the_orchestrator():
     assert SERVICES["prometheus"]["ports"] == ["127.0.0.1:9090:9090"]
-    assert "ports" not in SERVICES["monitor"]
     assert SERVICES["nginx"]["ports"] == ["80:8080", "443:8443"]
 
 
@@ -90,6 +89,15 @@ def test_only_public_ca_goes_into_the_monitor_container():
     mounts = SERVICES["monitor"]["volumes"]
     assert "./certs/mqtt:/certs:ro" in mounts
     assert "./certs:/certs:ro" not in mounts
+
+
+def test_experiment_folders_are_mounted_read_only():
+    mounts = SERVICES["monitor"]["volumes"]
+    for target in ("/experiments/state", "/experiments/data", "/analysis"):
+        assert [m for m in mounts if m.endswith(f":{target}:ro")], target
+
+
+def test_ca_file_is_inside_the_mount():
     assert env_example()["CLOUD_MQTT_CA_FILE"].startswith("/certs/")
 
 
@@ -168,5 +176,5 @@ def test_lock_file_is_committed_ready():
                    "@rolldown/binding-linux-x64-musl"):
         assert f"node_modules/{binary}" in lock
     package = (MONITOR / "frontend" / "package.json").read_text(encoding="utf-8")
-    assert '"lint"' in package
+    assert '"lint"' in package and '"typecheck"' in package and '"recharts": "3.10.1"' in package
     assert not re.search(r'"[^"]+": "[\^~]', package), "dependencies must be pinned exactly"

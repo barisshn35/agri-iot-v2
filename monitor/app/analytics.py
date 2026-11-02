@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from statistics import median
-from typing import Hashable, Iterable, Sequence
+from typing import Hashable, Sequence
 
 RANGES: dict[str, int] = {
     "5m": 300,
@@ -79,33 +79,6 @@ def mark_gaps(points: Sequence[tuple[float, float]], step: int, floor_s: float =
         out.append([t, v])
         prev_t = t
     return out
-
-
-def percentile(sorted_values: Sequence[float], q: float) -> float | None:
-    n = len(sorted_values)
-    if n == 0:
-        return None
-    if n == 1:
-        return float(sorted_values[0])
-    pos = (n - 1) * q / 100.0
-    lo = int(math.floor(pos))
-    hi = min(lo + 1, n - 1)
-    frac = pos - lo
-    return float(sorted_values[lo] + (sorted_values[hi] - sorted_values[lo]) * frac)
-
-
-def summarize(values: Iterable[float]) -> dict[str, float | int | None]:
-    vals = sorted(values)
-    n = len(vals)
-    return {
-        "n": n,
-        "mean": (sum(vals) / n) if n else None,
-        "p50": percentile(vals, 50),
-        "p95": percentile(vals, 95),
-        "p99": percentile(vals, 99),
-        "min": vals[0] if n else None,
-        "max": vals[-1] if n else None,
-    }
 
 
 def integrate_energy(samples: Sequence[tuple[float, float, Hashable]], max_gap_s: float,

@@ -82,6 +82,13 @@ Done so far:
 - SSH is allowed from the access and Monitoring VMs, with addresses from the inventory. The reason is in `docs/testbed.md`.
 - Orchestrator: `experiments/state/current.json` and `live.json`, written atomically; textfile `agri_orchestrator.prom` with `agri_run_phase{phase}` and `agri_run_results_total`; `GET /api/internal/broker-state` before warmup ends, where an open panel connection or an unreachable panel makes the run `invalid`, recorded under `panel_check` in `meta.json`. Tests: experiments 185 passed.
 
+- Panel: six pages (overview, live run, campaign, comparison, field, infrastructure) with Recharts, in Turkish and English; broker connections close on any non-idle phase; `/api/internal/broker-state` is on a separate listener published on 127.0.0.1:8081 and not proxied by Nginx; alert rules in `monitor/prometheus/rules/`; `docs/monitoring.md` defines pages, file schemas and `panel_summary.json`. Tests: monitor 363 passed, 1 skipped (promtool, runs in CI). `npm ci`, lint, typecheck and build pass on Node 24.
+- Removed from the panel because it computed results: `/api/latency`, percentiles, the old Experiments page, `/api/field/resilience`, `/api/field/devices`.
+
+Not verified: alert rules have not been executed here, so CI is their first run. `broker_*` metric names come from memory of the exporter and need checking on a real exporter. The CI promtool download has no checksum.
+
+Manual: `mkdir -p ../experiments/state ../experiments/data ../analysis/out` before the panel compose.
+
 Manual: `textfile_dir` on Monitoring is root-only after `prepare.sh`. Give the orchestrator user write access, for example `sudo setfacl -m u:<user>:rwx /var/lib/node_exporter/textfile_collector`, or the alert metrics stay missing and the orchestrator only warns.
 
 Validity finding: a result exists only per valve command, so latency samples are few. Measured over 200 seeds, 10 devices, 600 s: `TIME_SCALE` 60 gives a mean of 10.3 results (minimum 2), 360 gives 29.2 (minimum 17). The pilot had zero results in 84 of 200 seeds at 60 and in none at 360. The matrices now use 360. Message-level p99 at low device counts remains weak, so the run-level statistics carry the interpretation.

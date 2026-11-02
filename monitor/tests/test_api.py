@@ -10,9 +10,11 @@ from app.field import SENSOR_METRICS
 from .conftest import NOW, ROOT, actuator, anomaly, command, feed, power, result, sensor, status
 
 PROTECTED = [
-    "/api/me", "/api/config", "/api/vms", "/api/vm/series", "/api/targets", "/api/latency", "/api/field/devices",
-    "/api/field/sensors", "/api/field/events", "/api/field/power", "/api/field/resilience", "/api/ingest/status",
-    "/api/export.csv", "/api/export/sensors.csv", "/api/export/events.csv", "/api/export/power.csv",
+    "/api/me", "/api/config", "/api/vms", "/api/vm/series", "/api/targets", "/api/containers", "/api/brokers", "/api/alerts",
+    "/api/overview", "/api/run/current", "/api/run/live", "/api/campaign", "/api/campaign/runs.csv",
+    "/api/comparison/outputs", "/api/comparison", "/api/comparison/csv", "/api/field/nodes", "/api/field/node-events",
+    "/api/field/sensors", "/api/field/events", "/api/field/power", "/api/ingest/status",
+    "/api/export/results.csv", "/api/export/sensors.csv", "/api/export/events.csv", "/api/export/power.csv",
     "/api/export/commands.csv", "/api/export/anomalies.csv", "/api/export/status.csv",
 ]
 
@@ -66,7 +68,7 @@ def test_error_codes_are_language_neutral(auth_client):
     assert auth_client.get("/api/field/sensors?device=%3Cscript%3E").json() == {"error": "invalid_device"}
     assert auth_client.get("/api/field/power?metric=x").json() == {"error": "invalid_metric"}
     assert auth_client.get("/api/vm/series?points=0").json() == {"error": "invalid_request"}
-    assert auth_client.get("/api/export.csv?lang=xx").json() == {"error": "invalid_lang"}
+    assert auth_client.get("/api/export/results.csv?lang=xx").json() == {"error": "invalid_lang"}
     assert auth_client.get("/api/export/messages.csv").status_code == 404
     assert auth_client.get("/api/export/users.csv").status_code == 404
 
@@ -100,60 +102,12 @@ def test_prometheus_down_gives_code(auth_client, app):
 def test_config_gives_the_rule(auth_client):
     body = auth_client.get("/api/config").json()
     assert (body["open_below"], body["close_above"]) == (30.0, 45.0)
-    assert body["brokers"] == {"fog": False, "cloud": False}
+    assert body["brokers"] == {"fog": False, "cloud": False, "hub": False}
 
 
 def test_rule_matches_the_decision_service():
     text = (ROOT.parent / "services" / "decision" / "decision" / "config.py").read_text(encoding="utf-8")
     assert "open_below: float = 30.0" in text and "close_above: float = 45.0" in text
-
-
-def test_latency_table(auth_client, app):
-    for i in range(5):
-        feed(app, "results", result(msg_id=f"m-{i}", t_sensor=NOW - 10 - i, arch="fog"))
-    feed(app, "results", result(msg_id="c-1", arch="cloud"))
-    rows = auth_client.get("/api/latency?range=5m").json()["rows"]
-    assert {r["arch"] for r in rows} == {"fog", "cloud"}
-    fog = next(r for r in rows if r["arch"] == "fog")
-    assert fog["n"] == 5 and fog["p50"] == pytest.approx(20.0, abs=0.01)
-    assert len(auth_client.get("/api/latency?range=5m&arch=cloud").json()["rows"]) == 1
-
-
-def test_field_devices_and_nodes(auth_client, app):
-    feed(app, "sensor", sensor(device="n2", ts=NOW - 5, pressure_hpa=1000.0, lux=12.0, rain=1.0, soil_moisture_30=33.0))
-    feed(app, "actuator", actuator(device="n2"))
-    feed(app, "sensor", sensor(device="old", ts=NOW - 600, arch="cloud"))
-    feed(app, "status", status(node="n1", ts=NOW - 5, uptime_s=50.0, buffer_len=1, wifi_rssi=-60))
-    feed(app, "status", status(node="nodewatch", ts=NOW - 4, event="node_lost", target="n1"))
-    body = auth_client.get("/api/field/devices").json()
-    by_id = {d["device_id"]: d for d in body["devices"]}
-    assert by_id["n2"]["valve"] == "open" and by_id["n2"]["stale"] is False
-    assert by_id["n2"]["pressure_hpa"] == 1000.0 and by_id["n2"]["soil_moisture_30"] == 33.0
-    assert by_id["old"]["stale"] is True and by_id["old"]["soil_temp_c"] is None
-    assert body["total"] == 2
-    nodes = {n["node"]: n for n in body["nodes"]}
-    assert nodes["n1"]["lost"] is True and nodes["n1"]["wifi_rssi"] == -60
-    assert nodes["nodewatch"]["lost"] is False
-    assert "arch" not in nodes["n1"]
-    assert {k["device_id"] for k in body["known"]} == {"n2", "old"}
-    filtered = auth_client.get("/api/field/devices?arch=cloud").json()
-    assert [d["device_id"] for d in filtered["devices"]] == ["old"]
-
-
-def test_node_back_clears_lost(auth_client, app):
-    feed(app, "status", status(node="n1", ts=NOW - 9))
-    feed(app, "status", status(node="nodewatch", ts=NOW - 8, event="node_lost", target="n1"))
-    feed(app, "status", status(node="nodewatch", ts=NOW - 2, event="node_back", target="n1"))
-    nodes = {n["node"]: n for n in auth_client.get("/api/field/devices").json()["nodes"]}
-    assert nodes["n1"]["lost"] is False
-
-
-def test_live_table_is_limited_for_large_fleets(auth_client, app):
-    for i in range(60):
-        feed(app, "sensor", sensor(device=f"vs-edge1-{i:04d}"))
-    body = auth_client.get("/api/field/devices").json()
-    assert len(body["devices"]) == body["limit"] == 50
-    assert body["total"] == 60 and len(body["known"]) == 60
 
 
 @pytest.mark.parametrize("metric", sorted(SENSOR_METRICS))
@@ -212,31 +166,6 @@ def test_power_series_groups_energy_by_arch_and_tls(auth_client, app):
     assert auth_client.get("/api/field/power?metric=voltage&range=5m").json()["series"][0]["points"][0][1] == 5.0
 
 
-def test_resilience_with_queue_outage_and_node_events(auth_client, app):
-    feed(app, "status", status(node="gateway-fog", ts=NOW - 100, wan_state="down", queue_len=5))
-    feed(app, "status", status(node="router", ts=NOW - 90, wan_state="down"))
-    feed(app, "actuator", actuator(ts=NOW - 80, arch="edge"))
-    feed(app, "status", status(node="gateway-fog", ts=NOW - 50, wan_state="up", queue_len=0))
-    feed(app, "status", status(node="router", ts=NOW - 40, wan_state="up"))
-    feed(app, "status", status(node="nodewatch", ts=NOW - 30, event="node_lost", target="n2"))
-    body = auth_client.get("/api/field/resilience?range=5m").json()
-    assert {s["name"] for s in body["series"]} == {"gateway-fog", "router", "nodewatch"}
-    assert "arch" not in body["series"][0]
-    assert len(body["outages"]) == 1
-    outage = body["outages"][0]
-    assert outage["nodes"] == ["gateway-fog", "router"] and outage["events"]["edge"] == 1
-    assert outage["duration_s"] == 60.0
-    assert body["node_events"] == [{"node": "nodewatch", "ts": NOW - 30, "event": "node_lost", "target": "n2"}]
-
-
-def test_resilience_keeps_the_longest_queues(auth_client, app):
-    for i in range(10):
-        feed(app, "status", status(node=f"gateway-e{i}", queue_len=i * 10))
-    body = auth_client.get("/api/field/resilience?range=5m").json()
-    assert body["truncated"] is True
-    assert {s["name"] for s in body["series"]} == {f"gateway-e{i}" for i in range(2, 10)}
-
-
 def read_csv(response):
     text = response.content.decode("utf-8-sig")
     return list(csv.reader(io.StringIO(text)))
@@ -253,7 +182,7 @@ def seed_all(app):
 
 
 @pytest.mark.parametrize("name,path,first", [
-    ("messages", "/api/export.csv?range=5m", "m-1"),
+    ("results", "/api/export/results.csv?range=5m", "m-1"),
     ("sensors", "/api/export/sensors.csv?range=5m", "r.n1." + str(NOW - 10)),
     ("events", "/api/export/events.csv?range=5m", "m-1"),
     ("commands", "/api/export/commands.csv?range=5m", "m-1"),

@@ -10,9 +10,9 @@ from typing import Any, Iterable, Sequence
 from .db import Database
 
 EXPORTS: dict[str, dict[str, Any]] = {
-    "messages": {
+    "results": {
         "table": "messages",
-        "columns": ["msg_id", "arch", "profile", "devices", "t_sensor", "t_decision", "t_actuator", "latency_ms"],
+        "columns": ["msg_id", "arch", "profile", "devices", "t_sensor", "t_decision", "t_actuator"],
         "arch": "column",
         "devices": False,
     },

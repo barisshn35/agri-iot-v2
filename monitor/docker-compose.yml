@@ -16,9 +16,17 @@ services:
     environment:
       PROMETHEUS_URL: http://prometheus:9090
       DB_PATH: /data/monitor.db
+      EXPERIMENT_STATE_DIR: /experiments/state
+      RUN_DATA_DIR: /experiments/data
+      ANALYSIS_OUTPUT_DIR: /analysis
+    ports:
+      - "127.0.0.1:8081:8081"
     volumes:
       - monitor-data:/data
       - ./certs/mqtt:/certs:ro
+      - ${EXPERIMENT_STATE_HOST_DIR:-../experiments/state}:/experiments/state:ro
+      - ${RUN_DATA_HOST_DIR:-../experiments/data}:/experiments/data:ro
+      - ${ANALYSIS_OUTPUT_HOST_DIR:-../analysis/out}:/analysis:ro
     read_only: true
     tmpfs:
       - /tmp
@@ -48,6 +56,7 @@ services:
       - "127.0.0.1:9090:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
       - ${PROMETHEUS_TARGETS_DIR:-../infra/prometheus/targets}:/etc/prometheus/targets:ro
       - prometheus-data:/prometheus
     read_only: true

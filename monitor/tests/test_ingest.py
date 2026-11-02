@@ -150,21 +150,15 @@ def test_old_readings_are_not_rejected(app):
 def test_result_from_a_long_outage_is_accepted(app):
     message = {**result(msg_id="long"), "t_sensor": NOW - 7200}
     assert feed(app, "results", message) == "ok"
-    latency = app.state.db.query("SELECT latency_ms FROM messages WHERE msg_id = 'long'")[0]["latency_ms"]
-    assert latency == pytest.approx((message["t_actuator"] - message["t_sensor"]) * 1000)
+    assert app.state.db.query("SELECT ts FROM messages WHERE msg_id = 'long'")[0]["ts"] == message["t_sensor"]
 
 
-def test_result_latency_and_axis(app):
+def test_result_is_stored_without_derived_values(app):
     message = result(t_sensor=NOW - 1.0)
     feed(app, "results", message)
     row = rows(app, "messages")[0]
-    assert row["latency_ms"] == pytest.approx(20.0, abs=1e-3)
+    assert "latency_ms" not in row.keys()
     assert row["ts"] == message["t_sensor"]
-
-
-def test_negative_latency_rejected(app):
-    message = {**result(), "t_actuator": NOW - 5}
-    assert handle(app, "agri/results/fog", message) == "negative_latency"
 
 
 @pytest.mark.parametrize("kind", sorted(VALID))

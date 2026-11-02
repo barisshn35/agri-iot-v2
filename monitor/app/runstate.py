@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+IDLE = "idle"
+UNKNOWN = "unknown"
+CURRENT_FILE = "current.json"
+LIVE_FILE = "live.json"
+MAX_WINDOWS = 180
+MAX_OUTAGES = 20
+CONDITION_KEYS = ("arch", "profile", "devices", "outage_s", "store_forward")
+TEXT_KEYS = ("run_id", "family", "placement", "profile", "wan_state")
+NUMBER_KEYS = ("round", "phase_started_at", "phase_ends_at", "done", "total", "eta_s", "updated_at")
+WINDOW_KEYS = ("n_results", "n_expected", "p50_ms", "p95_ms", "queue_len", "decision_cpu")
+
+
+def _number(value: Any) -> float | int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _text(value: Any) -> str | None:
+    return value[:128] if isinstance(value, str) else None
+
+
+def _empty_current() -> dict[str, Any]:
+    current: dict[str, Any] = {key: None for key in (*TEXT_KEYS, *NUMBER_KEYS)}
+    current["condition"] = {key: None for key in CONDITION_KEYS}
+    return current
+
+
+def _condition(value: Any) -> dict[str, Any]:
+    source = value if isinstance(value, dict) else {}
+    out: dict[str, Any] = {}
+    for key in CONDITION_KEYS:
+        item = source.get(key)
+        out[key] = item if isinstance(item, (str, int, float, bool)) else None
+    return out
+
+
+class RunState:
+    def __init__(self, directory: Path, stale_after_s: float):
+        self.directory = Path(directory)
+        self.stale_after_s = stale_after_s
+        self.outages: list[dict[str, Any]] = []
+        self.outage_run: str | None = None
+
+    def current(self, now: float) -> dict[str, Any]:
+        current = _empty_current()
+        current.update(phase=UNKNOWN, active=True, stale=False, problem=None, phase_remaining_s=None)
+        if not self.directory.is_dir():
+            current["problem"] = "state_folder_missing"
+            return current
+        try:
+            raw = (self.directory / CURRENT_FILE).read_bytes()
+        except FileNotFoundError:
+            current.update(phase=IDLE, active=False)
+            return current
+        except OSError:
+            current["problem"] = "state_unreadable"
+            return current
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError):
+            current["problem"] = "state_unreadable"
+            return current
+        phase = data.get("phase") if isinstance(data, dict) else None
+        if not isinstance(phase, str) or not phase:
+            current["problem"] = "state_unreadable"
+            return current
+        for key in TEXT_KEYS:
+            current[key] = _text(data.get(key))
+        for key in NUMBER_KEYS:
+            current[key] = _number(data.get(key))
+        current["condition"] = _condition(data.get("condition"))
+        current["phase"] = phase[:64]
+        current["active"] = phase != IDLE
+        if current["active"]:
+            updated = current["updated_at"]
+            current["stale"] = updated is None or now - updated > self.stale_after_s
+            if current["phase_ends_at"] is not None:
+                current["phase_remaining_s"] = max(0.0, current["phase_ends_at"] - now)
+        return current
+
+    def track_outage(self, current: dict[str, Any], now: float) -> None:
+        run_id = current["run_id"]
+        if run_id != self.outage_run:
+            self.outage_run = run_id
+            self.outages = []
+        down = current["active"] and (current["phase"] == "outage" or current["wan_state"] == "down")
+        last = self.outages[-1] if self.outages else None
+        if down and (last is None or last["end"] is not None):
+            start = current["phase_started_at"] if current["phase"] == "outage" else None
+            self.outages.append({"start": start if start is not None else now, "end": None})
+            del self.outages[:-MAX_OUTAGES]
+        elif not down and last is not None and last["end"] is None:
+            last["end"] = now
+
+    def live(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"run_id": None, "windows": [], "outages": [dict(o) for o in self.outages]}
+        try:
+            data = json.loads((self.directory / LIVE_FILE).read_bytes())
+        except (OSError, ValueError, RecursionError):
+            return out
+        if not isinstance(data, dict):
+            return out
+        out["run_id"] = _text(data.get("run_id"))
+        windows = data.get("windows")
+        if not isinstance(windows, list):
+            return out
+        for item in windows[-MAX_WINDOWS:]:
+            if not isinstance(item, dict) or _number(item.get("t")) is None:
+                continue
+            out["windows"].append({"t": item["t"], **{key: _number(item.get(key)) for key in WINDOW_KEYS}})
+        return out

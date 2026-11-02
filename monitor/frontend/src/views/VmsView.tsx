@@ -7,16 +7,19 @@ import { rangeLabel } from "../lib/labels";
 import { prefs } from "../lib/prefs";
 import { TimeChart, type ChartSeries, type Point } from "../components/TimeChart";
 import { Legend, StepNote, swatches, useChartWidth } from "../components/ChartParts";
+import { BrokersPanel, ContainersPanel } from "./InfraParts";
+import { IngestView } from "./IngestView";
+import { RunStateNote, type RunCurrent } from "../components/RunParts";
 import { EmptyState, ErrorState, Meter, Mono, Panel, Segmented, Skeleton, StatusBadge } from "../components/ui";
 
-interface VmRow { vm: string; up: boolean; cpu: number | null; ram: number | null; net_tx: number | null; net_rx: number | null }
+interface VmRow { vm: string; up: boolean; cpu: number | null; ram: number | null; net_tx: number | null; net_rx: number | null; offset_ms: number | null; disk: number | null; steal: number | null }
 interface JobRow { job: string; up: number; total: number }
 interface SeriesResp { step: number; rate_window: number; start: number; end: number; series: { name: string; points: Point[] }[] }
-type Metric = "cpu" | "ram" | "net_tx" | "net_rx";
-const METRICS: Metric[] = ["cpu", "ram", "net_tx", "net_rx"];
-const METRIC_KEY: Record<Metric, string> = { cpu: "vm.cpu", ram: "vm.ram", net_tx: "vm.net_tx", net_rx: "vm.net_rx" };
+type Metric = "cpu" | "ram" | "net_tx" | "net_rx" | "offset_ms" | "disk" | "steal";
+const METRICS: Metric[] = ["cpu", "ram", "net_tx", "net_rx", "offset_ms", "disk", "steal"];
+const METRIC_KEY: Record<Metric, string> = { cpu: "vm.cpu", ram: "vm.ram", net_tx: "vm.net_tx", net_rx: "vm.net_rx", offset_ms: "vm.offset", disk: "vm.disk", steal: "vm.steal" };
 const METRIC_LONG: Record<Metric, string> = {
-  cpu: "vm.cpu_long", ram: "vm.ram_long", net_tx: "vm.net_tx_long", net_rx: "vm.net_rx_long",
+  cpu: "vm.cpu_long", ram: "vm.ram_long", net_tx: "vm.net_tx_long", net_rx: "vm.net_rx_long", offset_ms: "vm.offset_long", disk: "vm.disk_long", steal: "vm.steal_long",
 };
 
 export function VmsView() {
@@ -34,6 +37,7 @@ export function VmsView() {
   const [chartRef, width] = useChartWidth();
   const series = useApi<SeriesResp>("/api/vm/series", { metric, range, points: width });
   const targets = useApi<{ jobs: JobRow[] }>("/api/targets");
+  const run = useApi<RunCurrent>("/api/run/current");
 
   const vmNames = useMemo(() => {
     const names = new Set<string>();
@@ -42,10 +46,10 @@ export function VmsView() {
     return Array.from(names).sort();
   }, [status.data, series.data]);
 
-  const isPct = metric === "cpu" || metric === "ram";
+  const isPct = metric === "cpu" || metric === "ram" || metric === "disk" || metric === "steal";
   const yFormat = useCallback(
-    (v: number) => (isPct ? fmtPct(locale, v, 0) : fmtRate(locale, t, v)),
-    [isPct, locale, t],
+    (v: number) => (isPct ? fmtPct(locale, v, 0) : metric === "offset_ms" ? t("units.ms", { value: fmtNum(locale, v, 2) }) : fmtRate(locale, t, v)),
+    [isPct, metric, locale, t],
   );
   const chartSeries: ChartSeries[] = useMemo(
     () =>
@@ -60,6 +64,7 @@ export function VmsView() {
 
   return (
     <div className="space-y-5">
+      <RunStateNote current={run.data} />
       <Panel title={t("vm.status_title")} meta={t("vm.status_meta")}>
         {status.error ? (
           <ErrorState error={status.error} onRetry={status.reload} />
@@ -150,7 +155,7 @@ export function VmsView() {
             {series.data && (
               <>
                 {" · "}
-                <StepNote step={series.data.step} rateWindow={isPct && metric === "ram" ? undefined : series.data.rate_window} />
+                <StepNote step={series.data.step} rateWindow={metric === "ram" || metric === "disk" || metric === "offset_ms" ? undefined : series.data.rate_window} />
               </>
             )}
           </>
@@ -178,7 +183,7 @@ export function VmsView() {
                 xMax={series.data.end}
                 height={280}
                 yFormat={yFormat}
-                yMin={0}
+                yMin={metric === "offset_ms" ? undefined : 0}
                 yMax={isPct ? 100 : undefined}
                 ariaLabel={t("chart.aria", { title: t(METRIC_LONG[metric]), count: fmtNum(locale, chartSeries.length, 0), range: rangeLabel(t, range) })}
               />
@@ -222,6 +227,37 @@ export function VmsView() {
           </table>
         )}
       </Panel>
+
+      {status.data && status.data.vms.length > 0 && (
+        <Panel title={t("vm.health_title")} meta={t("vm.health_meta")}>
+          <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+            <table className="w-full min-w-[420px] text-sm">
+              <caption className="sr-only">{t("vm.health_title")}</caption>
+              <thead>
+                <tr className="border-b border-line text-left text-ink-2">
+                  <th scope="col" className="py-2 pr-3 font-medium">{t("vm.name")}</th>
+                  <th scope="col" className="py-2 pr-3 text-right font-medium">{t("vm.offset")}</th>
+                  <th scope="col" className="py-2 pr-3 text-right font-medium">{t("vm.disk")}</th>
+                  <th scope="col" className="py-2 text-right font-medium">{t("vm.steal")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {status.data.vms.map((v) => (
+                  <tr key={v.vm} className="border-b border-line last:border-0">
+                    <th scope="row" className="py-2 pr-3 text-left font-medium"><Mono>{v.vm}</Mono></th>
+                    <td className="num py-2 pr-3 text-right">{v.offset_ms === null ? "–" : t("units.ms", { value: fmtNum(locale, v.offset_ms, 2) })}</td>
+                    <td className="num py-2 pr-3 text-right">{fmtPct(locale, v.disk, 0)}</td>
+                    <td className="num py-2 text-right">{fmtPct(locale, v.steal, 1)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+      <BrokersPanel />
+      <ContainersPanel />
+      <IngestView />
     </div>
   );
 }

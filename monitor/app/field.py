@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Sequence
 
-from .analytics import Window, intervals_from_transitions, integrate_energy, mark_gaps, summarize
+from .analytics import Window, intervals_from_transitions, integrate_energy, mark_gaps
 from .db import TABLES, Database
 
 SENSOR_METRICS: dict[str, str] = {
@@ -23,6 +23,9 @@ MAX_MARKERS = 500
 MAX_LIVE_DEVICES = 50
 MAX_KNOWN_DEVICES = 2000
 MAX_NODES = 50
+MAX_FAULT_EVENTS = 50
+FIELD_DEVICES = ("n1", "n2")
+FIELD_POWER_DEVICE = "n1"
 
 SENSOR_FIELDS = ("device_id", "arch", "ts", "soil_moisture", "temp_c", "humidity", "source",
                  "soil_moisture_30", "soil_temp_c", "pressure_hpa", "lux", "rain")
@@ -288,52 +291,37 @@ def node_events(db: Database, window: Window) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-def resilience(db: Database, window: Window, arch: str | None, devices: Sequence[str]) -> dict[str, Any]:
-    queues = _bucketed(db, "node_status", "queue_len", window, "", [], id_col="node", agg="MAX")
-    ranked = sorted(queues, key=lambda n: (-max(v for _, v in queues[n]), n))
-    series = [{"name": n, "points": mark_gaps(queues[n], window.step, floor_s=15)}
-              for n in sorted(ranked[:MAX_SERIES])]
-    wan = wan_intervals(db, window)
-    where, params = _filters(arch, devices)
-    merged: list[dict[str, Any]] = []
-    for w in sorted(wan, key=lambda x: x["start"]):
-        last = merged[-1] if merged else None
-        last_end = (last["end"] if last["end"] is not None else float("inf")) if last else None
-        if last is not None and w["start"] <= last_end:
-            last["end"] = None if last["end"] is None or w["end"] is None else max(last["end"], w["end"])
-            if w["node"] not in last["nodes"]:
-                last["nodes"].append(w["node"])
-        else:
-            merged.append({"nodes": [w["node"]], "start": w["start"], "end": w["end"]})
-    outages = []
-    for o in merged:
-        end = o["end"] if o["end"] is not None else window.end + window.step
-        rows = db.query(
-            "SELECT arch, COUNT(*) AS c FROM actuator_events WHERE ts >= ? AND ts <= ?" + where +
-            " GROUP BY arch", [o["start"], end, *params])
-        counts = {a: 0 for a in ("edge", "fog", "cloud")}
-        for r in rows:
-            counts[r["arch"]] = r["c"]
-        outages.append({**o, "nodes": sorted(o["nodes"]), "duration_s": round(end - o["start"], 1), "events": counts})
-    outages.reverse()
-    return {"series": series, "truncated": len(ranked) > MAX_SERIES, "wan": wan, "outages": outages,
-            "node_events": node_events(db, window)}
-
-
-def latency_table(db: Database, start: float, end: float, arch: str | None) -> list[dict[str, Any]]:
-    where, params = _filters(arch, [])
-    rows = db.query(
-        "SELECT arch, profile, devices, latency_ms FROM messages WHERE ts >= ? AND ts <= ?" + where +
-        " ORDER BY arch, profile, devices", [start, end, *params])
-    groups: dict[tuple[str, str, int], list[float]] = defaultdict(list)
-    for r in rows:
-        groups[(r["arch"], r["profile"], r["devices"])].append(r["latency_ms"])
-    out = []
-    for (a, p, d), vals in sorted(groups.items()):
-        s = summarize(vals)
-        out.append({"arch": a, "profile": p, "devices": d,
-                    **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in s.items()}})
-    return out
+def field_nodes(db: Database, now: float, stale_after: int) -> dict[str, Any]:
+    nodes = {n["node"]: n for n in node_status(db, now, stale_after)}
+    devices = {}
+    for device in FIELD_DEVICES:
+        reading = _latest_sensor(db, device)
+        valve = db.query("SELECT action, ts, decision_ms FROM actuator_events WHERE device_id = ? "
+                         "ORDER BY ts DESC LIMIT 1", (device,))
+        devices[device] = {
+            "heartbeat": nodes.get(device),
+            "reading": dict(reading) if reading else None,
+            "age_s": round(now - reading["ts"], 1) if reading else None,
+            "stale": now - reading["ts"] > stale_after if reading else None,
+            "valve": dict(valve[0]) if valve else None,
+        }
+    power = db.query("SELECT arch, tls, ts FROM power_readings WHERE device_id = ? ORDER BY ts DESC LIMIT 1",
+                     (FIELD_POWER_DEVICE,))
+    hub_status = nodes.get("hub") or nodes.get("fieldfog")
+    faults = db.query("SELECT ts, wan_state, queue_len FROM node_status WHERE node = 'fieldfog' "
+                      "ORDER BY ts DESC LIMIT ?", (MAX_FAULT_EVENTS,))
+    return {
+        "devices": devices,
+        "hub": {
+            "mode": power[0]["arch"] if power else None,
+            "tls": bool(power[0]["tls"]) if power else None,
+            "wan_state": hub_status["wan_state"] if hub_status else None,
+            "status_ts": hub_status["ts"] if hub_status else None,
+            "stale": hub_status["stale"] if hub_status else None,
+            "faults": [dict(r) for r in faults],
+        },
+        "stale_after": stale_after,
+    }
 
 
 def table_counts(db: Database) -> dict[str, int]:

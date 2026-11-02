@@ -22,7 +22,7 @@ CLOUD_ENV = {"CLOUD_MQTT_HOST": "10.20.0.11", "CLOUD_MQTT_USER": "monitor", "CLO
 @pytest.fixture
 def world(tmp_path):
     brokers = {"fog-host": FakeBroker("fog"), "cloud-host": FakeBroker("cloud")}
-    settings = load_settings({**BASE_ENV, "FOG_MQTT_HOST": "fog-host", "FOG_MQTT_USER": "u", "FOG_MQTT_PASSWORD": "p",
+    settings = load_settings({**BASE_ENV, "CLOUD_MQTT_TLS": "off", "FOG_MQTT_HOST": "fog-host", "FOG_MQTT_USER": "u", "FOG_MQTT_PASSWORD": "p",
                               "CLOUD_MQTT_HOST": "cloud-host", "CLOUD_MQTT_USER": "u", "CLOUD_MQTT_PASSWORD": "p",
                               "DB_PATH": str(tmp_path / "t.db")})
     db = Database(settings.db_path)
@@ -54,11 +54,11 @@ def test_passwords_never_appear_in_repr():
 
 def test_unset_broker_stays_off():
     settings = load_settings(BASE_ENV)
-    assert settings.fog is None and settings.cloud is None
+    assert settings.fog is None and settings.cloud is None and settings.hub is None
     assert build_subscriptions(settings, None) == []
 
 
-@pytest.mark.parametrize("prefix", ["FOG_MQTT_", "CLOUD_MQTT_"])
+@pytest.mark.parametrize("prefix", ["FOG_MQTT_", "CLOUD_MQTT_", "HUB_MQTT_"])
 def test_host_without_credentials_is_an_error(prefix):
     with pytest.raises(ConfigError, match=prefix):
         load_settings({**BASE_ENV, f"{prefix}HOST": "broker"})
@@ -93,7 +93,7 @@ def test_all_kinds_arrive_from_each_broker(world):
                 ("status", "n1", status(node="n1")), ("results", "fog", result()), ("cmd", "d", command())]
     for kind, key, message in messages:
         fog.inject(topic_for(kind, key), json.dumps(message))
-    assert stats.snapshot()["accepted"] == {"fog": 7, "cloud": 0}
+    assert stats.snapshot()["accepted"] == {"fog": 7, "cloud": 0, "hub": 0}
     for table in ("sensor_readings", "actuator_events", "anomalies", "power_readings", "node_status", "messages",
                   "commands"):
         assert count(db, table) == 1
@@ -108,8 +108,8 @@ def test_same_message_from_both_brokers_is_stored_once(world):
     assert count(db, "messages") == 1
     assert db.query("SELECT broker FROM messages")[0]["broker"] == "cloud"
     snapshot = stats.snapshot()
-    assert snapshot["accepted"] == {"fog": 0, "cloud": 1}
-    assert snapshot["duplicates"] == {"fog": 1, "cloud": 0}
+    assert snapshot["accepted"] == {"fog": 0, "cloud": 1, "hub": 0}
+    assert snapshot["duplicates"] == {"fog": 1, "cloud": 0, "hub": 0}
 
 
 def test_qos1_redelivery_is_stored_once(world):
@@ -152,9 +152,10 @@ def test_panel_does_not_hold_a_broker_queue_while_away(world):
 
 def test_status_endpoint_reports_each_broker(auth_client, app):
     body = auth_client.get("/api/ingest/status").json()
-    assert set(body["brokers"]) == {"fog", "cloud"}
-    assert body["configured"] == {"fog": False, "cloud": False}
-    assert body["accepted"] == {"fog": 0, "cloud": 0}
+    assert set(body["brokers"]) == {"fog", "cloud", "hub"}
+    assert body["configured"] == {"fog": False, "cloud": False, "hub": False}
+    assert body["accepted"] == {"fog": 0, "cloud": 0, "hub": 0}
+    assert body["gate"] == {"connected": False, "allowed": False, "brokers": {"fog": False, "cloud": False, "hub": False}}
 
 
 def test_settings_type_is_the_shared_one():

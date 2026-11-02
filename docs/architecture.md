@@ -41,8 +41,9 @@ This table is the single definition of names not fixed elsewhere. Use them uncha
 | Sensor fleet variables | `DEVICES`, `SENSOR_INTERVAL_S`, `VSENSORS_MODE`, `SEED`, `DURATION_S`, `RUN_ID`, `TIME_SCALE`, `SIM_START_HOUR`, `JITTER`, `RATE_SKEW`, `DATASET_PATH`, `SCAN_STATION`, `SCAN_START`, `SCAN_END`, `REPLAY_PATH`, `REPLAY_DEVICE`, `LABELS_PATH`, `ACK_DELAY_MS` |
 | Infrastructure variables | `AGRI_VERSION`, `FIELD_IP`, `WAN_B_IP`, `VSENSORS_DATA_DIR`, `LOG_MAX_SIZE`, `LOG_MAX_FILE`, `<SERVICE>_MQTT_USER`, `<SERVICE>_MQTT_PASSWORD`, `<SERVICE>_MEM_LIMIT` |
 | Panel variables | `FOG_MQTT_*`, `CLOUD_MQTT_*`, `SESSION_SECRET`, `PROMETHEUS_TARGETS_DIR`, `SCRAPE_INTERVAL`, `RETENTION_DAYS`, `STALE_AFTER`, `FUTURE_TS_TOLERANCE`, `SESSION_HOURS`, `LOCKOUT_ATTEMPTS`, `LOCKOUT_SECONDS`, `ENERGY_MAX_GAP`, `COOKIE_SECURE`, `DB_PATH` |
+| Panel state variables | `HUB_MQTT_*`, `EXPERIMENT_STATE_DIR`, `RUN_DATA_DIR`, `ANALYSIS_OUTPUT_DIR`, `*_HOST_DIR`, `STATE_POLL_S`, `STATE_STALE_S`, `INTERNAL_BIND`, `INTERNAL_PORT` |
 | Broker roles | `device`, `edge-vm`, `gateway`, `decision`, `monitor`, `router`, `hub`, `exporter`, `nodewatch` |
-| MQTT client ids | `monitor-fog`, `monitor-cloud`, `orchestrator-fog`, `orchestrator-cloud`, `decision-<NODE_ID>`, `gateway-<NODE_ID>`, `gateway-<NODE_ID>-up`, `vsensors-<EDGE_ID>` |
+| MQTT client ids | `monitor-fog`, `monitor-cloud`, `monitor-hub`, `orchestrator-fog`, `orchestrator-cloud`, `decision-<NODE_ID>`, `gateway-<NODE_ID>`, `gateway-<NODE_ID>-up`, `vsensors-<EDGE_ID>` |
 | Device ids | Virtual: `vs-<EDGE_ID>-<nnnn>`; field: `n1`, `n2` |
 | Reading `msg_id` | Virtual: `<RUN_ID>.<device_id>.<seq>` |
 | Metrics ports | decision 9108, vsensors 9109, gateway 9110, cAdvisor 9111, node_exporter 9100, mosquitto-exporter 9234, nodewatch 9112 |

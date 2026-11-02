@@ -4,8 +4,9 @@ import { brokerLabel, rejectLabel, tableLabel } from "../lib/labels";
 import { useApi } from "../lib/time";
 import { EmptyState, ErrorState, Mono, Panel, Skeleton, StatusBadge } from "../components/ui";
 
-type BrokerName = "fog" | "cloud";
-const BROKERS: BrokerName[] = ["fog", "cloud"];
+type BrokerName = "fog" | "cloud" | "hub";
+const BROKERS: BrokerName[] = ["fog", "cloud", "hub"];
+const REQUIRED: BrokerName[] = ["fog", "cloud"];
 
 interface BrokerState {
   enabled: boolean;
@@ -23,6 +24,7 @@ export interface IngestStatus {
   brokers: Record<BrokerName, BrokerState>;
   configured: Record<BrokerName, boolean>;
   tables: Record<string, number>;
+  gate: { connected: boolean; allowed: boolean; brokers: Record<BrokerName, boolean> };
   ts: number;
 }
 
@@ -30,10 +32,11 @@ const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a +
 
 export function ingestBadge(s: IngestStatus | null): { status: "good" | "critical" | "neutral"; key: string } {
   if (!s) return { status: "neutral", key: "ingest.unknown" };
+  if (!s.gate.allowed) return s.gate.connected ? { status: "critical", key: "ingest.still_connected" } : { status: "neutral", key: "ingest.closed_for_run" };
   const configured = BROKERS.filter((b) => s.configured[b]);
   if (configured.length === 0) return { status: "neutral", key: "ingest.none_configured" };
-  if (configured.some((b) => !s.brokers[b].connected)) return { status: "critical", key: "ingest.some_disconnected" };
-  return configured.length === BROKERS.length
+  if (configured.some((b) => !s.gate.brokers[b])) return { status: "critical", key: "ingest.some_disconnected" };
+  return REQUIRED.every((b) => s.configured[b])
     ? { status: "good", key: "ingest.all_connected" }
     : { status: "neutral", key: "ingest.some_disconnected" };
 }
@@ -41,7 +44,8 @@ export function ingestBadge(s: IngestStatus | null): { status: "good" | "critica
 function brokerBadge(t: T, s: IngestStatus, name: BrokerName) {
   const broker = brokerLabel(t, name);
   if (!s.configured[name]) return <StatusBadge status="neutral" label={t("ingest.disabled", { broker })} />;
-  return s.brokers[name].connected
+  if (!s.gate.allowed && !s.gate.brokers[name]) return <StatusBadge status="neutral" label={t("ingest.closed", { broker })} />;
+  return s.gate.brokers[name]
     ? <StatusBadge status="good" label={t("ingest.connected", { broker })} />
     : <StatusBadge status="critical" label={t("ingest.disconnected", { broker })} />;
 }
@@ -82,9 +86,10 @@ export function IngestView() {
             );
           })}
         </ul>
-        <dl className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4">
+        <dl className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-5">
           <Stat label={t("ingest.accepted_fog")} value={fmtInt(locale, d.accepted.fog)} />
           <Stat label={t("ingest.accepted_cloud")} value={fmtInt(locale, d.accepted.cloud)} />
+          <Stat label={t("ingest.accepted_hub")} value={fmtInt(locale, d.accepted.hub)} />
           <Stat label={t("ingest.duplicates")} value={fmtInt(locale, sum(d.duplicates))} />
           <Stat label={t("ingest.rejected")} value={fmtInt(locale, sum(d.rejected))} />
         </dl>

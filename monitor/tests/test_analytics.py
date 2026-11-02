@@ -1,7 +1,7 @@
 import pytest
 
 from app.analytics import (RANGES, compute_window, gap_threshold, integrate_energy, intervals_from_transitions,
-                           mark_gaps, nice_step, percentile, rate_interval, summarize)
+                           mark_gaps, nice_step, rate_interval)
 from app.prom import QUERIES, build_query
 
 
@@ -62,18 +62,6 @@ def test_gap_marking_vs_sparse():
     assert all(v is not None for _, v in mark_gaps(sparse, step=5))
     assert gap_threshold([0, 30, 60, 90], 5) == 90
     assert mark_gaps([], 5) == []
-
-
-def test_percentiles():
-    vals = list(range(1, 11))
-    assert percentile(vals, 50) == pytest.approx(5.5)
-    assert percentile(vals, 95) == pytest.approx(9.55)
-    assert percentile(vals, 99) == pytest.approx(9.91)
-    assert percentile([7.0], 99) == 7.0
-    assert percentile([], 50) is None
-    s = summarize([3, 1, 2])
-    assert s["n"] == 3 and s["mean"] == 2 and s["p50"] == 2 and s["min"] == 1 and s["max"] == 3
-    assert summarize([])["mean"] is None
 
 
 def test_energy_constant_power():

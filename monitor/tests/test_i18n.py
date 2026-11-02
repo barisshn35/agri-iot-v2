@@ -117,7 +117,7 @@ def test_no_inner_html():
 
 def test_reject_codes_have_labels(dicts):
     codes = ["bad_topic", "too_large", "bad_json", "not_object", "missing_field", "unknown_field", "bad_field",
-             "future_ts", "id_mismatch", "negative_latency", "storage_error"]
+             "future_ts", "id_mismatch", "storage_error"]
     labels = (SRC / "lib" / "labels.ts").read_text(encoding="utf-8")
     for code in codes:
         assert f'{code}: "reject.{code}"' in labels

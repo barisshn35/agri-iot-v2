@@ -22,7 +22,6 @@ CREATE TABLE IF NOT EXISTS messages (
     t_sensor   REAL NOT NULL,
     t_decision REAL NOT NULL,
     t_actuator REAL NOT NULL,
-    latency_ms REAL NOT NULL,
     ts         REAL NOT NULL,
     broker     TEXT NOT NULL
 );
@@ -120,7 +119,7 @@ CREATE INDEX IF NOT EXISTS ix_node_status_events ON node_status(ts) WHERE event 
 """
 
 COLUMNS: dict[str, tuple[str, ...]] = {
-    "results": ("msg_id", "arch", "profile", "devices", "t_sensor", "t_decision", "t_actuator", "latency_ms", "ts"),
+    "results": ("msg_id", "arch", "profile", "devices", "t_sensor", "t_decision", "t_actuator", "ts"),
     "sensor": ("msg_id", "device_id", "arch", "ts", "soil_moisture", "temp_c", "humidity", "source",
                "soil_moisture_30", "soil_temp_c", "pressure_hpa", "lux", "rain"),
     "actuator": ("msg_id", "device_id", "arch", "ts", "action", "reason", "decision_ms"),

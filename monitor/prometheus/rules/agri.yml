@@ -1,0 +1,52 @@
+groups:
+  - name: agri
+    rules:
+      - alert: TargetDown
+        expr: up{job=~"node|mosquitto-exporter|nodewatch"} == 0
+        for: 30s
+        labels:
+          severity: warning
+      - alert: PlacementServiceDown
+        expr: up{job=~"decision|gateway|vsensors|cadvisor"} == 0
+        for: 30s
+        labels:
+          severity: info
+      - alert: DiskAbove85
+        expr: 100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|devtmpfs|overlay|squashfs|ramfs|nsfs"} / node_filesystem_size_bytes{fstype!~"tmpfs|devtmpfs|overlay|squashfs|ramfs|nsfs"}) > 85
+        for: 1m
+        labels:
+          severity: warning
+      - alert: ClockOffsetHigh
+        expr: abs(node_timex_offset_seconds) > 0.001 unless on () (agri_run_phase{phase="measure"} == 1)
+        for: 30s
+        labels:
+          severity: warning
+      - alert: ClockOffsetHighDuringMeasure
+        expr: abs(node_timex_offset_seconds) > 0.001 and on () (agri_run_phase{phase="measure"} == 1)
+        for: 30s
+        labels:
+          severity: critical
+      - alert: BrokerDown
+        expr: up{job="mosquitto-exporter",role=~"fog|cloud"} == 0 or changes(broker_bytes_sent{job="mosquitto-exporter",role=~"fog|cloud"}[1m]) == 0
+        for: 30s
+        labels:
+          severity: critical
+      - alert: QueueGrowingWithWanUp
+        expr: deriv(sf_queue_length[1m]) > 0 and on (instance, job) sf_link_up == 1
+        for: 2m
+        labels:
+          severity: warning
+      - alert: NoResultsDuringMeasure
+        expr: (sum(increase(agri_run_results_total[1m])) or vector(0)) == 0 and on () (agri_run_phase{phase="measure"} == 1) and on () (agri_run_phase{phase="measure"} offset 55s == 1)
+        labels:
+          severity: critical
+      - alert: CpuStealHigh
+        expr: 100 * avg by (vm, instance) (rate(node_cpu_seconds_total{mode="steal"}[1m])) > 5
+        for: 1m
+        labels:
+          severity: warning
+      - alert: FieldHeartbeatLost
+        expr: nodewatch_node_up == 0
+        for: 15s
+        labels:
+          severity: warning

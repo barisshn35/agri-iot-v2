@@ -16,14 +16,18 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import field
+from . import comparison as comparison_output
 from .analytics import DEFAULT_RANGE, DEFAULT_REFRESH, RANGES, REFRESH, compute_window
+from .campaign import FILTERS, CampaignError, CampaignStore, filter_runs, runs_csv
 from .auth import COOKIE_NAME, LoginLimiter, SessionSigner, check_credentials, password_fingerprint
 from .config import BROKERS, CLOSE_ABOVE, OPEN_BELOW, Settings, load_settings
 from .db import Database
 from .exports import EXPORTS, load_csv_headers, stream_csv
 from .ingest import IngestStats, Ingestor
-from .mqtt_client import build_subscriptions
+from .internal import InternalServer
+from .mqtt_client import BrokerGate
 from .prom import SERIES_METRICS, PromClient, PromError
+from .runstate import RunState
 
 log = logging.getLogger("agri.monitor")
 
@@ -67,24 +71,41 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
     limiter = LoginLimiter(settings.lockout_attempts, settings.lockout_seconds, clock=clock)
     prom = PromClient(settings.prometheus_url, settings.scrape_interval_s, transport=prom_transport)
     csv_headers = load_csv_headers(settings.locales_dir)
+    run_state = RunState(settings.state_dir, settings.state_stale_s)
+    gate = BrokerGate(settings, ingestor, run_state, clock=clock)
+    campaign_store = CampaignStore(settings.run_data_dir)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
-        subscriptions = []
-        retention_task = None
+        tasks = []
+        internal = None
         if settings.start_background:
-            subscriptions = build_subscriptions(settings, ingestor, clock=clock)
-            for subscription in subscriptions:
-                subscription.start()
-            retention_task = asyncio.create_task(_retention_loop())
+            await asyncio.to_thread(_poll_state)
+            if settings.internal_port:
+                internal = InternalServer(settings.internal_bind, settings.internal_port, gate.state)
+                internal.start()
+            tasks = [asyncio.create_task(_retention_loop()), asyncio.create_task(_state_loop())]
         try:
             yield
         finally:
-            if retention_task:
-                retention_task.cancel()
-            for subscription in subscriptions:
-                subscription.stop()
+            for task in tasks:
+                task.cancel()
+            if internal:
+                internal.stop()
+            await asyncio.to_thread(gate.close)
             prom.close()
+
+    def _poll_state() -> None:
+        try:
+            gate.poll()
+        except Exception:
+            log.exception("reading the experiment state failed, closing broker connections")
+            gate.close()
+
+    async def _state_loop():
+        while True:
+            await asyncio.sleep(settings.state_poll_s)
+            await asyncio.to_thread(_poll_state)
 
     async def _retention_loop():
         while True:
@@ -105,6 +126,8 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
     app.state.db = db
     app.state.stats = stats
     app.state.ingestor = ingestor
+    app.state.gate = gate
+    app.state.run_state = run_state
     app.state.limiter = limiter
     app.state.run_retention = run_retention
 
@@ -269,6 +292,7 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
             "scrape_interval": settings.scrape_interval_s,
             "open_below": OPEN_BELOW,
             "close_above": CLOSE_ABOVE,
+            "state_poll_s": settings.state_poll_s,
             "stale_after": settings.stale_after_s,
             "retention_days": settings.retention_days,
             "ranges": list(RANGES),
@@ -297,24 +321,126 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
     def _win(w) -> dict[str, int]:
         return {"start": w.start, "end": w.end, "step": w.step, "rate_window": w.rate_window}
 
-    @app.get("/api/latency")
-    def latency(range: str = DEFAULT_RANGE, arch: str | None = None):
-        if range not in RANGES:
-            raise ApiError(400, "invalid_range")
-        now = clock()
-        return {"rows": field.latency_table(db, now - RANGES[range], now, parse_arch(arch)),
-                "start": now - RANGES[range], "end": now}
+    @app.get("/api/containers")
+    def containers():
+        return {"containers": prom.containers(clock()), "ts": clock()}
 
-    @app.get("/api/field/devices")
-    def field_devices(arch: str | None = None, device: list[str] | None = Query(None)):
+    @app.get("/api/brokers")
+    def brokers():
+        return {"brokers": prom.brokers(clock()), "ts": clock()}
+
+    @app.get("/api/alerts")
+    def alerts():
+        try:
+            return {"available": True, "alerts": prom.alerts(), "ts": clock()}
+        except PromError as exc:
+            return {"available": False, "error": str(exc), "alerts": [], "ts": clock()}
+
+    @app.get("/api/overview")
+    def overview():
         now = clock()
+        current = run_state.current(now)
+        try:
+            nodes, prom_error = prom.nodes(now), None
+        except PromError as exc:
+            nodes, prom_error = [], str(exc)
+        status = {n["node"]: n for n in field.node_status(db, now, settings.stale_after_s)}
+        router = status.get("router")
+        wan_state = current["wan_state"] if current["active"] else (router["wan_state"] if router else None)
+        hub = status.get("hub") or status.get("fieldfog")
         return {
-            **field.device_status(db, now, settings.stale_after_s, parse_arch(arch), parse_devices(device)),
-            "nodes": field.node_status(db, now, settings.stale_after_s),
-            "known": field.known_devices(db),
-            "stale_after": settings.stale_after_s,
+            "nodes": nodes,
+            "prom_error": prom_error,
+            "hub_status": {"wan_state": hub["wan_state"], "stale": hub["stale"], "ts": hub["ts"]} if hub else None,
+            "wan_state": wan_state,
+            "placement": current["placement"],
+            "profile": current["profile"],
+            "phase": current["phase"],
+            "stale": current["stale"],
+            "broker_gate": gate_state(),
             "ts": now,
         }
+
+    def gate_state() -> dict[str, Any]:
+        return {**gate.state(), "allowed": gate.allowed}
+
+    @app.get("/api/run/current")
+    def run_current():
+        return {**run_state.current(clock()), "broker_gate": gate_state(), "ts": clock()}
+
+    @app.get("/api/run/live")
+    def run_live():
+        return {**run_state.live(), "indicative": True, "ts": clock()}
+
+    def campaign_rows(matrix: str | None) -> tuple[str | None, list[str], list[dict[str, Any]]]:
+        names = campaign_store.matrices()
+        chosen = matrix or (names[-1] if names else None)
+        if chosen is None:
+            return None, names, []
+        try:
+            return chosen, names, campaign_store.runs(chosen)
+        except CampaignError as exc:
+            raise ApiError(400, exc.code) from None
+
+    @app.get("/api/campaign")
+    def campaign(matrix: str | None = None, status: str | None = None, family: str | None = None,
+                 arch: str | None = None, profile: str | None = None):
+        chosen, names, rows = campaign_rows(matrix)
+        now = clock()
+        current = run_state.current(now)
+        eta_s = current["eta_s"] if current["active"] else None
+        return {
+            "matrix": chosen,
+            "matrices": names,
+            "progress": campaign_store.progress(chosen, rows) if chosen else [],
+            "runs": filter_runs(rows, {"status": status, "family": family, "arch": arch, "profile": profile}),
+            "options": {key: sorted({str(r[key]) for r in rows if r[key] is not None}) for key in FILTERS},
+            "total_runs": len(rows),
+            "done": current["done"],
+            "total": current["total"],
+            "eta_s": eta_s,
+            "ends_at": now + eta_s if eta_s is not None else None,
+            "ts": now,
+        }
+
+    @app.get("/api/campaign/runs.csv")
+    def campaign_csv(matrix: str | None = None, status: str | None = None, family: str | None = None,
+                     arch: str | None = None, profile: str | None = None, lang: str | None = None):
+        if lang not in (None, "") and lang not in csv_headers:
+            raise ApiError(400, "invalid_lang")
+        chosen, _, rows = campaign_rows(matrix)
+        rows = filter_runs(rows, {"status": status, "family": family, "arch": arch, "profile": profile})
+        body = runs_csv(rows, csv_headers.get(lang) if lang else None)
+        return Response(body, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{chosen or "campaign"}-runs.csv"'})
+
+    @app.get("/api/comparison/outputs")
+    def comparison_outputs():
+        return {"outputs": comparison_output.list_outputs(settings.analysis_dir), "rqs": list(comparison_output.RQS)}
+
+    @app.get("/api/comparison")
+    def comparison(output: str, rq: str):
+        try:
+            return comparison_output.load_comparison(settings.analysis_dir, output, rq)
+        except comparison_output.ComparisonError as exc:
+            raise ApiError(404, exc.code) from None
+
+    @app.get("/api/comparison/csv")
+    def comparison_csv(output: str, rq: str, name: str):
+        try:
+            path = comparison_output.source_csv_path(settings.analysis_dir, output, rq, name)
+        except comparison_output.ComparisonError as exc:
+            raise ApiError(404, exc.code) from None
+        return FileResponse(path, media_type="text/csv; charset=utf-8", filename=name)
+
+    @app.get("/api/field/nodes")
+    def field_nodes():
+        return {**field.field_nodes(db, clock(), settings.stale_after_s), "ts": clock()}
+
+    @app.get("/api/field/node-events")
+    def field_node_events(range: str = DEFAULT_RANGE):
+        w = window_for(range, 800)
+        return {"events": field.node_events(db, w), **_win(w), "limit": field.MAX_EVENTS}
 
     @app.get("/api/field/sensors")
     def field_sensors(metric: str = SOIL_METRIC, range: str = DEFAULT_RANGE, points: int = Query(800, ge=1, le=10000),
@@ -341,16 +467,11 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
         data = field.power_series(db, metric, w, parse_arch(arch), parse_devices(device), settings.energy_max_gap_s)
         return {"metric": metric, **_win(w), **data}
 
-    @app.get("/api/field/resilience")
-    def field_resilience(range: str = DEFAULT_RANGE, points: int = Query(800, ge=1, le=10000),
-                         arch: str | None = None, device: list[str] | None = Query(None)):
-        w = window_for(range, points)
-        return {**_win(w), **field.resilience(db, w, parse_arch(arch), parse_devices(device))}
-
     @app.get("/api/ingest/status")
     def ingest_status():
         return {**stats.snapshot(), "tables": field.table_counts(db), "ts": clock(),
-                "configured": {name: settings.broker(name) is not None for name in BROKERS}}
+                "configured": {name: settings.broker(name) is not None for name in BROKERS},
+                "gate": gate_state()}
 
     def _csv(kind: str, range_key: str, arch: str | None, devices: list[str] | None, lang: str | None,
              filename: str):
@@ -364,14 +485,10 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
         return StreamingResponse(gen, media_type="text/csv; charset=utf-8",
                                  headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
-    @app.get("/api/export.csv")
-    def export_messages(range: str = "7d", arch: str | None = None, lang: str | None = None):
-        return _csv("messages", range, arch, None, lang, "latency.csv")
-
     @app.get("/api/export/{name}.csv")
     def export_named(name: str, range: str = DEFAULT_RANGE, arch: str | None = None,
                      device: list[str] | None = Query(None), lang: str | None = None):
-        if name not in EXPORTS or name == "messages":
+        if name not in EXPORTS:
             raise ApiError(404, "not_found")
         return _csv(name, range, arch, device, lang, f"{name}.csv")
 

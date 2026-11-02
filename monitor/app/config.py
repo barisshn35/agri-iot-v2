@@ -6,9 +6,10 @@ from pathlib import Path
 
 from agri_common.config import ConfigError, Env, MqttSettings, load_mqtt
 
-BROKERS = ("fog", "cloud")
+BROKERS = ("fog", "cloud", "hub")
 FOG_CLIENT_ID = "monitor-fog"
 CLOUD_CLIENT_ID = "monitor-cloud"
+HUB_CLIENT_ID = "monitor-hub"
 OPEN_BELOW = 30.0
 CLOSE_ABOVE = 45.0
 
@@ -33,10 +34,18 @@ class Settings:
     locales_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent.parent / "locales")
     fog: MqttSettings | None = None
     cloud: MqttSettings | None = None
+    hub: MqttSettings | None = None
+    state_dir: Path = Path("/experiments/state")
+    run_data_dir: Path = Path("/experiments/data")
+    analysis_dir: Path = Path("/analysis")
+    state_poll_s: float = 2.0
+    state_stale_s: int = 30
+    internal_bind: str = "0.0.0.0"
+    internal_port: int = 8081
     start_background: bool = True
 
     def broker(self, name: str) -> MqttSettings | None:
-        return {"fog": self.fog, "cloud": self.cloud}[name]
+        return {"fog": self.fog, "cloud": self.cloud, "hub": self.hub}[name]
 
 
 def _load_broker(env: Env, prefix: str, client_id: str, tls_default: bool) -> MqttSettings | None:
@@ -75,4 +84,12 @@ def load_settings(values=None) -> Settings:
         locales_dir=Path(locales_dir) if locales_dir else defaults.locales_dir,
         fog=_load_broker(env, "FOG_MQTT_", FOG_CLIENT_ID, False),
         cloud=_load_broker(env, "CLOUD_MQTT_", CLOUD_CLIENT_ID, True),
+        hub=_load_broker(env, "HUB_MQTT_", HUB_CLIENT_ID, False),
+        state_dir=Path(env.text("EXPERIMENT_STATE_DIR", str(defaults.state_dir))),
+        run_data_dir=Path(env.text("RUN_DATA_DIR", str(defaults.run_data_dir))),
+        analysis_dir=Path(env.text("ANALYSIS_OUTPUT_DIR", str(defaults.analysis_dir))),
+        state_poll_s=env.number("STATE_POLL_S", 2.0, 0.5, 30.0),
+        state_stale_s=env.integer("STATE_STALE_S", 30, 5, 3600),
+        internal_bind=env.text("INTERNAL_BIND", "0.0.0.0"),
+        internal_port=env.integer("INTERNAL_PORT", 8081, 0, 65535),
     )

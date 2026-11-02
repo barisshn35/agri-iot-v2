@@ -25,8 +25,22 @@ class Clock:
 def prom_handler(request: httpx.Request) -> httpx.Response:
     q = request.url.params.get("query", "")
     labels = lambda vm: {"vm": vm, "instance": f"{vm}:9100"}  # noqa: E731
+    if request.url.path == "/api/v1/alerts":
+        alerts = [
+            {"labels": {"alertname": "DiskAbove85", "severity": "warning", "vm": "fog"}, "state": "pending", "activeAt": "2026-01-01T00:00:00Z"},
+            {"labels": {"alertname": "TargetDown", "severity": "warning", "vm": "fog"}, "state": "firing", "activeAt": "2026-01-01T00:00:00Z"},
+            {"labels": {"alertname": "NoResultsDuringMeasure", "severity": "critical"}, "state": "firing", "activeAt": "2026-01-01T00:00:00Z"},
+            {"labels": {"alertname": "Inactive"}, "state": "inactive"},
+        ]
+        return httpx.Response(200, json={"status": "success", "data": {"alerts": alerts}})
     if request.url.path == "/api/v1/query":
-        if "by (job)" in q:
+        if "container_" in q:
+            res = [{"metric": {"vm": "fog", "name": "decision"}, "value": [NOW, "0.25"]}]
+        elif "broker_" in q:
+            res = [{"metric": {"vm": "cloud"}, "value": [NOW, "3"]}]
+        elif q.startswith("up{job=~"):
+            res = [{"metric": {**labels(vm), "role": vm}, "value": [NOW, "1"]} for vm in ("edge1", "cloud")]
+        elif "by (job)" in q:
             value = "2" if q.startswith("count") else "1"
             res = [{"metric": {"job": job}, "value": [NOW, value]} for job in ("node", "decision")]
         else:

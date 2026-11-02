@@ -19,6 +19,12 @@ def is_up(vm: str, t: float) -> bool:
 def value(kind: str, vm: str, t: float) -> float:
     b = BASE[vm]
     phase = sum(map(ord, vm)) % 100
+    if kind == "steal":
+        return max(0.0, 1.5 + math.sin(t / 200 + phase))
+    if kind == "offset_ms":
+        return 0.3 * math.sin(t / 400 + phase)
+    if kind == "disk":
+        return 40 + b
     if kind == "cpu":
         return max(0.5, min(99, b + 12 * math.sin(t / 300 + phase) + 6 * math.sin(t / 37 + phase)))
     if kind == "ram":
@@ -42,9 +48,39 @@ def job_result(query: str, t: float) -> list[dict]:
     return result
 
 
+ROLES = {"edge1": "edge", "fog": "fog", "router": "router", "cloud": "cloud", "monitoring": "monitoring"}
+CONTAINERS = [("fog", "decision", 0.21, 180), ("fog", "gateway", 0.05, 60), ("fog", "mosquitto", 0.12, 40),
+              ("cloud", "decision", 0.08, 170), ("cloud", "mosquitto", 0.1, 45), ("edge1", "vsensors", 0.09, 70)]
+ALERTS = [{"labels": {"alertname": "DiskAbove85", "severity": "warning", "vm": "fog", "mountpoint": "/"}, "state": "firing", "activeAt": "2026-11-03T00:00:00Z"},
+          {"labels": {"alertname": "ClockOffsetHighDuringMeasure", "severity": "critical", "vm": "edge1"}, "state": "firing", "activeAt": "2026-11-03T00:00:00Z"}]
+
+
+def extra_result(query: str, t: float) -> list[dict] | None:
+    if query.startswith('up{job=~"node|nodewatch"}'):
+        rows = [{"metric": {"vm": vm, "role": ROLES[vm], "job": "node"}, "value": [t, "1" if is_up(vm, t) else "0"]} for vm in VMS]
+        rows.append({"metric": {"vm": "access", "role": "access", "job": "node"}, "value": [t, "1"]})
+        rows.append({"metric": {"vm": "edge2", "role": "edge", "job": "node"}, "value": [t, "0"]})
+        rows.append({"metric": {"vm": "hub", "role": "hub", "job": "nodewatch"}, "value": [t, "1"]})
+        return rows
+    if "container_cpu" in query:
+        return [{"metric": {"vm": vm, "name": name}, "value": [t, str(cpu)]} for vm, name, cpu, _ in CONTAINERS]
+    if "container_memory" in query:
+        return [{"metric": {"vm": vm, "name": name}, "value": [t, str(mb * 1048576)]} for vm, name, _, mb in CONTAINERS]
+    if "broker_" in query:
+        scale = 3 if "clients" in query else (40000 if "bytes" in query else 300)
+        return [{"metric": {"vm": vm}, "value": [t, str(scale)]} for vm in ("fog", "cloud")]
+    return None
+
+
 def classify(query: str) -> str:
     if "by (job)" in query:
         return "jobs"
+    if "steal" in query:
+        return "steal"
+    if "node_timex" in query:
+        return "offset_ms"
+    if "node_filesystem" in query:
+        return "disk"
     if query.startswith("up{"):
         return "up"
     if "node_cpu_seconds_total" in query:
@@ -73,6 +109,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == "/api/v1/alerts":
+            return self._send({"status": "success", "data": {"alerts": ALERTS}})
+        extra = extra_result(q.get("query", ""), float(q.get("time", time.time())))
+        if extra is not None:
+            return self._send({"status": "success", "data": {"resultType": "vector", "result": extra}})
         kind = classify(q.get("query", ""))
         if kind == "unknown":
             return self._send({"status": "error", "error": "unknown query"}, 400)

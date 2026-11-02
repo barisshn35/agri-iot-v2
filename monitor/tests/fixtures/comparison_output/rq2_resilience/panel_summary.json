@@ -1,0 +1,281 @@
+{
+  "charts": [
+    {
+      "id": "rq2_decisions_during_outage",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "edge",
+          "label": {
+            "en": "Edge",
+            "tr": "Uç"
+          },
+          "points": [
+            {
+              "x": "30s",
+              "y": 52
+            },
+            {
+              "x": "2m",
+              "y": 210
+            },
+            {
+              "x": "10m",
+              "y": 1040
+            }
+          ]
+        },
+        {
+          "id": "fog",
+          "label": {
+            "en": "Fog",
+            "tr": "Sis"
+          },
+          "points": [
+            {
+              "x": "30s",
+              "y": 50
+            },
+            {
+              "x": "2m",
+              "y": 205
+            },
+            {
+              "x": "10m",
+              "y": 1032
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "label": {
+            "en": "Cloud",
+            "tr": "Bulut"
+          },
+          "points": [
+            {
+              "x": "30s",
+              "y": 0
+            },
+            {
+              "x": "2m",
+              "y": 0
+            },
+            {
+              "x": "10m",
+              "y": 0
+            }
+          ]
+        }
+      ],
+      "source_csv": "outage.csv",
+      "title": {
+        "en": "Decisions during the outage",
+        "tr": "Kesinti sırasında verilen kararlar"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Outage length",
+          "tr": "Kesinti süresi"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Decisions",
+          "tr": "Karar"
+        }
+      }
+    },
+    {
+      "id": "rq2_lost_messages",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "sf1",
+          "label": {
+            "en": "With store-and-forward",
+            "tr": "Store-and-forward açık"
+          },
+          "points": [
+            {
+              "x": "30s",
+              "y": 0
+            },
+            {
+              "x": "2m",
+              "y": 0
+            },
+            {
+              "x": "10m",
+              "y": 2
+            }
+          ]
+        },
+        {
+          "id": "sf0",
+          "label": {
+            "en": "Without",
+            "tr": "Store-and-forward kapalı"
+          },
+          "points": [
+            {
+              "x": "30s",
+              "y": 150
+            },
+            {
+              "x": "2m",
+              "y": 600
+            },
+            {
+              "x": "10m",
+              "y": 3000
+            }
+          ]
+        }
+      ],
+      "source_csv": "outage.csv",
+      "title": {
+        "en": "Lost messages",
+        "tr": "Kayıp mesajlar"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Outage length",
+          "tr": "Kesinti süresi"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Messages",
+          "tr": "Mesaj"
+        }
+      }
+    },
+    {
+      "id": "rq2_recovery_time",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "sf1",
+          "label": {
+            "en": "With store-and-forward",
+            "tr": "Store-and-forward açık"
+          },
+          "points": [
+            {
+              "x": "30s",
+              "y": 4.0
+            },
+            {
+              "x": "2m",
+              "y": 9.5
+            },
+            {
+              "x": "10m",
+              "y": 31.0
+            }
+          ]
+        },
+        {
+          "id": "sf0",
+          "label": {
+            "en": "Without",
+            "tr": "Store-and-forward kapalı"
+          },
+          "points": [
+            {
+              "x": "30s",
+              "y": 1.0
+            },
+            {
+              "x": "2m",
+              "y": 1.2
+            },
+            {
+              "x": "10m",
+              "y": 1.3
+            }
+          ]
+        }
+      ],
+      "source_csv": "outage.csv",
+      "title": {
+        "en": "Recovery time",
+        "tr": "Toparlanma süresi"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Outage length",
+          "tr": "Kesinti süresi"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Time",
+          "tr": "Süre"
+        },
+        "unit": "s"
+      }
+    },
+    {
+      "columns": [
+        {
+          "key": "fault",
+          "label": {
+            "en": "Fault",
+            "tr": "Arıza"
+          }
+        },
+        {
+          "key": "arch",
+          "label": {
+            "en": "Tier",
+            "tr": "Katman"
+          }
+        },
+        {
+          "key": "decisions",
+          "label": {
+            "en": "Decisions",
+            "tr": "Karar"
+          }
+        },
+        {
+          "key": "loss",
+          "label": {
+            "en": "Lost",
+            "tr": "Kayıp"
+          }
+        },
+        {
+          "key": "recovery_s",
+          "label": {
+            "en": "Recovery (s)",
+            "tr": "Toparlanma (sn)"
+          }
+        }
+      ],
+      "id": "rq2_field_f2_table",
+      "kind": "table",
+      "rows": [
+        {
+          "arch": "fog",
+          "decisions": 24,
+          "fault": "wan",
+          "loss": 0,
+          "recovery_s": 6.2
+        }
+      ],
+      "source_csv": "field_f2.csv",
+      "title": {
+        "en": "Field F2 faults",
+        "tr": "Saha F2 arızaları"
+      }
+    }
+  ],
+  "format": 1,
+  "rq": "rq2_resilience"
+}

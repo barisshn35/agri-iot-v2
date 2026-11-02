@@ -49,7 +49,7 @@ class Field:
             Device("n1", "fog", "esp32", 5, soil=38),
             Device("n2", "fog", "esp32", 10, soil=52),
         ]
-        self.queues = {"router": 0, "gateway-fog": 0, "decision-fog": 0, "n1": 0, "n2": 0}
+        self.queues = {"router": 0, "gateway-fog": 0, "decision-fog": 0, "n1": 0, "n2": 0, "hub": 0, "fieldfog": 0}
         self.next_status = 0.0
         self.next_power = 0.0
         self.power_seq = 0

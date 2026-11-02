@@ -11,8 +11,23 @@ const REFRESH: Record<string, string> = {
 };
 const ACTION: Record<string, string> = { open: "valve.open", close: "valve.close" };
 const REASON: Record<string, string> = { threshold: "reason.threshold" };
+const PHASE: Record<string, string> = {
+  idle: "phase.idle", unknown: "phase.unknown", versions: "phase.versions", profile: "phase.profile", reset: "phase.reset",
+  services: "phase.services", capture: "phase.capture", fleet: "phase.fleet", warmup: "phase.warmup", measure: "phase.measure",
+  window: "phase.measure", outage: "phase.outage", recovery: "phase.recovery", fleet_stop: "phase.fleet_stop", drain: "phase.drain", capture_stop: "phase.capture_stop", collect: "phase.collect",
+};
+const RUN_STATUS: Record<string, string> = {
+  ok: "run_status.valid", invalid: "run_status.invalid", incomplete: "run_status.incomplete", failed: "run_status.failed",
+  interrupted: "run_status.interrupted", running: "run_status.running",
+};
+const ALERT: Record<string, string> = {
+  TargetDown: "alert.TargetDown", PlacementServiceDown: "alert.PlacementServiceDown", DiskAbove85: "alert.DiskAbove85",
+  ClockOffsetHigh: "alert.ClockOffsetHigh", ClockOffsetHighDuringMeasure: "alert.ClockOffsetHighDuringMeasure",
+  BrokerDown: "alert.BrokerDown", QueueGrowingWithWanUp: "alert.QueueGrowingWithWanUp",
+  NoResultsDuringMeasure: "alert.NoResultsDuringMeasure", CpuStealHigh: "alert.CpuStealHigh", FieldHeartbeatLost: "alert.FieldHeartbeatLost",
+};
 const NODE_EVENT: Record<string, string> = { node_lost: "node_event.node_lost", node_back: "node_event.node_back" };
-const BROKER: Record<string, string> = { fog: "broker.fog", cloud: "broker.cloud" };
+const BROKER: Record<string, string> = { fog: "broker.fog", cloud: "broker.cloud", hub: "broker.hub" };
 const WAN: Record<string, string> = { up: "wan.up", down: "wan.down" };
 const SOURCE: Record<string, string> = { esp32: "source.esp32", virtual: "source.virtual" };
 const REJECT: Record<string, string> = {
@@ -25,7 +40,6 @@ const REJECT: Record<string, string> = {
   bad_field: "reject.bad_field",
   future_ts: "reject.future_ts",
   id_mismatch: "reject.id_mismatch",
-  negative_latency: "reject.negative_latency",
   storage_error: "reject.storage_error",
 };
 const TABLE: Record<string, string> = {
@@ -52,6 +66,9 @@ export const refreshLabel = make(REFRESH);
 export const actionLabel = make(ACTION);
 export const reasonLabel = make(REASON);
 export const nodeEventLabel = make(NODE_EVENT);
+export const phaseLabel = make(PHASE);
+export const runStatusLabel = make(RUN_STATUS);
+export const alertLabel = make(ALERT);
 export const brokerLabel = make(BROKER);
 export const wanLabel = make(WAN);
 export const sourceLabel = make(SOURCE);

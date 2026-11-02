@@ -4,23 +4,28 @@ import { apiGet, apiPost } from "./lib/api";
 import { useApi } from "./lib/time";
 import { LangSwitch, ThemeSwitch, TimeControls } from "./components/Controls";
 import { Icon, StatusBadge, type IconName } from "./components/ui";
+import { OverviewView } from "./views/OverviewView";
+import { LiveRunView } from "./views/LiveRunView";
+import { CampaignView } from "./views/CampaignView";
+import { ComparisonView } from "./views/ComparisonView";
 import { VmsView } from "./views/VmsView";
 import { FieldView } from "./views/FieldView";
-import { ExperimentsView } from "./views/ExperimentsView";
-import { IngestView, ingestBadge, type IngestStatus } from "./views/IngestView";
+import { ingestBadge, type IngestStatus } from "./views/IngestView";
 import { LoginView } from "./views/LoginView";
 
-type Route = "vms" | "field" | "experiments" | "ingest";
-const ROUTES: { id: Route; icon: IconName; key: string; titleKey: string }[] = [
-  { id: "vms", icon: "server", key: "nav.vms", titleKey: "page.vms" },
+type Route = "overview" | "live" | "campaign" | "compare" | "field" | "infra";
+const ROUTES: { id: Route; icon: IconName; key: string; titleKey: string; shortKey?: string }[] = [
+  { id: "overview", icon: "globe", key: "nav.overview", titleKey: "page.overview" },
+  { id: "live", icon: "clock", key: "nav.live", titleKey: "page.live" },
+  { id: "campaign", icon: "flask", key: "nav.campaign", titleKey: "page.campaign" },
+  { id: "compare", icon: "inbox", key: "nav.compare", titleKey: "page.compare", shortKey: "nav.compare_short" },
   { id: "field", icon: "leaf", key: "nav.field", titleKey: "page.field" },
-  { id: "experiments", icon: "flask", key: "nav.experiments", titleKey: "page.experiments" },
-  { id: "ingest", icon: "inbox", key: "nav.ingest", titleKey: "page.ingest" },
+  { id: "infra", icon: "server", key: "nav.infra", titleKey: "page.infra" },
 ];
 
 function readRoute(): Route {
   const h = window.location.hash.replace(/^#\/?/, "");
-  return (ROUTES.find((r) => r.id === h)?.id ?? "vms") as Route;
+  return (ROUTES.find((r) => r.id === h)?.id ?? "overview") as Route;
 }
 
 export function App() {
@@ -61,7 +66,7 @@ function Dashboard() {
       </a>
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2.5 sm:px-6">
-          <a href="#/vms" className="flex min-h-11 items-center gap-2 font-semibold text-ink">
+          <a href="#/overview" className="flex min-h-11 items-center gap-2 font-semibold text-ink">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-on-accent">
               <Icon name="leaf" size={18} />
             </span>
@@ -75,7 +80,7 @@ function Dashboard() {
             </ul>
           </nav>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <a href="#/ingest" className="hidden rounded-full lg:inline-flex" aria-label={t("ingest.title")}>
+            <a href="#/infra" className="hidden rounded-full lg:inline-flex" aria-label={t("ingest.title")}>
               <StatusBadge status={badge.status} label={t(badge.key)} />
             </a>
             <LangSwitch />
@@ -103,14 +108,16 @@ function Dashboard() {
 
       <main id="main" className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6">
         <h1 className="mb-5 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">{t(current.titleKey)}</h1>
-        {route === "vms" && <VmsView />}
+        {route === "overview" && <OverviewView />}
+        {route === "live" && <LiveRunView />}
+        {route === "campaign" && <CampaignView />}
+        {route === "compare" && <ComparisonView />}
         {route === "field" && <FieldView />}
-        {route === "experiments" && <ExperimentsView />}
-        {route === "ingest" && <IngestView />}
+        {route === "infra" && <VmsView />}
       </main>
 
       <nav aria-label={t("nav.label")} className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface md:hidden">
-        <ul className="grid grid-cols-4">
+        <ul className="grid grid-cols-6">
           {ROUTES.map((r) => {
             const active = r.id === route;
             return (
@@ -118,12 +125,12 @@ function Dashboard() {
                 <a
                   href={`#/${r.id}`}
                   aria-current={active ? "page" : undefined}
-                  className={`flex min-h-14 flex-col items-center justify-center gap-0.5 px-1 text-center text-xs leading-tight ${
+                  className={`flex min-h-14 flex-col items-center justify-center gap-0.5 px-0.5 text-center text-[11px] leading-tight ${
                     active ? "font-semibold text-accent" : "text-ink-2"
                   }`}
                 >
                   <Icon name={r.icon} size={20} />
-                  <span className="wrap-anywhere">{t(r.key)}</span>
+                  <span className="wrap-anywhere">{t(r.shortKey ?? r.key)}</span>
                 </a>
               </li>
             );

@@ -80,7 +80,6 @@ def _row(kind: str, key: str, data: dict[str, Any]) -> dict[str, Any]:
     if kind == "cmd":
         row["device_id"] = key
     elif kind == "results":
-        row["latency_ms"] = (data["t_actuator"] - data["t_sensor"]) * 1000.0
         row["ts"] = data["t_sensor"]
     elif kind == "anomaly":
         row["is_anomaly"] = int(data["is_anomaly"])
@@ -117,8 +116,6 @@ class Ingestor:
         limit = now + self.future_tolerance_s
         if any(t > limit for t in _timestamps(kind, data)):
             raise InvalidMessage("future_ts")
-        if kind == "results" and data["t_actuator"] < data["t_sensor"]:
-            raise InvalidMessage("negative_latency")
         return kind, _row(kind, key, data)
 
     def handle_message(self, topic: str, payload: bytes, broker: str) -> str:
