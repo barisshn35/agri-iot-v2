@@ -47,3 +47,11 @@ All VMs stay on in every run, so each placement has the same machines. What diff
 | `cloud` | All of it in `load_generator_w_tahmini`, because they run only `vsensors`. `edge_w_tahmini` is 0 | In the total |
 
 This matches `resources_roles`, `rq3_cpu` and `rq3_memory`, where the `edge` row is also 0 in `fog` and `cloud`. The Router and Monitoring VMs stay in their own columns outside the total. So the `edge` total carries the idle power and the monitoring tools of every Edge VM, and the other two totals do not. A larger number of Edge VMs widens that gap, so read the total with the Edge VM count of the run. Details are in `analysis/README.md`.
+
+### Expected behaviour
+
+Both results below are intended. They are not defects.
+
+The `edge` total is higher than the `fog` and `cloud` totals, and it grows with the number of Edge VMs. The `edge` placement means extra processing devices in the field, field controllers, so their idle power and the monitoring tools on them are a real cost of this architecture. In `fog` and `cloud` the Edge VMs only host the sensor fleet. Their real counterparts are sensor nodes that draw a few milliwatts, so they stay out of the total. Thesis section 3.6 states this, and results are reported together with the VM count.
+
+`fog` and `cloud` totals exist without a `vsensors` series, because the whole Edge VM goes to the load generator in those placements. In the `edge` placement a missing series gives an empty total and the `no_vm_cpu` warning, because the data of that run is then incomplete.

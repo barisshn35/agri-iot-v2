@@ -313,3 +313,7 @@ Effect to read the results with: the `edge` total carries the idle power and mon
 
 Tests: analysis 132 passed, monitor 399 passed and 1 skipped. Not run: the chart in a browser, real campaign data.
 
+
+### 9. Expected power results
+
+Done: `docs/placement.md` states as expected behaviour, with the owner's reasons, that the `edge` total is higher and grows with the Edge VM count, and that `fog` and `cloud` totals need no `vsensors` series. Documents only.
