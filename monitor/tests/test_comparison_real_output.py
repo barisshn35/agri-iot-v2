@@ -60,6 +60,14 @@ def test_real_summary_is_stable_json(real_output):
         assert raw == json.dumps(json.loads(raw), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"
 
 
+def test_real_output_keeps_the_load_generator_apart_and_rq3b_on_the_decision_service(real_output):
+    charts = {chart["id"]: chart for chart in load_comparison(real_output, ".", "rq3_cost_security")["charts"]}
+    for identifier in ("rq3_cpu", "rq3_memory"):
+        assert [series["id"] for series in charts[identifier]["series"]] == ["edge", "fog", "cloud", "load_generator"]
+    keys = {column["key"] for column in charts["rq3b_compute_traffic_table"]["columns"]}
+    assert {"decision_cpu_cores", "decision_memory_mb"} <= keys and not {"cpu_cores", "memory_mb"} & keys
+
+
 def test_real_output_marks_both_scalability_limits(real_output):
     charts = {chart["id"]: chart for chart in load_comparison(real_output, ".", "rq1_performance")["charts"]}
     thresholds = {marker["value"]: marker["limit"] for marker in charts["rq1_scaling_p95"]["markers"] if marker["axis"] == "y"}

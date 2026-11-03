@@ -53,6 +53,7 @@ This table is the single definition of names not fixed elsewhere. Use them uncha
 | Device ids | Virtual: `vs-<EDGE_ID>-<nnnn>`; field: `n1`, `n2` |
 | Reading `msg_id` | Virtual: `<RUN_ID>.<device_id>.<seq>` |
 | Reading status field | `sensor_faults`: optional array in `sensor.json`, see `docs/message-contract.md` |
+| `load_generator` | Role value of `vsensors` in `resources_roles`, `rq3_cpu`, `rq3_memory`, outside every architecture total |
 | Metrics ports | decision 9108, vsensors 9109, gateway 9110, cAdvisor 9111, node_exporter 9100, mosquitto-exporter 9234, nodewatch 9112 |
 | Queue metrics | `sf_queue_length`, `sf_dropped_messages_total`, `sf_drain_seconds` (gauge, last completed drain), `sf_store_enabled`, `sf_lost_messages_total`, `sf_drains_total` |
 | Gateway metric | `gw_info{placement,publisher}` |

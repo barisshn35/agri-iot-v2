@@ -40,9 +40,9 @@ rq3_cost_security/  same
 | `rq2_resilience` | `outage_runs`, `outage` | Decisions during the outage, lost messages, recovery time |
 | | `field_f2_runs`, `field_f2` | Field F2 |
 | `rq3_cost_security` | `cloud_bytes_runs`, `cloud_bytes` | Router counters |
-| | `resources_roles`, `resources_overhead`, `resources_vm` | Services, tools, VMs |
+| | `resources_roles`, `resources_overhead`, `resources_vm` | Services by VM role with `vsensors` as the `load_generator` row, tools, VMs |
 | | `server_energy_runs_tahmini`, `server_energy_tahmini` | Power estimate |
-| | `compute_traffic`, `compute_traffic_conditions`, `compute_traffic_runs` | RQ3b: inference time, CPU, memory, traffic. The first is the main table, per architecture at the reference condition |
+| | `compute_traffic`, `compute_traffic_conditions`, `compute_traffic_runs` | RQ3b: inference time, decision service CPU and memory, traffic. The first is the main table, per architecture at the reference condition |
 | | `inference_runs`, `inference` | Inference time |
 | | `anomaly_validity_runs`, `anomaly_validity` | Validity check of the setup, not a result: precision, recall, F1, flag rate, chance baseline |
 | | `field_f1_runs`, `field_f1`, `field_sensors` | Field F1 and sensor values |
@@ -111,11 +111,13 @@ With 3 groups of 3 and full separation, H = 7.2, the asymptotic p is about 0.027
 
 Traffic to the cloud is `tx_bytes` of `wan-b`, from the cloud is `tx_bytes` of `wan-a`, both end minus start of the window, per hour. Service totals use only `container_*` series. `overhead_*` rows are in `resources_overhead` and never in a total. CPU and memory are summed per VM role, so `edge` holds all Edge VMs.
 
-`power_model.json`: `P_vm = vCPU × (3 W + 6 W × u)` per VM, with `u` the mean `vm_cpu_pct` of the window (Fan, Weber and Barroso 2007). The old file listed the router in `roles_included`, which was wrong. The total covers Edge, Fog and Cloud. `router_w_tahmini` and `monitoring_w_tahmini` are separate columns outside the total, and the access VM is not reported. Measure columns end in `_tahmini`. VM CPU includes the monitoring tools running there.
+`vsensors` generates the load and is not part of any architecture. `resources_roles`, `rq3_cpu` and `rq3_memory` leave it out of the `edge` role and report it as its own `role` value `load_generator` (load generator / yük üreteci), which enters no total. In the `fog` and `cloud` placements the Edge VMs run nothing else, so the `edge` row is 0 there.
+
+`power_model.json`: `P_vm = vCPU × (3 W + 6 W × u)` per VM, with `u` the mean `vm_cpu_pct` of the window (Fan, Weber and Barroso 2007). The old file listed the router in `roles_included`, which was wrong. The total covers Edge, Fog and Cloud. `router_w_tahmini` and `monitoring_w_tahmini` are separate columns outside the total, and the access VM is not reported. Measure columns end in `_tahmini`. VM CPU includes the monitoring tools running there and, on Edge VMs, `vsensors`, so the power estimate and `resources_vm` still hold the load generator.
 
 ### RQ3b: computation and traffic
 
-`rq3b_compute_traffic_table` is the main table of RQ3b and `rq3b_compute_traffic_chart` its figure. Each row is one architecture at the reference condition, with means over runs and bootstrap CI: `inference_ms`, `cpu_cores` and `memory_mb` summed over the services of the Edge, Fog and Cloud VMs with overhead left out, as in `rq3_cpu`, and `to_cloud_mb_per_h`, `from_cloud_mb_per_h`. The services include `vsensors`. The figure shows each metric as a share of its largest architecture, since the units differ. `rq3_inference_time` pools all conditions, so its values differ from the table.
+`rq3b_compute_traffic_table` is the main table of RQ3b and `rq3b_compute_traffic_chart` its figure. Each row is one architecture at the reference condition, with means over runs and bootstrap CI: `inference_ms`, `decision_cpu_cores`, `decision_memory_mb`, `to_cloud_mb_per_h`, `from_cloud_mb_per_h`. The decision columns hold only the `decision` service on the VMs of the role named by the placement of the run, summed over the Edge VMs in `edge`. A `decision` series on any other VM, stopped or not, is ignored. A run with no series on the deciding VMs has empty cells, never 0. The figure shows each metric as a share of its largest architecture, since the units differ. `rq3_inference_time` pools all conditions, so its values differ from the table.
 
 ### Anomaly validity check
 

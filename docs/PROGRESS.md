@@ -279,3 +279,11 @@ Tests: common 142, decision 79, gateway 54, vsensors 60, integration 62, firmwar
 
 Not run: the field page in a browser, real hardware. The panel CSV export does not include the field.
 
+### 3. Resource tables by service
+
+Done: RQ3b CPU and memory come only from the decision service that decided in that run's placement, as `decision_cpu_cores` and `decision_memory_mb`. With several Edge VMs in edge placement they are summed. A `decision` series on another VM is ignored, and if the deciding VM has no series the cell is empty, not 0. In RQ3a `vsensors` is out of the Edge total and has its own row, `load_generator`, in `resources_roles`, `rq3_cpu` and `rq3_memory`. In fog and cloud placement the Edge role is then 0, because Edge VMs run only `vsensors` there.
+
+Open for the owner: the server power estimate uses VM CPU, which still includes `vsensors`, and so does `resources_vm`. The effect is 6 W per `vsensors` core. In fake data it is 1 % of the total at 10 devices, about 1.7 % at 100, about 4 % at 500, and almost the same for each architecture, so differences between architectures barely move. These are fake numbers.
+
+Tests: analysis 114 passed, monitor 399 passed and 1 skipped. Not run: the panel page for these series in a browser, real campaign data. No check was added for one Edge VM lacking a series in edge placement; such a run carries a `container_series` gap.
+

@@ -17,17 +17,17 @@
           }
         },
         {
-          "key": "cpu_cores",
+          "key": "decision_cpu_cores",
           "label": {
-            "en": "CPU (cores)",
-            "tr": "CPU (çekirdek)"
+            "en": "Decision CPU (cores)",
+            "tr": "Karar CPU (çekirdek)"
           }
         },
         {
-          "key": "memory_mb",
+          "key": "decision_memory_mb",
           "label": {
-            "en": "Memory (MB)",
-            "tr": "Bellek (MB)"
+            "en": "Decision memory (MB)",
+            "tr": "Karar belleği (MB)"
           }
         },
         {
@@ -43,23 +43,23 @@
       "rows": [
         {
           "arch": "edge",
-          "cpu_cores": 0.5,
+          "decision_cpu_cores": 0.5,
+          "decision_memory_mb": 400,
           "inference_ms": 4.2,
-          "memory_mb": 400,
           "to_cloud_mb_per_h": 1.5
         },
         {
           "arch": "fog",
-          "cpu_cores": 0.6,
+          "decision_cpu_cores": 0.6,
+          "decision_memory_mb": 420,
           "inference_ms": 2.1,
-          "memory_mb": 420,
           "to_cloud_mb_per_h": 1.6
         },
         {
           "arch": "cloud",
-          "cpu_cores": 0.7,
+          "decision_cpu_cores": 0.7,
+          "decision_memory_mb": 450,
           "inference_ms": 1.3,
-          "memory_mb": 450,
           "to_cloud_mb_per_h": 30
         }
       ],
@@ -81,7 +81,7 @@
           },
           "points": [
             {
-              "x": "CPU",
+              "x": "Decision CPU / Karar CPU",
               "y": 71
             },
             {
@@ -98,7 +98,7 @@
           },
           "points": [
             {
-              "x": "CPU",
+              "x": "Decision CPU / Karar CPU",
               "y": 86
             },
             {
@@ -115,7 +115,7 @@
           },
           "points": [
             {
-              "x": "CPU",
+              "x": "Decision CPU / Karar CPU",
               "y": 100
             },
             {
@@ -255,29 +255,86 @@
       "kind": "bar",
       "series": [
         {
-          "id": "value",
+          "id": "edge",
           "label": {
-            "en": "CPU",
-            "tr": "CPU"
+            "en": "Edge VM",
+            "tr": "Uç VM"
           },
           "points": [
             {
-              "high": 0.231,
-              "low": 0.189,
               "x": "edge",
               "y": 0.21
             },
             {
-              "high": 0.374,
-              "low": 0.306,
+              "x": "fog",
+              "y": 0.0
+            },
+            {
+              "x": "cloud",
+              "y": 0.0
+            }
+          ]
+        },
+        {
+          "id": "fog",
+          "label": {
+            "en": "Fog VM",
+            "tr": "Sis VM"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 0.08
+            },
+            {
               "x": "fog",
               "y": 0.34
             },
             {
-              "high": 0.528,
-              "low": 0.432,
+              "x": "cloud",
+              "y": 0.2
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "label": {
+            "en": "Cloud VM",
+            "tr": "Bulut VM"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 0.08
+            },
+            {
+              "x": "fog",
+              "y": 0.08
+            },
+            {
               "x": "cloud",
               "y": 0.48
+            }
+          ]
+        },
+        {
+          "id": "load_generator",
+          "label": {
+            "en": "Load generator (vsensors), in no total",
+            "tr": "Yük üreteci (vsensors), toplamlara dahil değil"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 0.08
+            },
+            {
+              "x": "fog",
+              "y": 0.08
+            },
+            {
+              "x": "cloud",
+              "y": 0.08
             }
           ]
         }
@@ -289,8 +346,8 @@
       },
       "x_axis": {
         "label": {
-          "en": "Tier",
-          "tr": "Katman"
+          "en": "Architecture",
+          "tr": "Mimari"
         },
         "scale": "category"
       },
@@ -307,29 +364,86 @@
       "kind": "bar",
       "series": [
         {
-          "id": "value",
+          "id": "edge",
           "label": {
-            "en": "Memory",
-            "tr": "Bellek"
+            "en": "Edge VM",
+            "tr": "Uç VM"
           },
           "points": [
             {
-              "high": 198.0,
-              "low": 162.0,
               "x": "edge",
               "y": 180.0
             },
             {
-              "high": 231.0,
-              "low": 189.0,
+              "x": "fog",
+              "y": 0.0
+            },
+            {
+              "x": "cloud",
+              "y": 0.0
+            }
+          ]
+        },
+        {
+          "id": "fog",
+          "label": {
+            "en": "Fog VM",
+            "tr": "Sis VM"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 24.0
+            },
+            {
               "x": "fog",
               "y": 210.0
             },
             {
-              "high": 264.0,
-              "low": 216.0,
+              "x": "cloud",
+              "y": 90.0
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "label": {
+            "en": "Cloud VM",
+            "tr": "Bulut VM"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 24.0
+            },
+            {
+              "x": "fog",
+              "y": 24.0
+            },
+            {
               "x": "cloud",
               "y": 240.0
+            }
+          ]
+        },
+        {
+          "id": "load_generator",
+          "label": {
+            "en": "Load generator (vsensors), in no total",
+            "tr": "Yük üreteci (vsensors), toplamlara dahil değil"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 132.0
+            },
+            {
+              "x": "fog",
+              "y": 132.0
+            },
+            {
+              "x": "cloud",
+              "y": 132.0
             }
           ]
         }
@@ -341,8 +455,8 @@
       },
       "x_axis": {
         "label": {
-          "en": "Tier",
-          "tr": "Katman"
+          "en": "Architecture",
+          "tr": "Mimari"
         },
         "scale": "category"
       },

@@ -102,7 +102,7 @@ Required chart ids:
 |---|---|
 | `rq1_performance` | `rq1_latency_good`, `rq1_latency_rural`, `rq1_latency_poor` (p50, p95, p99 per architecture with CI), `rq1_scaling_p95`, `rq1_scaling_loss` (by device count, the limit under each threshold as markers), `rq1_scaling_limits_table` (primary and sensitivity limit side by side), `rq1_kruskal_table` (KW and ε²), `rq1_dunn_table` |
 | `rq2_resilience` | `rq2_decisions_during_outage`, `rq2_lost_messages`, `rq2_recovery_time` (outage length × store-and-forward), `rq2_field_f2_table` |
-| `rq3_cost_security` | `rq3b_compute_traffic_table` (RQ3b main table: inference time, CPU, memory, traffic per architecture), `rq3b_compute_traffic_chart`, `rq3_inference_time`, `rq3_cloud_bytes_per_hour`, `rq3_cpu`, `rq3_memory`, `rq3_server_energy_estimated` (`estimated: true`), `rq3_field_f1_table`, `rq3_anomaly_validity_table` (validity check, not a result: see `docs/anomaly-detection.md`) |
+| `rq3_cost_security` | `rq3b_compute_traffic_table` (RQ3b main table: inference time, decision service CPU and memory, traffic per architecture), `rq3b_compute_traffic_chart`, `rq3_inference_time`, `rq3_cloud_bytes_per_hour`, `rq3_cpu`, `rq3_memory` (series `edge`, `fog`, `cloud`, `load_generator`; `vsensors` is only in `load_generator`), `rq3_server_energy_estimated` (`estimated: true`), `rq3_field_f1_table`, `rq3_anomaly_validity_table` (validity check, not a result: see `docs/anomaly-detection.md`) |
 
 The loader is tested against a schema-valid fixture, `monitor/tests/fixtures/comparison_output`, which is not analysis output. The test with the real synthetic output of M6 comes with M6.
 

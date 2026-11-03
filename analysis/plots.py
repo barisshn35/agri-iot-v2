@@ -17,6 +17,7 @@ ARCH_STYLE: dict[str, dict[str, Any]] = {
     "edge": {"color": "#0072B2", "marker": "o", "linestyle": "-", "hatch": ""},
     "fog": {"color": "#E69F00", "marker": "s", "linestyle": "--", "hatch": "///"},
     "cloud": {"color": "#009E73", "marker": "^", "linestyle": ":", "hatch": "..."},
+    "load_generator": {"color": "#BBBBBB", "marker": "x", "linestyle": "-.", "hatch": "---"},
 }
 FALLBACK_STYLES = (
     {"color": "#D55E00", "marker": "D", "linestyle": "-", "hatch": "xxx"},

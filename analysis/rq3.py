@@ -21,8 +21,12 @@ REFERENCE_KEYS = ["profile", "devices", "interval_s"]
 SERVICE_SERIES = {"container_cpu_cores": "cpu_cores", "container_memory_bytes": "memory_bytes"}
 OVERHEAD_SERIES = ("overhead_cadvisor_cpu_cores", "overhead_cadvisor_memory_bytes", "overhead_mosquitto_exporter_cpu_cores", "overhead_mosquitto_exporter_memory_bytes")
 ROLES = ("edge", "fog", "cloud")
-COMPUTE_COLUMNS = ("inference_ms", "cpu_cores", "memory_mb", "to_cloud_mb_per_h", "from_cloud_mb_per_h")
-COMPUTE_BARS = (("inference_ms", "Inference / Çıkarım"), ("cpu_cores", "CPU"), ("memory_mb", "Memory / Bellek"), ("to_cloud_mb_per_h", "Traffic / Trafik"))
+DECISION_SERVICE = "decision"
+LOAD_GENERATOR_SERVICE = "vsensors"
+LOAD_GENERATOR_ROLE = "load_generator"
+LOAD_GENERATOR_LABEL = panel.text("Load generator (vsensors), in no total", "Yük üreteci (vsensors), toplamlara dahil değil")
+COMPUTE_COLUMNS = ("inference_ms", "decision_cpu_cores", "decision_memory_mb", "to_cloud_mb_per_h", "from_cloud_mb_per_h")
+COMPUTE_BARS = (("inference_ms", "Inference / Çıkarım"), ("decision_cpu_cores", "Decision CPU / Karar CPU"), ("decision_memory_mb", "Decision memory / Karar belleği"), ("to_cloud_mb_per_h", "Traffic / Trafik"))
 
 
 def _condition(run: Run) -> dict[str, Any]:
@@ -62,12 +66,25 @@ def traffic_rows(ds: Dataset) -> pd.DataFrame:
     return sort_frame(pd.DataFrame(rows, columns=["run_id", *CONDITION, "rep", "to_cloud_bytes", "from_cloud_bytes", "to_cloud_mb_per_h", "from_cloud_mb_per_h"]), [*CONDITION, "rep"])
 
 
-def service_totals(frame: pd.DataFrame) -> pd.DataFrame:
+def _service_means(frame: pd.DataFrame) -> pd.DataFrame:
     selected = frame[frame["series"].isin(list(SERVICE_SERIES))]
     means = selected.assign(value=pd.to_numeric(selected["value"], errors="coerce")).groupby(["series", "vm", "service"], as_index=False)["value"].mean()
-    means = means.assign(role=means["vm"].map(vm_role))
-    totals = means.groupby(["role", "series"], as_index=False)["value"].sum()
+    return means.assign(role=means["vm"].map(vm_role))
+
+
+def service_totals(frame: pd.DataFrame) -> pd.DataFrame:
+    means = _service_means(frame)
+    generator = means["service"] == LOAD_GENERATOR_SERVICE
+    parts = [means[~generator], means[generator].assign(value=0.0), means[generator].assign(role=LOAD_GENERATOR_ROLE)]
+    totals = pd.concat(parts, ignore_index=True).groupby(["role", "series"], as_index=False)["value"].sum()
     return totals.pivot(index="role", columns="series", values="value").reset_index().rename(columns=SERVICE_SERIES)
+
+
+def decision_usage(frame: pd.DataFrame, arch: str) -> dict[str, float]:
+    means = _service_means(frame)
+    active = means[(means["service"] == DECISION_SERVICE) & (means["role"] == arch)]
+    totals = active.groupby("series")["value"].sum(min_count=1)
+    return {"decision_cpu_cores": float(totals.get("container_cpu_cores", np.nan)), "decision_memory_mb": float(totals.get("container_memory_bytes", np.nan)) / 1e6}
 
 
 def overhead_means(frame: pd.DataFrame) -> pd.DataFrame:
@@ -98,13 +115,14 @@ def energy_row(run: Run, vm_frame: pd.DataFrame, model: PowerModel, readings: fl
     return row
 
 
-def resources(ds: Dataset, model: PowerModel) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    role_rows, overhead_rows, vm_rows, energy_rows = [], [], [], []
+def resources(ds: Dataset, model: PowerModel) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    role_rows, overhead_rows, vm_rows, energy_rows, decision_rows = [], [], [], [], []
     for run in ds.included("latency"):
         frame = ds.read(run, "resources.csv", GROUP_RESOURCES)
         if frame is None:
             continue
         base = {"run_id": run.run_id, **_condition(run), "rep": run.rep}
+        decision_rows.append({"run_id": run.run_id, **decision_usage(frame, run.arch)})
         for _, row in service_totals(frame).iterrows():
             role_rows.append({**base, "role": row["role"], "cpu_cores": row.get("cpu_cores", np.nan), "memory_mb": row.get("memory_bytes", np.nan) / 1e6})
         for _, row in overhead_means(frame).iterrows():
@@ -123,7 +141,8 @@ def resources(ds: Dataset, model: PowerModel) -> tuple[pd.DataFrame, pd.DataFram
     return (sort_frame(pd.DataFrame(role_rows, columns=role_columns), [*CONDITION, "rep", "role"]),
             sort_frame(pd.DataFrame(overhead_rows, columns=["run_id", *CONDITION, "rep", "series", "vm", "service", "value"]), [*CONDITION, "rep", "series", "vm"]),
             sort_frame(pd.DataFrame(vm_rows, columns=["run_id", *CONDITION, "rep", "series", "vm", "value"]), [*CONDITION, "rep", "series", "vm"]),
-            sort_frame(pd.DataFrame(energy_rows, columns=energy_columns), [*CONDITION, "rep"]))
+            sort_frame(pd.DataFrame(energy_rows, columns=energy_columns), [*CONDITION, "rep"]),
+            pd.DataFrame(decision_rows, columns=["run_id", "decision_cpu_cores", "decision_memory_mb"]))
 
 
 def energy_summary(runs: pd.DataFrame, model: PowerModel, params: Params) -> pd.DataFrame:
@@ -262,10 +281,8 @@ def inference_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.Data
     return runs, pd.DataFrame(tiers, columns=["arch", "n_runs", "samples", "inference_ms", "inference_ms_lo", "inference_ms_hi"])
 
 
-def compute_traffic_runs(traffic: pd.DataFrame, role_rows: pd.DataFrame, inference_runs: pd.DataFrame) -> pd.DataFrame:
-    selected = role_rows[role_rows["role"].isin(ROLES)]
-    totals = selected.astype({"cpu_cores": float, "memory_mb": float}).groupby("run_id", as_index=False)[["cpu_cores", "memory_mb"]].sum(min_count=1)
-    merged = inference_runs[["run_id", *CONDITION, "rep", "inference_ms"]].merge(totals, on="run_id", how="left")
+def compute_traffic_runs(traffic: pd.DataFrame, decision_rows: pd.DataFrame, inference_runs: pd.DataFrame) -> pd.DataFrame:
+    merged = inference_runs[["run_id", *CONDITION, "rep", "inference_ms"]].merge(decision_rows, on="run_id", how="left")
     merged = merged.merge(traffic[["run_id", "to_cloud_mb_per_h", "from_cloud_mb_per_h"]], on="run_id", how="left")
     return sort_frame(merged[["run_id", *CONDITION, "rep", *COMPUTE_COLUMNS]], [*CONDITION, "rep"])
 
@@ -278,10 +295,10 @@ def _compute_table(table: pd.DataFrame, reference: tuple[Any, ...] | None, dropp
     condition = _reference_text(reference)
     return panel.table_chart(
         "rq3b_compute_traffic_table", panel.text("RQ3b: computation and traffic of anomaly detection by architecture", "RQ3b: mimariye göre anomali tespitinin hesaplama ve trafik yükü"), "compute_traffic.csv", table,
-        (("arch", "Architecture", "Mimari"), ("n_runs", "Runs", "Koşu"), ("inference_ms", "Inference (ms)", "Çıkarım (ms)"), ("cpu_cores", "CPU (cores)", "CPU (çekirdek)"), ("memory_mb", "Memory (MB)", "Bellek (MB)"),
+        (("arch", "Architecture", "Mimari"), ("n_runs", "Runs", "Koşu"), ("inference_ms", "Inference (ms)", "Çıkarım (ms)"), ("decision_cpu_cores", "Decision CPU (cores)", "Karar CPU (çekirdek)"), ("decision_memory_mb", "Decision memory (MB)", "Karar belleği (MB)"),
          ("to_cloud_mb_per_h", "To cloud (MB/h)", "Buluta (MB/sa)"), ("from_cloud_mb_per_h", "From cloud (MB/h)", "Buluttan (MB/sa)")),
-        note=panel.text(f"{condition}. Run means. CPU and memory: all services on Edge, Fog, Cloud VMs. Dropped scoring, all runs: {dropped}.",
-                        f"{condition}. Koşu ortalamaları. CPU ve bellek: Edge, Fog, Cloud VM'lerinde tüm servisler. Düşürülen skorlama, tüm koşular: {dropped}."))
+        note=panel.text(f"{condition}. Run means. CPU and memory: decision service only, Edge VMs summed in edge. Dropped scoring, all runs: {dropped}.",
+                        f"{condition}. Koşu ortalamaları. CPU ve bellek: yalnızca karar servisi, edge'de Edge VM toplamı. Düşürülen skorlama, tüm koşular: {dropped}."))
 
 
 def _compute_chart(table: pd.DataFrame, reference: tuple[Any, ...] | None) -> dict[str, Any]:
@@ -297,8 +314,8 @@ def _compute_chart(table: pd.DataFrame, reference: tuple[Any, ...] | None) -> di
     condition = _reference_text(reference)
     return panel.plot_chart("rq3b_compute_traffic_chart", "bar", panel.text("RQ3b: computation against traffic by architecture", "RQ3b: mimariye göre hesaplama ve trafik karşılaştırması"), "compute_traffic.csv",
                             panel.axis("Metric", "Ölçüt", scale="category"), panel.axis("Share of the largest architecture", "En büyük mimariye oranı", "%"), chart_series,
-                            note=panel.text(f"{condition}. Each metric relative to its largest architecture; compare bars within a metric. Traffic is to the cloud.",
-                                            f"{condition}. Her ölçüt en büyük mimariye göre verilir; çubukları ölçüt içinde karşılaştırın. Trafik buluta gidendir."))
+                            note=panel.text(f"{condition}. Each metric relative to its largest architecture; compare bars within a metric. CPU and memory are the decision service only. Traffic is to the cloud.",
+                                            f"{condition}. Her ölçüt en büyük mimariye göre verilir; çubukları ölçüt içinde karşılaştırın. CPU ve bellek yalnızca karar servisidir. Trafik buluta gidendir."))
 
 
 def _traffic_chart(summary: pd.DataFrame, profile: str, interval: float | None) -> dict[str, Any]:
@@ -315,13 +332,14 @@ def _traffic_chart(summary: pd.DataFrame, profile: str, interval: float | None) 
 def _role_chart(identifier: str, column: str, summary: pd.DataFrame, reference: tuple[Any, ...] | None, title: dict[str, str], y_axis: dict[str, Any]) -> dict[str, Any]:
     part = select(summary, REFERENCE_KEYS, reference)
     chart_series = []
-    for role in ROLES:
+    for role in (*ROLES, LOAD_GENERATOR_ROLE):
         subset = sort_frame(part[part["role"] == role], ["arch"])
         if not subset.empty:
-            chart_series.append(panel.series(role, panel.arch_label(role, " VM"), [panel.point(row["arch"], row[column], row[f"{column}_lo"], row[f"{column}_hi"]) for _, row in subset.iterrows()]))
+            chart_series.append(panel.series(role, panel.arch_label(role, " VM") if role in ROLES else LOAD_GENERATOR_LABEL, [panel.point(row["arch"], row[column], row[f"{column}_lo"], row[f"{column}_hi"]) for _, row in subset.iterrows()]))
     condition = _reference_text(reference)
     return panel.plot_chart(identifier, "bar", title, "resources_roles.csv", panel.axis("Architecture", "Mimari", scale="category"), y_axis, chart_series,
-                            note=panel.text(f"{condition}. Services only; cAdvisor and exporter overhead is in resources_overhead.csv.", f"{condition}. Yalnızca servisler; cAdvisor ve exporter yükü resources_overhead.csv dosyasında."))
+                            note=panel.text(f"{condition}. vsensors is the load generator: own bars, in no total; Edge VM is 0 where nothing else runs. cAdvisor and exporter overhead: resources_overhead.csv.",
+                                            f"{condition}. vsensors yük üretecidir: ayrı çubuk, hiçbir toplamda yok; başka servis yoksa Edge VM 0'dır. cAdvisor ve exporter yükü: resources_overhead.csv."))
 
 
 def _energy_chart(summary: pd.DataFrame, reference: tuple[Any, ...] | None) -> dict[str, Any]:
@@ -358,7 +376,7 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
     model = load_power_model()
     traffic = traffic_rows(ds)
     traffic_summary = _mean_table(traffic, CONDITION, ("to_cloud_mb_per_h", "from_cloud_mb_per_h"), params, "traffic")
-    role_rows, overhead, machines, energy_runs = resources(ds, model)
+    role_rows, overhead, machines, energy_runs, decision_rows = resources(ds, model)
     roles = _mean_table(role_rows, [*CONDITION, "role"], ("cpu_cores", "memory_mb"), params, "roles")
     machine_table = machines.groupby([*CONDITION, "series", "vm"], as_index=False, sort=False).agg(n_runs=("run_id", "nunique"), mean=("value", "mean"))
     overhead_table = overhead.groupby([*CONDITION, "series", "vm", "service"], as_index=False, sort=False).agg(n_runs=("run_id", "nunique"), mean=("value", "mean"))
@@ -366,18 +384,18 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
     anomaly_runs, anomaly_table = anomaly_tables(ds, params)
     inference_runs, inference_table = inference_tables(ds, params)
     ds.reads[GROUP_COMPUTE] = set().union(*(ds.reads.get(group, set()) for group in (GROUP_TRAFFIC, GROUP_RESOURCES, GROUP_INFERENCE)))
-    compute_runs = compute_traffic_runs(traffic, role_rows, inference_runs)
+    compute_runs = compute_traffic_runs(traffic, decision_rows, inference_runs)
     compute_conditions = _mean_table(compute_runs, CONDITION, COMPUTE_COLUMNS, params, "compute_traffic")
     wanted = [params.ref_profile, params.ref_devices, params.ref_interval_s]
     compute_reference = pick_reference(compute_conditions, REFERENCE_KEYS, wanted, "n_runs")
     compute_table = sort_frame(select(compute_conditions, REFERENCE_KEYS, compute_reference), ["arch"])
     for name, frame, group, description in (
-        ("compute_traffic", compute_table, GROUP_COMPUTE, "RQ3b main table: inference time, CPU, memory and traffic per architecture at the reference condition"),
-        ("compute_traffic_conditions", compute_conditions, GROUP_COMPUTE, "RQ3b: inference time, CPU, memory and traffic by condition"),
-        ("compute_traffic_runs", compute_runs, GROUP_COMPUTE, "RQ3b, per run: inference time, service CPU and memory on Edge, Fog and Cloud VMs, traffic"),
+        ("compute_traffic", compute_table, GROUP_COMPUTE, "RQ3b main table: inference time, decision service CPU and memory, and traffic per architecture at the reference condition"),
+        ("compute_traffic_conditions", compute_conditions, GROUP_COMPUTE, "RQ3b: inference time, decision service CPU and memory, and traffic by condition"),
+        ("compute_traffic_runs", compute_runs, GROUP_COMPUTE, "RQ3b, per run: inference time, CPU and memory of the decision service of the placement, traffic"),
         ("cloud_bytes_runs", traffic, GROUP_TRAFFIC, "Per run: bytes to and from the cloud over the window, router counters"),
         ("cloud_bytes", traffic_summary, GROUP_TRAFFIC, "Traffic to and from the cloud per hour by condition"),
-        ("resources_roles", roles, GROUP_RESOURCES, "CPU cores and memory of the Compose services by VM role, overhead rows excluded"),
+        ("resources_roles", roles, GROUP_RESOURCES, "CPU cores and memory of the Compose services by VM role, overhead rows excluded. vsensors is the load_generator row, in no role total"),
         ("resources_overhead", overhead_table, GROUP_RESOURCES, "cAdvisor and mosquitto-exporter load, reported apart from the service totals"),
         ("resources_vm", machine_table, GROUP_RESOURCES, "VM level CPU, memory and network means"),
         ("server_energy_runs_tahmini", energy_runs, GROUP_RESOURCES, "Estimated server power per run from power_model.json"),

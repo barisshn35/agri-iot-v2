@@ -247,15 +247,13 @@ def test_rq3b_main_table_holds_compute_and_traffic_per_architecture(out_dir):
     assert list(main["arch"]) == ["edge", "fog", "cloud"]
     assert set(main["profile"]) == {"rural"} and set(main["devices"]) == {100} and set(main["interval_s"]) == {5}
     assert not [column for column in main.columns if "f1" in column or "precision" in column or "recall" in column or "flag" in column]
-    roles = table(out_dir, "rq3_cost_security", "resources_roles")
     runs = table(out_dir, "rq3_cost_security", "compute_traffic_runs")
     part = runs[(runs["arch"] == "cloud") & (runs["profile"] == "rural") & (runs["devices"] == 100) & (runs["interval_s"] == 5)]
     cloud = main.set_index("arch").loc["cloud"]
     assert cloud["n_runs"] == len(part) and cloud["inference_ms"] == pytest.approx(part["inference_ms"].mean(), rel=1e-6)
     assert cloud["to_cloud_mb_per_h"] == pytest.approx(part["to_cloud_mb_per_h"].mean(), rel=1e-6)
-    same = roles[(roles["arch"] == "cloud") & (roles["profile"] == "rural") & (roles["devices"] == 100) & (roles["interval_s"] == 5)]
-    assert cloud["cpu_cores"] == pytest.approx(same["cpu_cores"].sum(), rel=1e-6)
-    assert cloud["memory_mb"] == pytest.approx(same["memory_mb"].sum(), rel=1e-6)
+    assert cloud["decision_cpu_cores"] == pytest.approx(part["decision_cpu_cores"].mean(), rel=1e-6)
+    assert cloud["decision_memory_mb"] == pytest.approx(part["decision_memory_mb"].mean(), rel=1e-6)
     traffic = table(out_dir, "rq3_cost_security", "cloud_bytes")
     same_traffic = traffic[(traffic["arch"] == "cloud") & (traffic["profile"] == "rural") & (traffic["devices"] == 100) & (traffic["interval_s"] == 5)].iloc[0]
     assert cloud["from_cloud_mb_per_h"] == pytest.approx(same_traffic["from_cloud_mb_per_h"], rel=1e-6)
@@ -267,7 +265,7 @@ def test_rq3b_panel_entries_and_figure(out_dir):
     item = chart(out_dir, "rq3_cost_security", "rq3b_compute_traffic_table")
     assert item["kind"] == "table" and item["source_csv"] == "compute_traffic.csv" and "f1" not in str(item["columns"]).lower()
     assert [row["arch"] for row in item["rows"]] == ["edge", "fog", "cloud"]
-    assert {"inference_ms", "cpu_cores", "memory_mb", "to_cloud_mb_per_h", "from_cloud_mb_per_h"} <= {column["key"] for column in item["columns"]}
+    assert {"inference_ms", "decision_cpu_cores", "decision_memory_mb", "to_cloud_mb_per_h", "from_cloud_mb_per_h"} <= {column["key"] for column in item["columns"]}
     bars = chart(out_dir, "rq3_cost_security", "rq3b_compute_traffic_chart")
     assert [entry["id"] for entry in bars["series"]] == ["edge", "fog", "cloud"]
     by_metric = {}
@@ -334,7 +332,7 @@ def test_overhead_stays_out_of_service_totals(out_dir, data_dir):
     roles = table(out_dir, "rq3_cost_security", "resources_roles")
     overhead = table(out_dir, "rq3_cost_security", "resources_overhead")
     assert set(overhead["service"]) == {"cadvisor", "mosquitto-exporter"}
-    row = roles[(roles["arch"] == "cloud") & (roles["profile"] == "good") & (roles["devices"] == 10) & (roles["role"] == "edge")].iloc[0]
+    row = roles[(roles["arch"] == "cloud") & (roles["profile"] == "good") & (roles["devices"] == 10) & (roles["role"] == "load_generator")].iloc[0]
     assert row["cpu_cores"] == pytest.approx(2 * 0.02 * 1.1, rel=0.05)
 
 

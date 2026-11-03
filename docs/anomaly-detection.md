@@ -8,7 +8,7 @@ The detector in `services/decision` is unchanged: an Isolation Forest per device
 
 | Id | Content |
 |---|---|
-| `rq3b_compute_traffic_table`, `compute_traffic.csv` | RQ3b main table: inference time, CPU, memory and traffic per architecture |
+| `rq3b_compute_traffic_table`, `compute_traffic.csv` | RQ3b main table: inference time, decision service CPU and memory, and traffic per architecture |
 | `rq3b_compute_traffic_chart` | The same, as a figure |
 | `rq3_anomaly_validity_table`, `anomaly_validity.csv` | Validity check: point and episode precision, recall and F1, flag rate, chance baseline, zero-episode counts |
 
