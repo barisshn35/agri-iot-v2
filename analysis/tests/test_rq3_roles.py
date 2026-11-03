@@ -1,10 +1,12 @@
 import json
 import math
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 
 from analysis import make_fake_data, rq3
+from analysis.config import PowerModel
 
 RQ3 = "rq3_cost_security"
 REFERENCE = {"profile": "rural", "devices": 100, "interval_s": 5}
@@ -146,3 +148,60 @@ def test_compute_panel_entries_name_the_decision_service(out_dir):
     bars = rq3_chart(out_dir, "rq3b_compute_traffic_chart")
     assert {"Decision CPU / Karar CPU", "Decision memory / Karar belleği"} <= {point["x"] for entry in bars["series"] for point in entry["points"]}
     assert "decision service only" in bars["note"]["en"]
+
+
+def power_model():
+    return PowerModel(3.0, 9.0, {"edge": 1, "fog": 2, "cloud": 4, "router": 1, "monitoring": 2}, ("edge", "fog", "cloud"), ("router", "monitoring"), "")
+
+
+def power_row(generator, edge_pct=50.0):
+    machines = pd.DataFrame([
+        {"series": "vm_cpu_pct", "vm": "edge1", "value": edge_pct},
+        {"series": "vm_cpu_pct", "vm": "fog", "value": 0.0},
+        {"series": "vm_cpu_pct", "vm": "cloud", "value": 0.0},
+        {"series": "vm_cpu_pct", "vm": "router", "value": 0.0},
+    ])
+    run = SimpleNamespace(run_id="r", arch="fog", profile="rural", devices=100, interval_s=5, rep=1, window_s=600.0)
+    return rq3.energy_row(run, machines, power_model(), 1000.0, generator)
+
+
+def test_vsensors_power_leaves_edge_and_the_total():
+    row = power_row({"edge1": 0.1})
+    assert row["load_generator_w_tahmini"] == pytest.approx(0.6)
+    assert row["edge_w_tahmini"] == pytest.approx(3.0 + 3.0 - 0.6)
+    assert row["total_w_tahmini"] == pytest.approx(5.4 + 6.0 + 12.0)
+
+
+def test_edge_vm_keeps_its_idle_power_when_the_samples_disagree():
+    row = power_row({"edge1": 0.9}, edge_pct=10.0)
+    assert row["edge_w_tahmini"] == pytest.approx(3.0)
+    assert row["load_generator_w_tahmini"] == pytest.approx(0.6)
+
+
+def test_missing_vsensors_series_leaves_no_unseparated_value():
+    row = power_row({})
+    assert math.isnan(row["edge_w_tahmini"]) and math.isnan(row["load_generator_w_tahmini"]) and math.isnan(row["total_w_tahmini"])
+
+
+def test_load_generator_cores_come_from_the_vsensors_series():
+    frame = resources_frame(("edge1", "vsensors", 0.1, 10.0), ("edge1", "decision", 0.5, 20.0), ("edge2", "vsensors", 0.3, 10.0))
+    assert rq3.load_generator_cores(frame) == {"edge1": pytest.approx(0.1), "edge2": pytest.approx(0.3)}
+
+
+def test_power_tables_split_the_vm_estimate_without_losing_any(out_dir, data_dir):
+    energy = csv_table(out_dir, "server_energy_runs_tahmini")
+    assert (energy["load_generator_w_tahmini"] > 0).all()
+    for _, row in energy.head(5).iterrows():
+        run_dir = next(path.parent for path in data_dir.rglob("meta.json") if path.parent.name == row["run_id"] and "_attempts" not in path.parts)
+        frame = pd.read_csv(run_dir / "resources.csv")
+        cpu = frame[(frame["series"] == "vm_cpu_pct") & frame["vm"].str.startswith("edge")].groupby("vm")["value"].mean()
+        assert row["edge_w_tahmini"] + row["load_generator_w_tahmini"] == pytest.approx(sum(3.0 + 6.0 * value / 100.0 for value in cpu))
+    assert energy["total_w_tahmini"].to_numpy() == pytest.approx((energy["edge_w_tahmini"] + energy["fog_w_tahmini"] + energy["cloud_w_tahmini"]).to_numpy())
+    assert "load_generator_w_tahmini" in csv_table(out_dir, "server_energy_tahmini").columns
+
+
+def test_power_chart_shows_the_load_generator_outside_the_total(out_dir):
+    chart = rq3_chart(out_dir, "rq3_server_energy_estimated")
+    assert [series["id"] for series in chart["series"]] == ["total", "router", "load_generator"]
+    assert "vsensors" in chart["note"]["en"] and "vsensors" in chart["note"]["tr"]
+

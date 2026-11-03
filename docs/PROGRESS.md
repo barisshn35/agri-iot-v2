@@ -190,7 +190,7 @@ Last full run, after Revision 2, on Windows, Python 3.12, `py -3.12 tools/run_te
 | broker | 108 | 0 |
 | infra | 389 | 4 (`docker compose config`, runs in CI) |
 | router | 141 | 0 |
-| analysis | 114 | 0 |
+| analysis | 120 | 0 |
 | monitor | 399 | 1 (promtool, runs in CI) |
 | field | 104 | 0 |
 | experiments | 305 | 0 |
@@ -283,7 +283,15 @@ Not run: the field page in a browser, real hardware. The panel CSV export does n
 
 Done: RQ3b CPU and memory come only from the decision service that decided in that run's placement, as `decision_cpu_cores` and `decision_memory_mb`. With several Edge VMs in edge placement they are summed. A `decision` series on another VM is ignored, and if the deciding VM has no series the cell is empty, not 0. In RQ3a `vsensors` is out of the Edge total and has its own row, `load_generator`, in `resources_roles`, `rq3_cpu` and `rq3_memory`. In fog and cloud placement the Edge role is then 0, because Edge VMs run only `vsensors` there.
 
-Open for the owner: the server power estimate uses VM CPU, which still includes `vsensors`, and so does `resources_vm`. The effect is 6 W per `vsensors` core. In fake data it is 1 % of the total at 10 devices, about 1.7 % at 100, about 4 % at 500, and almost the same for each architecture, so differences between architectures barely move. These are fake numbers.
+Settled below: the server power estimate used VM CPU, which still included `vsensors`, and `resources_vm` still does. The effect is 6 W per `vsensors` core. In fake data it is 1 % of the total at 10 devices, about 1.7 % at 100, about 4 % at 500, and almost the same for each architecture, so differences between architectures barely move. These are fake numbers.
 
 Tests: analysis 114 passed, monitor 399 passed and 1 skipped. Not run: the panel page for these series in a browser, real campaign data. No check was added for one Edge VM lacking a series in edge placement; such a run carries a `container_series` gap.
+
+### 6. Server power without the load generator
+
+Done: `vsensors` is out of the server power estimate. On each Edge VM `load_generator_w_tahmini` is 6 W times the `vsensors` CPU cores, limited so that the VM never falls below its idle power, and `edge_w_tahmini` is the rest. The two add up to the former Edge value. The load generator enters neither `total_w_tahmini` nor `wh_per_1k_readings_tahmini`, and it has its own series in `rq3_server_energy_estimated`.
+
+Choice to review: the idle power of the Edge VMs stays in the total, 3 W per vCPU, because those VMs are on in every placement, and only the CPU-dependent part of `vsensors` moves. `resources_vm` stays the plain VM measurement, including `vsensors`. A run with an Edge VM lacking the `vsensors` CPU series has an empty total and the `no_vm_cpu` warning.
+
+Tests: analysis 120 passed, monitor 399 passed and 1 skipped. Not run: the chart in a browser, real campaign data.
 

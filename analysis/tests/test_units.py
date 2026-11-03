@@ -98,7 +98,7 @@ def test_energy_total_leaves_router_and_monitoring_out():
     model = config.load_power_model()
     run = load_stub()
     machines = pd.DataFrame([{"series": "vm_cpu_pct", "vm": vm, "value": 50.0} for vm in ("edge1", "edge2", "fog", "cloud", "router", "monitoring", "access")])
-    row = rq3.energy_row(run, machines, model, 1000.0)
+    row = rq3.energy_row(run, machines, model, 1000.0, {"edge1": 0.0, "edge2": 0.0})
     assert row["edge_w_tahmini"] == pytest.approx(12.0)
     assert row["total_w_tahmini"] == pytest.approx(12.0 + 12.0 + 24.0)
     assert row["router_w_tahmini"] == pytest.approx(6.0)

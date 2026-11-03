@@ -78,6 +78,12 @@ class PowerModel:
         span = self.max_w_per_vcpu - self.idle_w_per_vcpu
         return self.vm_vcpus[role] * (self.idle_w_per_vcpu + span * cpu_pct / 100.0)
 
+    def idle_watts(self, role: str) -> float:
+        return self.vm_vcpus[role] * self.idle_w_per_vcpu
+
+    def core_watts(self, cores: float) -> float:
+        return (self.max_w_per_vcpu - self.idle_w_per_vcpu) * cores
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "file": "analysis/power_model.json",

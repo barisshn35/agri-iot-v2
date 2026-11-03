@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Mapping
 
 import numpy as np
 import pandas as pd
@@ -24,6 +24,8 @@ ROLES = ("edge", "fog", "cloud")
 DECISION_SERVICE = "decision"
 LOAD_GENERATOR_SERVICE = "vsensors"
 LOAD_GENERATOR_ROLE = "load_generator"
+LOAD_GENERATOR_W = f"{LOAD_GENERATOR_ROLE}_w_tahmini"
+GENERATOR_VM_ROLE = "edge"
 LOAD_GENERATOR_LABEL = panel.text("Load generator (vsensors), in no total", "Yük üreteci (vsensors), toplamlara dahil değil")
 COMPUTE_COLUMNS = ("inference_ms", "decision_cpu_cores", "decision_memory_mb", "to_cloud_mb_per_h", "from_cloud_mb_per_h")
 COMPUTE_BARS = (("inference_ms", "Inference / Çıkarım"), ("decision_cpu_cores", "Decision CPU / Karar CPU"), ("decision_memory_mb", "Decision memory / Karar belleği"), ("to_cloud_mb_per_h", "Traffic / Trafik"))
@@ -97,18 +99,32 @@ def vm_means(frame: pd.DataFrame) -> pd.DataFrame:
     return selected.assign(value=pd.to_numeric(selected["value"], errors="coerce")).groupby(["series", "vm"], as_index=False)["value"].mean()
 
 
-def energy_row(run: Run, vm_frame: pd.DataFrame, model: PowerModel, readings: float) -> dict[str, Any]:
+def load_generator_cores(frame: pd.DataFrame) -> dict[str, float]:
+    means = _service_means(frame)
+    selected = means[(means["service"] == LOAD_GENERATOR_SERVICE) & (means["series"] == "container_cpu_cores")].dropna(subset=["value"])
+    return {str(vm): float(value) for vm, value in zip(selected["vm"], selected["value"])}
+
+
+def energy_row(run: Run, vm_frame: pd.DataFrame, model: PowerModel, readings: float, generator_cores: Mapping[str, float]) -> dict[str, Any]:
     cpu = vm_frame[vm_frame["series"] == "vm_cpu_pct"]
     watts: dict[str, float] = {}
+    generator_w = 0.0
     for _, row in cpu.iterrows():
         role = vm_role(row["vm"])
-        if role in model.vm_vcpus:
-            watts[role] = watts.get(role, 0.0) + model.watts(role, float(row["value"]))
+        if role not in model.vm_vcpus:
+            continue
+        machine_w = model.watts(role, float(row["value"]))
+        if role == GENERATOR_VM_ROLE:
+            share = np.nan if row["vm"] not in generator_cores else min(model.core_watts(generator_cores[row["vm"]]), max(0.0, machine_w - model.idle_watts(role)))
+            generator_w += share
+            machine_w -= share
+        watts[role] = watts.get(role, 0.0) + machine_w
     included = [watts.get(role, np.nan) for role in model.roles_included]
     total = float(sum(included)) if all(np.isfinite(included)) else np.nan
     row: dict[str, Any] = {"run_id": run.run_id, **_condition(run), "rep": run.rep}
     for role in model.roles_included + model.roles_separate:
         row[f"{role}_w_tahmini"] = watts.get(role, np.nan)
+    row[LOAD_GENERATOR_W] = generator_w if GENERATOR_VM_ROLE in watts else np.nan
     row["total_w_tahmini"] = total
     energy_wh = total * run.window_s / 3600.0
     row["wh_per_1k_readings_tahmini"] = energy_wh / readings * 1000 if readings > 0 else np.nan
@@ -132,12 +148,12 @@ def resources(ds: Dataset, model: PowerModel) -> tuple[pd.DataFrame, pd.DataFram
             vm_rows.append({**base, "series": row["series"], "vm": row["vm"], "value": row["value"]})
         metrics = ds.read(run, "service_metrics.csv", GROUP_RESOURCES)
         readings = counter_values(metrics, "end", "decision_messages_total", "kind=sensor,result=ok") - counter_values(metrics, "start", "decision_messages_total", "kind=sensor,result=ok")
-        energy = energy_row(run, machines, model, readings)
+        energy = energy_row(run, machines, model, readings, load_generator_cores(frame))
         if not np.isfinite(energy["total_w_tahmini"]):
-            ds.issue(run, "warning", "no_vm_cpu", "resources.csv lacks vm_cpu_pct for a role of the power total")
+            ds.issue(run, "warning", "no_vm_cpu", "resources.csv lacks vm_cpu_pct for a role of the power total, or the vsensors CPU of an Edge VM")
         energy_rows.append(energy)
     role_columns = ["run_id", *CONDITION, "rep", "role", "cpu_cores", "memory_mb"]
-    energy_columns = ["run_id", *CONDITION, "rep"] + [f"{role}_w_tahmini" for role in model.roles_included + model.roles_separate] + ["total_w_tahmini", "wh_per_1k_readings_tahmini"]
+    energy_columns = ["run_id", *CONDITION, "rep"] + [f"{role}_w_tahmini" for role in model.roles_included + model.roles_separate] + [LOAD_GENERATOR_W, "total_w_tahmini", "wh_per_1k_readings_tahmini"]
     return (sort_frame(pd.DataFrame(role_rows, columns=role_columns), [*CONDITION, "rep", "role"]),
             sort_frame(pd.DataFrame(overhead_rows, columns=["run_id", *CONDITION, "rep", "series", "vm", "service", "value"]), [*CONDITION, "rep", "series", "vm"]),
             sort_frame(pd.DataFrame(vm_rows, columns=["run_id", *CONDITION, "rep", "series", "vm", "value"]), [*CONDITION, "rep", "series", "vm"]),
@@ -151,10 +167,11 @@ def energy_summary(runs: pd.DataFrame, model: PowerModel, params: Params) -> pd.
         row: dict[str, Any] = {**dict(zip(CONDITION, key)), "n_runs": len(part)}
         for role in model.roles_included + model.roles_separate:
             row[f"{role}_w_tahmini"] = float(part[f"{role}_w_tahmini"].mean())
+        row[LOAD_GENERATOR_W] = float(part[LOAD_GENERATOR_W].mean())
         mean, low, high = stats.bootstrap_mean_ci(part["total_w_tahmini"], seed=params.seed, key=("energy", *key), ci=params.ci, n_boot=params.n_boot)
         row.update(total_w_tahmini=mean, total_w_lo_tahmini=low, total_w_hi_tahmini=high, wh_per_1k_readings_tahmini=float(part["wh_per_1k_readings_tahmini"].mean()))
         rows.append(row)
-    columns = [*CONDITION, "n_runs"] + [f"{role}_w_tahmini" for role in model.roles_included + model.roles_separate] + ["total_w_tahmini", "total_w_lo_tahmini", "total_w_hi_tahmini", "wh_per_1k_readings_tahmini"]
+    columns = [*CONDITION, "n_runs"] + [f"{role}_w_tahmini" for role in model.roles_included + model.roles_separate] + [LOAD_GENERATOR_W, "total_w_tahmini", "total_w_lo_tahmini", "total_w_hi_tahmini", "wh_per_1k_readings_tahmini"]
     return sort_frame(pd.DataFrame(rows, columns=columns), CONDITION)
 
 
@@ -346,10 +363,11 @@ def _energy_chart(summary: pd.DataFrame, reference: tuple[Any, ...] | None) -> d
     part = sort_frame(select(summary, REFERENCE_KEYS, reference), ["arch"])
     total = panel.series("total", panel.text("Edge + Fog + Cloud total", "Edge + Fog + Cloud toplamı"), [panel.point(row["arch"], row["total_w_tahmini"], row["total_w_lo_tahmini"], row["total_w_hi_tahmini"]) for _, row in part.iterrows()])
     router = panel.series("router", panel.text("Router VM, not in the total", "Router VM, toplama dahil değil"), [panel.point(row["arch"], row["router_w_tahmini"]) for _, row in part.iterrows()])
+    generator = panel.series(LOAD_GENERATOR_ROLE, panel.text("Load generator, not in the total", "Yük üreteci, toplama dahil değil"), [panel.point(row["arch"], row[LOAD_GENERATOR_W]) for _, row in part.iterrows()])
     condition = _reference_text(reference)
     return panel.plot_chart("rq3_server_energy_estimated", "bar", panel.text("Server power", "Sunucu gücü"), "server_energy_tahmini.csv", panel.axis("Architecture", "Mimari", scale="category"), panel.axis("Power", "Güç", "W"),
-                            [total, router] if not part.empty else [], estimated=True,
-                            note=panel.text(f"{condition}. Linear model, 3 W idle, 9 W full per vCPU. An estimate, not a measurement. Monitoring is excluded.", f"{condition}. Doğrusal model, vCPU başına 3 W boşta, 9 W tam yük. Ölçüm değil, tahmindir. Monitoring dahil değil."))
+                            [total, router, generator] if not part.empty else [], estimated=True,
+                            note=panel.text(f"{condition}. Linear model, 3 W idle, 9 W full per vCPU. An estimate. vsensors CPU moves to the load generator; Edge idle power stays. Monitoring excluded.", f"{condition}. Doğrusal model, vCPU başına 3 W boşta, 9 W tam yük. Tahmindir. vsensors CPU'su yük üretecine geçer; Edge boşta gücü kalır. Monitoring hariç."))
 
 
 def _per_tier_text(table: pd.DataFrame, column: str) -> str:

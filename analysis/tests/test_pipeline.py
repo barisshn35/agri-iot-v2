@@ -325,7 +325,7 @@ def test_energy_columns_are_estimates_and_total_excludes_router(out_dir):
     assert energy["router_w_tahmini"].to_numpy() == pytest.approx(1 * (3 + 6 * 0.12))
     item = chart(out_dir, "rq3_cost_security", "rq3_server_energy_estimated")
     assert item["estimated"] is True
-    assert {"total", "router"} == {entry["id"] for entry in item["series"]}
+    assert {"total", "router", "load_generator"} == {entry["id"] for entry in item["series"]}
 
 
 def test_overhead_stays_out_of_service_totals(out_dir, data_dir):
