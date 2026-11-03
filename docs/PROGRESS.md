@@ -76,9 +76,9 @@ Known gaps: the panel uses clean sessions, so it misses messages while down. Hub
 
 ## M4b Observation layer
 
-The owner's addendum arrived after M4, so this milestone holds its work. `panel_summary.json` and the hub access need M6 and M7, so they are finished in those milestones.
+The owner's addendum arrived after M4, so this milestone holds its work. `panel_summary.json` and the real-output loader test are finished in M6, the hub access and `mgmt_bytes` in M7.
 
-Done so far:
+Done:
 - SSH is allowed from the access and Monitoring VMs, with addresses from the inventory. The reason is in `docs/testbed.md`.
 - Orchestrator: `experiments/state/current.json` and `live.json`, written atomically; textfile `agri_orchestrator.prom` with `agri_run_phase{phase}` and `agri_run_results_total`; `GET /api/internal/broker-state` before warmup ends, where an open panel connection or an unreachable panel makes the run `invalid`, recorded under `panel_check` in `meta.json`. Tests: experiments 185 passed.
 
@@ -170,3 +170,30 @@ Manual: `n1` and `n2` users, `include/secrets.h` per node, calibration of soil, 
 - The old `storage` archiver service is not carried over. The orchestrator subscribes to both brokers during a run.
 - The old full matrix had a virtual `energy` family. Node energy now belongs to the field F1 matrix, so the virtual full matrix has 324 runs (270 latency, 54 outage).
 - Edge placement has no broker on the Edge VM, as in the old design. `docs/placement.md` records this as a threat to validity.
+
+## M9 Final state
+
+All milestones are done. Nothing has run on a real VM, device, broker or Docker host, so the first real run is also the first integration test.
+
+Last full run on Windows, Python 3.12, `py -3.12 tools/run_tests.py`:
+
+| Package | Passed | Skipped |
+|---|---|---|
+| tools | 16 | 0 |
+| services/common | 98 | 0 |
+| services/sfqueue | 29 | 0 |
+| services/decision | 53 | 0 |
+| services/gateway | 47 | 0 |
+| services/vsensors | 60 | 0 |
+| services/nodewatch | 29 | 0 |
+| services/integration | 62 | 0 |
+| broker | 108 | 0 |
+| infra | 381 | 4 (`docker compose config`, runs in CI) |
+| router | 141 | 0 |
+| analysis | 65 | 0 |
+| monitor | 389 | 1 (promtool, runs in CI) |
+| field | 103 | 0 |
+| experiments | 299 | 0 |
+| firmware (pytest) | 65 | 0 |
+
+Next step: the owner reviews and merges the pull request. Before any campaign, run on real systems: `validate-profiles.sh`, one `tc qdisc show` through the `profile_check` parser, the `broker_*` metric names, and the pilot matrix.

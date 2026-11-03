@@ -31,6 +31,8 @@ flowchart LR
 - [Placement](docs/placement.md)
 - [Virtual testbed](docs/testbed.md)
 - [Field system](docs/field-system.md)
+- [Monitoring panel](docs/monitoring.md)
+- [Analysis](analysis/README.md)
 - [Progress](docs/PROGRESS.md)
 
 ## Quick start
