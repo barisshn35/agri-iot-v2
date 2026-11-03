@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from analysis import make_fake_data, rq3
-from analysis.config import PowerModel
+from analysis.config import PlacementTable, PowerModel, load_placement_table
 
 RQ3 = "rq3_cost_security"
 REFERENCE = {"profile": "rural", "devices": 100, "interval_s": 5}
@@ -154,15 +154,15 @@ def power_model():
     return PowerModel(3.0, 9.0, {"edge": 1, "fog": 2, "cloud": 4, "router": 1, "monitoring": 2}, ("edge", "fog", "cloud"), ("router", "monitoring"), "")
 
 
-def power_row(generator, edge_pct=50.0):
+def power_row(generator, edge_pct=50.0, arch="edge"):
     machines = pd.DataFrame([
         {"series": "vm_cpu_pct", "vm": "edge1", "value": edge_pct},
         {"series": "vm_cpu_pct", "vm": "fog", "value": 0.0},
         {"series": "vm_cpu_pct", "vm": "cloud", "value": 0.0},
         {"series": "vm_cpu_pct", "vm": "router", "value": 0.0},
     ])
-    run = SimpleNamespace(run_id="r", arch="fog", profile="rural", devices=100, interval_s=5, rep=1, window_s=600.0)
-    return rq3.energy_row(run, machines, power_model(), 1000.0, generator)
+    run = SimpleNamespace(run_id="r", arch=arch, profile="rural", devices=100, interval_s=5, rep=1, window_s=600.0)
+    return rq3.energy_row(run, machines, power_model(), 1000.0, generator, load_placement_table())
 
 
 def test_vsensors_power_leaves_edge_and_the_total():
@@ -204,4 +204,77 @@ def test_power_chart_shows_the_load_generator_outside_the_total(out_dir):
     chart = rq3_chart(out_dir, "rq3_server_energy_estimated")
     assert [series["id"] for series in chart["series"]] == ["total", "router", "load_generator"]
     assert "vsensors" in chart["note"]["en"] and "vsensors" in chart["note"]["tr"]
+
+
+@pytest.mark.parametrize("arch", ["fog", "cloud"])
+def test_edge_idle_power_goes_to_the_load_generator_when_edge_runs_only_vsensors(arch):
+    row = power_row({"edge1": 0.1}, arch=arch)
+    assert row["load_generator_w_tahmini"] == pytest.approx(3.0 + 0.6)
+    assert row["edge_w_tahmini"] == pytest.approx(6.0 - 3.6)
+    assert row["total_w_tahmini"] == pytest.approx(2.4 + 6.0 + 12.0)
+
+
+def test_edge_idle_power_stays_in_the_total_in_edge_placement():
+    row = power_row({"edge1": 0.1}, arch="edge")
+    assert row["load_generator_w_tahmini"] == pytest.approx(0.6)
+    assert row["edge_w_tahmini"] == pytest.approx(5.4)
+    assert row["total_w_tahmini"] == pytest.approx(5.4 + 6.0 + 12.0)
+
+
+def test_every_edge_vm_gives_up_its_idle_power():
+    machines = pd.DataFrame([{"series": "vm_cpu_pct", "vm": vm, "value": 0.0} for vm in ("edge1", "edge2", "fog", "cloud", "router")])
+    run = SimpleNamespace(run_id="r", arch="fog", profile="rural", devices=100, interval_s=5, rep=1, window_s=600.0)
+    row = rq3.energy_row(run, machines, power_model(), 1000.0, {"edge1": 0.0, "edge2": 0.0}, load_placement_table())
+    assert row["load_generator_w_tahmini"] == pytest.approx(6.0)
+    assert row["edge_w_tahmini"] == pytest.approx(0.0)
+
+
+def test_rule_follows_the_table_and_not_the_placement_name():
+    table = PlacementTable({"fog": {"edge": frozenset({"vsensors", "gateway"})}}, "")
+    machines = pd.DataFrame([{"series": "vm_cpu_pct", "vm": vm, "value": 0.0} for vm in ("edge1", "fog", "cloud", "router")])
+    run = SimpleNamespace(run_id="r", arch="fog", profile="rural", devices=100, interval_s=5, rep=1, window_s=600.0)
+    row = rq3.energy_row(run, machines, power_model(), 1000.0, {"edge1": 0.0}, table)
+    assert row["edge_w_tahmini"] == pytest.approx(3.0)
+    assert row["load_generator_w_tahmini"] == pytest.approx(0.0)
+
+
+def test_placement_table_matches_the_documented_rule():
+    table = load_placement_table()
+    assert table.runs_architecture_service("edge", "edge")
+    assert not table.runs_architecture_service("fog", "edge")
+    assert not table.runs_architecture_service("cloud", "edge")
+    for arch in ("edge", "fog", "cloud"):
+        assert table.runs_architecture_service(arch, "fog") and table.runs_architecture_service(arch, "cloud")
+
+
+def test_placement_table_agrees_with_the_fake_data():
+    table = load_placement_table()
+    for arch, machines in make_fake_data.PLACEMENT.items():
+        for role, services in machines.items():
+            assert table.services[arch][role] == frozenset(services)
+
+
+def test_placement_table_needs_every_architecture(tmp_path):
+    path = tmp_path / "placement.tsv"
+    path.write_text("edge\tedge\tvsensors\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="cloud, fog"):
+        load_placement_table(path)
+
+
+def test_manifest_records_the_placement_table(out_dir):
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["placement"]["file"] == "infra/compose/placement.tsv"
+    assert manifest["placement"]["sha256"] == load_placement_table().sha256
+
+
+def test_power_tables_apply_the_idle_rule_by_placement(out_dir):
+    energy = csv_table(out_dir, "server_energy_runs_tahmini")
+    edge_vms = 2
+    placed = energy[energy["arch"] == "edge"]
+    others = energy[energy["arch"] != "edge"]
+    assert not placed.empty and not others.empty
+    assert (placed["load_generator_w_tahmini"] < 3.0 * edge_vms).all()
+    assert (others["load_generator_w_tahmini"] > 3.0 * edge_vms).all()
+    assert (placed["edge_w_tahmini"] >= 3.0 * edge_vms).all()
+    assert (others["edge_w_tahmini"] < 3.0 * edge_vms).all()
 

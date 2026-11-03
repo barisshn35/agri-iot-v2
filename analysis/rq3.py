@@ -7,7 +7,7 @@ import pandas as pd
 
 from . import field, panel, stats
 from .common import condition_text, counter_values, pick_reference, select, sort_frame
-from .config import ARCHS, RQ3, Params, PowerModel, load_power_model, vm_role
+from .config import ARCHS, RQ3, Params, PlacementTable, PowerModel, load_placement_table, load_power_model, vm_role
 from .load import Dataset, Run
 from .output import Output
 
@@ -105,7 +105,7 @@ def load_generator_cores(frame: pd.DataFrame) -> dict[str, float]:
     return {str(vm): float(value) for vm, value in zip(selected["vm"], selected["value"])}
 
 
-def energy_row(run: Run, vm_frame: pd.DataFrame, model: PowerModel, readings: float, generator_cores: Mapping[str, float]) -> dict[str, Any]:
+def energy_row(run: Run, vm_frame: pd.DataFrame, model: PowerModel, readings: float, generator_cores: Mapping[str, float], placement: PlacementTable) -> dict[str, Any]:
     cpu = vm_frame[vm_frame["series"] == "vm_cpu_pct"]
     watts: dict[str, float] = {}
     generator_w = 0.0
@@ -116,6 +116,8 @@ def energy_row(run: Run, vm_frame: pd.DataFrame, model: PowerModel, readings: fl
         machine_w = model.watts(role, float(row["value"]))
         if role == GENERATOR_VM_ROLE:
             share = np.nan if row["vm"] not in generator_cores else min(model.core_watts(generator_cores[row["vm"]]), max(0.0, machine_w - model.idle_watts(role)))
+            if not placement.runs_architecture_service(run.arch, role):
+                share += model.idle_watts(role)
             generator_w += share
             machine_w -= share
         watts[role] = watts.get(role, 0.0) + machine_w
@@ -131,7 +133,7 @@ def energy_row(run: Run, vm_frame: pd.DataFrame, model: PowerModel, readings: fl
     return row
 
 
-def resources(ds: Dataset, model: PowerModel) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def resources(ds: Dataset, model: PowerModel, placement: PlacementTable) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     role_rows, overhead_rows, vm_rows, energy_rows, decision_rows = [], [], [], [], []
     for run in ds.included("latency"):
         frame = ds.read(run, "resources.csv", GROUP_RESOURCES)
@@ -148,7 +150,7 @@ def resources(ds: Dataset, model: PowerModel) -> tuple[pd.DataFrame, pd.DataFram
             vm_rows.append({**base, "series": row["series"], "vm": row["vm"], "value": row["value"]})
         metrics = ds.read(run, "service_metrics.csv", GROUP_RESOURCES)
         readings = counter_values(metrics, "end", "decision_messages_total", "kind=sensor,result=ok") - counter_values(metrics, "start", "decision_messages_total", "kind=sensor,result=ok")
-        energy = energy_row(run, machines, model, readings, load_generator_cores(frame))
+        energy = energy_row(run, machines, model, readings, load_generator_cores(frame), placement)
         if not np.isfinite(energy["total_w_tahmini"]):
             ds.issue(run, "warning", "no_vm_cpu", "resources.csv lacks vm_cpu_pct for a role of the power total, or the vsensors CPU of an Edge VM")
         energy_rows.append(energy)
@@ -367,7 +369,7 @@ def _energy_chart(summary: pd.DataFrame, reference: tuple[Any, ...] | None) -> d
     condition = _reference_text(reference)
     return panel.plot_chart("rq3_server_energy_estimated", "bar", panel.text("Server power", "Sunucu gücü"), "server_energy_tahmini.csv", panel.axis("Architecture", "Mimari", scale="category"), panel.axis("Power", "Güç", "W"),
                             [total, router, generator] if not part.empty else [], estimated=True,
-                            note=panel.text(f"{condition}. Linear model, 3 W idle, 9 W full per vCPU. An estimate. vsensors CPU moves to the load generator; Edge idle power stays. Monitoring excluded.", f"{condition}. Doğrusal model, vCPU başına 3 W boşta, 9 W tam yük. Tahmindir. vsensors CPU'su yük üretecine geçer; Edge boşta gücü kalır. Monitoring hariç."))
+                            note=panel.text(f"{condition}. Linear model, 3 W idle, 9 W full per vCPU. An estimate. Load generator: vsensors CPU, plus Edge idle power in fog and cloud. Monitoring excluded.", f"{condition}. Doğrusal model, vCPU başına 3 W boşta, 9 W tam yük. Tahmindir. Yük üreteci: vsensors CPU'su, fog ve cloud'da Edge boşta gücü de. Monitoring hariç."))
 
 
 def _per_tier_text(table: pd.DataFrame, column: str) -> str:
@@ -394,7 +396,7 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
     model = load_power_model()
     traffic = traffic_rows(ds)
     traffic_summary = _mean_table(traffic, CONDITION, ("to_cloud_mb_per_h", "from_cloud_mb_per_h"), params, "traffic")
-    role_rows, overhead, machines, energy_runs, decision_rows = resources(ds, model)
+    role_rows, overhead, machines, energy_runs, decision_rows = resources(ds, model, load_placement_table())
     roles = _mean_table(role_rows, [*CONDITION, "role"], ("cpu_cores", "memory_mb"), params, "roles")
     machine_table = machines.groupby([*CONDITION, "series", "vm"], as_index=False, sort=False).agg(n_runs=("run_id", "nunique"), mean=("value", "mean"))
     overhead_table = overhead.groupby([*CONDITION, "series", "vm", "service"], as_index=False, sort=False).agg(n_runs=("run_id", "nunique"), mean=("value", "mean"))

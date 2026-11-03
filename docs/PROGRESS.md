@@ -190,7 +190,7 @@ Last full run, after Revision 2, on Windows, Python 3.12, `py -3.12 tools/run_te
 | broker | 108 | 0 |
 | infra | 389 | 4 (`docker compose config`, runs in CI) |
 | router | 141 | 0 |
-| analysis | 120 | 0 |
+| analysis | 130 | 0 |
 | monitor | 399 | 1 (promtool, runs in CI) |
 | field | 104 | 0 |
 | experiments | 305 | 0 |
@@ -291,7 +291,17 @@ Tests: analysis 114 passed, monitor 399 passed and 1 skipped. Not run: the panel
 
 Done: `vsensors` is out of the server power estimate. On each Edge VM `load_generator_w_tahmini` is 6 W times the `vsensors` CPU cores, limited so that the VM never falls below its idle power, and `edge_w_tahmini` is the rest. The two add up to the former Edge value. The load generator enters neither `total_w_tahmini` nor `wh_per_1k_readings_tahmini`, and it has its own series in `rq3_server_energy_estimated`.
 
-Choice to review: the idle power of the Edge VMs stays in the total, 3 W per vCPU, because those VMs are on in every placement, and only the CPU-dependent part of `vsensors` moves. `resources_vm` stays the plain VM measurement, including `vsensors`. A run with an Edge VM lacking the `vsensors` CPU series has an empty total and the `no_vm_cpu` warning.
+Changed in section 7: the idle power of the Edge VMs first stayed in the total in every placement. `resources_vm` stays the plain VM measurement, including `vsensors`. A run with an Edge VM lacking the `vsensors` CPU series has an empty total and the `no_vm_cpu` warning.
 
 Tests: analysis 120 passed, monitor 399 passed and 1 skipped. Not run: the chart in a browser, real campaign data.
+
+### 7. Idle power by placement
+
+Done: The idle power of a VM counts in the architecture total when the VM runs an architecture service in that placement: the decision service, the broker or the gateway, per `infra/compose/placement.tsv`. In the `edge` placement the idle power of the Edge VMs stays in the total. In `fog` and `cloud`, where they run only `vsensors`, it goes to `load_generator_w_tahmini`. `analysis/config.py` reads `placement.tsv`, and `manifest.json` records its hash. The rule is in `docs/placement.md` and `analysis/README.md`.
+
+Effect to read the results with: the `edge` total now carries the idle power of every Edge VM, 3 W per vCPU, and the other two do not, so the gap grows with the Edge VM count. With two Edge VMs it is 6 W.
+
+What stays: in `fog` and `cloud`, `edge_w_tahmini` keeps the CPU above idle that `vsensors` does not explain, mostly the monitoring tools, so it is small but not 0.
+
+Tests: analysis 130 passed, monitor 399 passed and 1 skipped. Not run: the chart in a browser, real campaign data.
 

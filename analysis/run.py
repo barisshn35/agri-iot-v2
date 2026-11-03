@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, panel, plots, rq1, rq2, rq3
-from .config import DEFAULT_OUT, LIMITS_FILE, PACKAGE_DIR, POWER_MODEL_FILE, RQ1, RQ2, RQ3, RQS, RUN_STATUSES, Params, ScalabilityLimits, load_power_model, load_scalability_limits, update_params
+from .config import DEFAULT_OUT, LIMITS_FILE, PACKAGE_DIR, POWER_MODEL_FILE, RQ1, RQ2, RQ3, RQS, RUN_STATUSES, Params, ScalabilityLimits, load_placement_table, load_power_model, load_scalability_limits, update_params
 from .load import DataSelectionError, Dataset, load
 from .output import Output, dumps_stable
 
@@ -82,6 +82,7 @@ def _manifest_fields(ds: Dataset, params: Params, limits: ScalabilityLimits) -> 
         "command": "python -m analysis.run",
         "code_sha256": code_sha256(),
         "power_model": load_power_model().to_dict(),
+        "placement": load_placement_table().to_dict(),
         "scalability_limits": limits.to_dict(),
         "versions": versions(),
         "params": params.to_dict(),

@@ -22,6 +22,8 @@ RQS = (RQ1, RQ2, RQ3)
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_OUT = PACKAGE_DIR / "out"
 POWER_MODEL_FILE = PACKAGE_DIR / "power_model.json"
+PLACEMENT_FILE = PACKAGE_DIR.parent / "infra" / "compose" / "placement.tsv"
+ARCHITECTURE_SERVICES = frozenset({"decision", "mosquitto", "gateway"})
 LIMITS_FILE = PACKAGE_DIR / "scalability_limits.json"
 PRIMARY_LIMIT = "primary"
 
@@ -94,6 +96,30 @@ class PowerModel:
             "roles_included": list(self.roles_included),
             "roles_separate": list(self.roles_separate),
         }
+
+
+@dataclass(frozen=True)
+class PlacementTable:
+    services: dict[str, dict[str, frozenset[str]]]
+    sha256: str
+
+    def runs_architecture_service(self, arch: str, role: str) -> bool:
+        return bool(self.services[arch].get(role, frozenset()) & ARCHITECTURE_SERVICES)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"file": "infra/compose/placement.tsv", "sha256": self.sha256}
+
+
+def load_placement_table(path: Path = PLACEMENT_FILE) -> PlacementTable:
+    raw = Path(path).read_bytes().replace(b"\r\n", b"\n")
+    services: dict[str, dict[str, frozenset[str]]] = {}
+    for line in raw.decode("utf-8").splitlines():
+        placement, vm, names = line.split("\t")
+        services.setdefault(placement, {})[vm] = frozenset(names.split())
+    missing = sorted(set(ARCHS) - set(services))
+    if missing:
+        raise ValueError(f"{path}: no rows for " + ", ".join(missing))
+    return PlacementTable(services, hashlib.sha256(raw).hexdigest())
 
 
 def load_power_model(path: Path = POWER_MODEL_FILE) -> PowerModel:
