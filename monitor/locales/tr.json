@@ -172,6 +172,8 @@
     "buffer_label": "Tampon uzunluğu",
     "hub_mode": "Mod",
     "fault_events": "fault.sh olayları",
+    "sensor_fault": "Sensör arızası",
+    "failed_sensors": "Arızalı sensörler",
     "no_fault_events": "Arıza olayı yok.",
     "pump": "Pompa",
     "flow_confirmed": "Debi onayı",

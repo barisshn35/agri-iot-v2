@@ -17,7 +17,7 @@ ENERGY_NODE = "n1"
 CLIMATE_NODE = "n2"
 RAW_BROKERS = ("hub", "cloud")
 FIELD_TOPICS = ("agri/results/+", "agri/actuator/+", "agri/anomaly/+", "agri/status/+", "agri/sensors/+", "agri/power/+")
-READING_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c", "humidity", "pressure_hpa", "lux", "rain", "rx_ts"]
+READING_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c", "humidity", "pressure_hpa", "lux", "rain", "sensor_faults", "rx_ts"]
 POWER_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "arch", "tls", "current_ma", "voltage_v", "power_mw", "rx_ts"]
 TRAFFIC_COLUMNS = ["run_id", "ts_start", "ts_end", "wan_tx_bytes", "wan_rx_bytes", "wan_messages", "mgmt_bytes", "wifi_tx_bytes", "wifi_rx_bytes"]
 FAULT_COLUMNS = ["run_id", "fault", "target", "requested_s", "start_ts", "end_ts", "exit_code"]
@@ -30,6 +30,7 @@ READING_INTERVAL_S = {ENERGY_NODE: 5.0, CLIMATE_NODE: 10.0}
 EDGE_SUMMARY_S = 60.0
 RULE_CAUSE = "rule"
 LINK_LOST_SUFFIX = "link_lost"
+FAULT_SEPARATOR = ";"
 MSG_ID = re.compile(r"(n[0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)(?:\.([a-z_]+))?")
 FAULT_LINE = re.compile(r"^fault=(wan|hub|node) state=(down|up) ts=(\d+(?:\.\d+)?)\s*$")
 
@@ -213,7 +214,8 @@ def read_field_messages(run_dir: Path, run_id: str, arch: str, brokers: Sequence
             elif kind == "anomaly":
                 messages.anomaly.add(f"{message['device_id']}|{message['msg_id']}", base)
             elif kind == "sensor":
-                messages.readings.add(f"{message['device_id']}|{message['msg_id']}", base)
+                row = {**base, "sensor_faults": FAULT_SEPARATOR.join(message.get("sensor_faults", []))}
+                messages.readings.add(f"{message['device_id']}|{message['msg_id']}", row)
             elif kind == "actuator":
                 messages.actuators.add(f"{message['device_id']}|{message['msg_id']}|{message['action']}", base)
             elif kind == "power":

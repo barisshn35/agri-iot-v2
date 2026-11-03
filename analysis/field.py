@@ -14,6 +14,7 @@ GROUP_F1 = "field_f1"
 GROUP_F2 = "field_f2"
 GROUP_SENSORS = "field_sensors"
 MEASURED_FIELDS = ("soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c", "humidity", "pressure_hpa", "lux", "rain")
+FAULT_SEPARATOR = ";"
 FAULT_EVENTS = {"wan": ("wan_down", "wan_up"), "hub": ("link_lost", "link_back"), "node": ("node_lost", "node_back")}
 SAFETY_SUFFIXES = (".link_lost", ".max_run", ".no_flow")
 ENERGY_NODE = "n1"
@@ -34,6 +35,18 @@ def measured_rows(frame: pd.DataFrame) -> list[tuple[str, str, np.ndarray]]:
     return rows
 
 
+def fault_counts(frame: pd.DataFrame) -> dict[tuple[str, str], int]:
+    counts: dict[tuple[str, str], int] = {}
+    if "sensor_faults" not in frame.columns:
+        return counts
+    for device, cell in zip(frame["device_id"], frame["sensor_faults"]):
+        if isinstance(cell, str):
+            for name in cell.split(FAULT_SEPARATOR):
+                if name:
+                    counts[(device, name)] = counts.get((device, name), 0) + 1
+    return counts
+
+
 def sensor_summary(ds: Dataset) -> pd.DataFrame:
     parts = []
     for run in ds.included("f1") + ds.included("f2"):
@@ -45,9 +58,18 @@ def sensor_summary(ds: Dataset) -> pd.DataFrame:
     if parts:
         joined = pd.concat(parts, ignore_index=True)
         for matrix in sorted(joined["field_matrix"].unique()):
-            for device, name, values in measured_rows(joined[joined["field_matrix"] == matrix]):
-                rows.append({"matrix": matrix, "device_id": device, "field": name, "n": values.size, "mean": float(values.mean()), "min": float(values.min()), "max": float(values.max())})
-    return pd.DataFrame(rows, columns=["matrix", "device_id", "field", "n", "mean", "min", "max"])
+            part = joined[joined["field_matrix"] == matrix]
+            measured = {(device, name): values for device, name, values in measured_rows(part)}
+            faults = fault_counts(part)
+            for device in sorted(part["device_id"].unique()):
+                for name in MEASURED_FIELDS:
+                    values = measured.get((device, name))
+                    count = faults.get((device, name), 0)
+                    if values is not None:
+                        rows.append({"matrix": matrix, "device_id": device, "field": name, "n": values.size, "mean": float(values.mean()), "min": float(values.min()), "max": float(values.max()), "faults": count})
+                    elif count:
+                        rows.append({"matrix": matrix, "device_id": device, "field": name, "n": 0, "mean": np.nan, "min": np.nan, "max": np.nan, "faults": count})
+    return pd.DataFrame(rows, columns=["matrix", "device_id", "field", "n", "mean", "min", "max", "faults"])
 
 
 def _f1_row(ds: Dataset, run: Run, params: Params) -> dict[str, Any] | None:

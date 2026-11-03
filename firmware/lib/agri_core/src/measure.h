@@ -20,9 +20,12 @@ const FieldSpec& fieldSpec(Field field);
 struct Reading {
     double values[FIELD_COUNT];
     bool present[FIELD_COUNT];
+    bool faults[FIELD_COUNT];
     Reading();
     void set(Field field, double value);
+    void markFault(Field field);
     bool has(Field field) const;
+    bool hasFault(Field field) const;
     double get(Field field) const;
     bool publishable() const;
 };
@@ -36,6 +39,7 @@ struct FieldInputs {
     int rawSoil10;
     int rawSoil30;
     double soilTempC;
+    bool soilTempPending = false;
 };
 
 struct ClimateInputs {

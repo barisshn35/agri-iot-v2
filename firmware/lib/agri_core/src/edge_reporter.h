@@ -32,6 +32,7 @@ private:
     Reading lastPublished_;
     double sums_[FIELD_COUNT];
     uint32_t counts_[FIELD_COUNT];
+    bool faults_[FIELD_COUNT];
 };
 
 }

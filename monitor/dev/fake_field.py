@@ -22,6 +22,8 @@ DECISION_MS = {"edge": (4, 14), "fog": (18, 45), "cloud": (70, 220)}
 NET_MS = {"edge": (2, 8), "fog": (10, 30), "cloud": (60, 180)}
 BROKER_OF = {"edge": "fog", "fog": "fog", "cloud": "cloud"}
 RUN_ID = "dev"
+FAULT_EVERY = 240
+FAULT_LENGTH = 12
 
 
 @dataclass
@@ -99,11 +101,17 @@ class Field:
             del reading["temp_c"], reading["humidity"]
             reading["soil_moisture_30"] = round(min(100.0, d.soil + 6), 2)
             reading["soil_temp_c"] = round(17 + 2 * math.sin(t / 7200), 2)
+            if d.seq % FAULT_EVERY < FAULT_LENGTH:
+                del reading["soil_temp_c"]
+                reading["sensor_faults"] = ["soil_temp_c"]
         if d.device_id == "n2":
             del reading["soil_moisture"]
             reading["pressure_hpa"] = round(1013 + 4 * math.sin(t / 9000), 1)
             reading["lux"] = round(max(0.0, 12000 * math.sin(t / 7200 + 1)), 0)
             reading["rain"] = round(max(0.0, 40 * math.sin(t / 5000)), 1)
+            if d.seq % FAULT_EVERY < FAULT_LENGTH:
+                del reading["lux"]
+                reading["sensor_faults"] = ["lux"]
         broker = BROKER_OF[d.arch]
         out.append(("sensor", reading, broker))
         if "soil_moisture" not in reading:

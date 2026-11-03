@@ -166,7 +166,7 @@ M7 writes this format. The same rules hold as for virtual runs: CSV with `,`, LF
 | `power.csv` | `run_id,msg_id,device_id,ts,arch,tls,current_ma,voltage_v,power_mw,rx_ts`: `agri/power/+`. Energy uses `device_id` `n1` |
 | `results.csv` | The columns of the virtual `results.csv`. Uses `t_sensor` and `latency_ms` |
 | `traffic.csv` | One row: `run_id,ts_start,ts_end,wan_tx_bytes,wan_rx_bytes,wan_messages,mgmt_bytes,wifi_tx_bytes,wifi_rx_bytes`. Differences over the window. `wan_*` is only hub to and from Cloud:8883. Tunnel traffic is only in `mgmt_bytes`. `wan_tx_bytes` is the data leaving the field |
-| `readings.csv` | `run_id,msg_id,device_id,ts,soil_moisture,soil_moisture_30,soil_temp_c,temp_c,humidity,pressure_hpa,lux,rain,rx_ts`. Values as received, empty when not sent |
+| `readings.csv` | `run_id,msg_id,device_id,ts,soil_moisture,soil_moisture_30,soil_temp_c,temp_c,humidity,pressure_hpa,lux,rain,sensor_faults,rx_ts`. Values as received, empty when not sent |
 | `fault.csv` | One row: `run_id,fault,target,requested_s,start_ts,end_ts,exit_code` |
 | `actuator.csv` | `run_id,msg_id,device_id,ts,action,reason,rx_ts`: `agri/actuator/+`. `msg_id` endings `.link_lost`, `.max_run`, `.no_flow` count as safety events, not as decisions |
 | `events.csv` | `run_id,ts,node,event,target`. `event` is `wan_down`, `wan_up` for fault `wan`, `link_lost`, `link_back` for `hub`, `node_lost`, `node_back` for `node` |
@@ -185,7 +185,7 @@ M7 writes this format. The same rules hold as for virtual runs: CSV with `,`, LF
 
 ### Placeholders
 
-A node sends only what it measures, so `readings.csv` has empty cells for the rest: `temp_c` and `humidity` of `n1`, `soil_moisture`, `soil_moisture_30` and `soil_temp_c` of `n2`. Empty cells are dropped before any statistic and never count as 0. `field_sensors.csv` has a row only for a device and field with at least one value.
+A node sends only what it measures, so `readings.csv` has empty cells for the rest: `temp_c` and `humidity` of `n1`, `soil_moisture`, `soil_moisture_30` and `soil_temp_c` of `n2`. Empty cells are dropped before any statistic and never count as 0. `field_sensors.csv` has a row only for a device and field with at least one value. The `faults` column of `field_sensors.csv` counts the readings that named the field in `sensor_faults`. A field with faults and no value has a row with `n` 0 and empty statistics.
 
 ## Synthetic data
 

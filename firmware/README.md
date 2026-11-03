@@ -52,7 +52,7 @@ A node sends only what it measures. No value is invented for a sensor it does no
 
 N1 has no air sensor, so it sends no `temp_c` and no `humidity`; the DS18B20 value goes in `soil_temp_c` only. N2 has no soil sensor, so it sends no `soil_moisture`.
 
-A failed sensor is treated the same way: its field is left out and the rest of the reading is published. With a failed 10 cm probe N1 sends no `soil_moisture`, so no rule runs on that reading, at the edge or at the decision service. With no BME280 or a BMP280, N2 omits `temp_c`, `humidity` and `pressure_hpa`. A reading with no value at all is not published. Heartbeats continue. Flow volume has no schema field, so the node prints it on the serial port at each pump stop.
+A failed sensor is treated the same way: its field is left out and the rest of the reading is published, with the field named in `sensor_faults`. A field never has both a value and an entry in `sensor_faults`. A value the node reads as NaN, infinite or outside the schema range counts as failed too. With a failed 10 cm probe N1 sends no `soil_moisture` and `"sensor_faults":["soil_moisture"]`, so no rule runs on that reading, at the edge or at the decision service. With no BME280 or a BMP280, N2 omits `temp_c`, `humidity` and `pressure_hpa` and names all three. The first N1 reading after a boot has no `soil_temp_c` and no fault entry, because the first DS18B20 conversion has not finished. An edge summary names a field only when it had a failed read and no valid value in the window. A reading with no value at all is not published, even when it has failed sensors. Heartbeats continue. Flow volume has no schema field, so the node prints it on the serial port at each pump stop.
 
 ## Secrets
 

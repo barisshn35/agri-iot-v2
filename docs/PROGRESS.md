@@ -268,3 +268,14 @@ Checked in a browser against a local stub and a fixture copy with 13 markers, 6 
 Changes to review: a threshold outside the data range now stays visible and extends the axis, so a threshold far above the data squashes the curves. Marker lines tied to a series use the series colour. The y axis is 76 px wide, which also applies to the live run page, not opened in a browser.
 
 Not run: the real backend, real analysis output, 320 and 768 in Turkish. Seen and left: the bottom navigation breaks "Infrastructure" mid-word at 375 px. Markers 1 px apart have separate badges but their lines nearly coincide.
+
+### 4. N1 model and sensor status
+
+Done: a device that sends `soil_temp_c` uses it as an anomaly feature, so N1 has soil moisture, its change and soil temperature. Virtual sensors never send it, and a test shows their scores match an independent four-column model. The optional `sensor_faults` field names failed sensors on a reading. A field in it cannot carry a value. The firmware sets it, the gateway passes it through, `readings.csv` and the panel database keep it joined by `;`, `field_sensors.csv` counts it in `faults`, and the field page shows it.
+
+Behaviour to review: N1 loses its anomaly model at each DS18B20 fault and at each boot, because the field set changes, and gives no output for 60 samples, about 5 minutes. In a quick check on synthetic data over 6 seeds, a 95 % soil spike scored below 0 in 4 of 6, and a 45 C soil temperature spike alone in 1 of 6, though it always lowered the score. If the soil probes fail, a reading with only `soil_temp_c` and `soil_moisture_30` now trains a one-feature model. A reading in which every sensor failed is still not published, so its faults are not reported. An edge summary names a field only if it had no valid value in that window. A missing BME280, or a BMP280 on N2, is a fault on all three of its fields.
+
+Tests: common 142, decision 79, gateway 54, vsensors 60, integration 62, firmware pytest 71, `pio test -e native` 45, `pio run` 4 environments. Frontend lint, typecheck and build pass.
+
+Not run: the field page in a browser, real hardware. The panel CSV export does not include the field.
+

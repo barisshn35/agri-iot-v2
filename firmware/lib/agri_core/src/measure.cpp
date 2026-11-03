@@ -25,18 +25,34 @@ Reading::Reading() {
     for (int i = 0; i < FIELD_COUNT; ++i) {
         values[i] = 0.0;
         present[i] = false;
+        faults[i] = false;
     }
 }
 
 void Reading::set(Field field, double value) {
     int index = static_cast<int>(field);
-    if (isnan(value) || isinf(value)) return;
+    if (isnan(value) || isinf(value)) {
+        markFault(field);
+        return;
+    }
     values[index] = value;
     present[index] = true;
+    faults[index] = false;
+}
+
+void Reading::markFault(Field field) {
+    int index = static_cast<int>(field);
+    values[index] = 0.0;
+    present[index] = false;
+    faults[index] = true;
 }
 
 bool Reading::has(Field field) const {
     return present[static_cast<int>(field)];
+}
+
+bool Reading::hasFault(Field field) const {
+    return faults[static_cast<int>(field)];
 }
 
 double Reading::get(Field field) const {
@@ -76,9 +92,12 @@ double rainPercent(int aoRaw, bool doWet, const SoilCalibration& calibration) {
 
 Reading buildFieldReading(const FieldInputs& inputs, const NodeConfig& config) {
     Reading reading;
-    if (!rawIsFault(inputs.rawSoil10, config.soil10)) reading.set(Field::Soil, percentFromRaw(inputs.rawSoil10, config.soil10));
-    if (!rawIsFault(inputs.rawSoil30, config.soil30)) reading.set(Field::Soil30, percentFromRaw(inputs.rawSoil30, config.soil30));
+    if (rawIsFault(inputs.rawSoil10, config.soil10)) reading.markFault(Field::Soil);
+    else reading.set(Field::Soil, percentFromRaw(inputs.rawSoil10, config.soil10));
+    if (rawIsFault(inputs.rawSoil30, config.soil30)) reading.markFault(Field::Soil30);
+    else reading.set(Field::Soil30, percentFromRaw(inputs.rawSoil30, config.soil30));
     if (ds18b20Valid(inputs.soilTempC)) reading.set(Field::SoilTemp, inputs.soilTempC);
+    else if (!inputs.soilTempPending) reading.markFault(Field::SoilTemp);
     return reading;
 }
 
@@ -88,8 +107,13 @@ Reading buildClimateReading(const ClimateInputs& inputs, const NodeConfig& confi
         reading.set(Field::Temp, inputs.tempC);
         reading.set(Field::Humidity, inputs.humidity);
         reading.set(Field::Pressure, inputs.pressureHpa);
+    } else {
+        reading.markFault(Field::Temp);
+        reading.markFault(Field::Humidity);
+        reading.markFault(Field::Pressure);
     }
     if (inputs.luxOk) reading.set(Field::Lux, inputs.lux);
+    else reading.markFault(Field::Lux);
     reading.set(Field::Rain, rainPercent(inputs.rainRaw, inputs.rainWet, config.rain));
     return reading;
 }

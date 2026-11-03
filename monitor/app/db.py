@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS sensor_readings (
     pressure_hpa     REAL,
     lux              REAL,
     rain             REAL,
+    sensor_faults    TEXT,
     broker           TEXT NOT NULL,
     UNIQUE (device_id, msg_id)
 );
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS sensor_readings (
 SENSOR_TABLE_COLUMNS = ("msg_id, device_id, arch, ts, soil_moisture, temp_c, humidity, source, "
                         "soil_moisture_30, soil_temp_c, pressure_hpa, lux, rain, broker")
 OPTIONAL_READING_COLUMNS = ("soil_moisture", "temp_c", "humidity")
+FAULT_SEPARATOR = ";"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -128,7 +130,7 @@ CREATE INDEX IF NOT EXISTS ix_node_status_events ON node_status(ts) WHERE event 
 COLUMNS: dict[str, tuple[str, ...]] = {
     "results": ("msg_id", "arch", "profile", "devices", "t_sensor", "t_decision", "t_actuator", "ts"),
     "sensor": ("msg_id", "device_id", "arch", "ts", "soil_moisture", "temp_c", "humidity", "source",
-               "soil_moisture_30", "soil_temp_c", "pressure_hpa", "lux", "rain"),
+               "soil_moisture_30", "soil_temp_c", "pressure_hpa", "lux", "rain", "sensor_faults"),
     "actuator": ("msg_id", "device_id", "arch", "ts", "action", "reason", "decision_ms"),
     "cmd": ("msg_id", "device_id", "ts", "action"),
     "anomaly": ("msg_id", "device_id", "arch", "ts", "score", "is_anomaly"),
@@ -156,6 +158,12 @@ def _insert_sql(kind: str) -> str:
 INSERTS: dict[str, str] = {kind: _insert_sql(kind) for kind in TABLES}
 
 
+def _bindable(kind: str, row: dict[str, Any]) -> dict[str, Any]:
+    if kind != "sensor":
+        return row
+    return {**row, "sensor_faults": FAULT_SEPARATOR.join(row.get("sensor_faults") or []) or None}
+
+
 class Database:
     def __init__(self, path: Path | str):
         self.path = str(path)
@@ -166,6 +174,7 @@ class Database:
         with self._write_lock:
             conn = self.conn()
             self._allow_absent_readings(conn)
+            self._add_fault_column(conn)
             conn.executescript(SCHEMA)
             conn.commit()
 
@@ -184,6 +193,12 @@ class Database:
             "DROP TABLE sensor_readings_required;"
             "COMMIT;"
         )
+
+    @staticmethod
+    def _add_fault_column(conn: sqlite3.Connection) -> None:
+        columns = conn.execute("PRAGMA table_info(sensor_readings)").fetchall()
+        if columns and not any(c["name"] == "sensor_faults" for c in columns):
+            conn.execute("ALTER TABLE sensor_readings ADD COLUMN sensor_faults TEXT")
 
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10, check_same_thread=False)
@@ -214,7 +229,7 @@ class Database:
         with self._write_lock:
             conn = self.conn()
             try:
-                cur = conn.execute(INSERTS[kind], {**row, "broker": broker})
+                cur = conn.execute(INSERTS[kind], {**_bindable(kind, row), "broker": broker})
                 conn.commit()
             except Exception:
                 conn.rollback()

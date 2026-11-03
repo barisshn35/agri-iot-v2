@@ -97,6 +97,19 @@ void assertConforms(const std::string& schemaName, const std::string& json) {
             if (strcmp(pair.key().c_str(), "msg_id") == 0) {
                 TEST_ASSERT_TRUE_MESSAGE(isValidMsgId(value.as<const char*>()), json.c_str());
             }
+        } else if (strcmp(type, "array") == 0) {
+            TEST_ASSERT_TRUE_MESSAGE(value.is<JsonArray>(), json.c_str());
+            TEST_ASSERT_TRUE_MESSAGE(value.as<JsonArray>().size() >= property["minItems"].as<size_t>(), json.c_str());
+            std::set<std::string> seen;
+            for (JsonVariant item : value.as<JsonArray>()) {
+                bool found = false;
+                for (JsonVariant option : property["items"]["enum"].as<JsonArray>()) {
+                    if (strcmp(option.as<const char*>(), item.as<const char*>()) == 0) found = true;
+                }
+                TEST_ASSERT_TRUE_MESSAGE(found, json.c_str());
+                TEST_ASSERT_TRUE_MESSAGE(seen.insert(item.as<const char*>()).second, json.c_str());
+                TEST_ASSERT_FALSE_MESSAGE(message[item.as<const char*>()].is<JsonVariant>(), json.c_str());
+            }
         } else if (strcmp(type, "boolean") == 0) {
             TEST_ASSERT_TRUE_MESSAGE(value.is<bool>(), json.c_str());
         } else {
@@ -159,6 +172,20 @@ double numberField(const std::string& json, const char* key) {
     JsonDocument document;
     deserializeJson(document, json);
     return document[key].as<double>();
+}
+
+std::vector<std::string> faultNames(const std::string& json) {
+    JsonDocument document;
+    deserializeJson(document, json);
+    std::vector<std::string> names;
+    for (JsonVariant name : document["sensor_faults"].as<JsonArray>()) names.push_back(name.as<const char*>());
+    return names;
+}
+
+bool hasKey(const std::string& json, const char* key) {
+    JsonDocument document;
+    deserializeJson(document, json);
+    return document[key].is<JsonVariant>();
 }
 
 std::string textField(const std::string& json, const char* key) {
@@ -292,6 +319,7 @@ void test_field_reading_has_no_air_values() {
     TEST_ASSERT_NULL(strstr(out, "\"temp_c\""));
     TEST_ASSERT_NULL(strstr(out, "\"humidity\""));
     TEST_ASSERT_NOT_NULL(strstr(out, "\"soil_temp_c\""));
+    TEST_ASSERT_NULL(strstr(out, "sensor_faults"));
 }
 
 void test_faulty_soil_probe_omits_soil_and_keeps_the_other_values() {
@@ -302,11 +330,67 @@ void test_faulty_soil_probe_omits_soil_and_keeps_the_other_values() {
     inputs.soilTempC = 20.0;
     Reading reading = buildFieldReading(inputs, config);
     TEST_ASSERT_FALSE(reading.has(Field::Soil));
+    TEST_ASSERT_TRUE(reading.hasFault(Field::Soil));
     TEST_ASSERT_TRUE(reading.has(Field::Soil30));
+    TEST_ASSERT_FALSE(reading.hasFault(Field::Soil30));
     TEST_ASSERT_TRUE(reading.publishable());
     inputs.rawSoil30 = 0;
     inputs.soilTempC = NAN;
-    TEST_ASSERT_FALSE(buildFieldReading(inputs, config).publishable());
+    Reading allFailed = buildFieldReading(inputs, config);
+    TEST_ASSERT_FALSE(allFailed.publishable());
+    TEST_ASSERT_TRUE(allFailed.hasFault(Field::Soil30));
+    TEST_ASSERT_TRUE(allFailed.hasFault(Field::SoilTemp));
+    char out[PAYLOAD_CAPACITY];
+    TEST_ASSERT_EQUAL(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, allFailed, "m"));
+}
+
+void test_failed_read_names_the_field_and_carries_no_value() {
+    NodeConfig config = defaultNodeConfig();
+    FieldInputs inputs;
+    inputs.rawSoil10 = 4095;
+    inputs.rawSoil30 = 2000;
+    inputs.soilTempC = -127.0;
+    char out[PAYLOAD_CAPACITY];
+    TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, buildFieldReading(inputs, config), "m"));
+    assertConforms("sensor", out);
+    std::vector<std::string> names = faultNames(out);
+    TEST_ASSERT_EQUAL(2, names.size());
+    TEST_ASSERT_EQUAL_STRING("soil_moisture", names[0].c_str());
+    TEST_ASSERT_EQUAL_STRING("soil_temp_c", names[1].c_str());
+    TEST_ASSERT_FALSE(hasKey(out, "soil_moisture"));
+    TEST_ASSERT_FALSE(hasKey(out, "soil_temp_c"));
+    TEST_ASSERT_TRUE(hasKey(out, "soil_moisture_30"));
+}
+
+void test_a_later_value_clears_the_fault_and_a_later_fault_clears_the_value() {
+    Reading reading;
+    reading.markFault(Field::Lux);
+    reading.set(Field::Lux, 10.0);
+    TEST_ASSERT_TRUE(reading.has(Field::Lux));
+    TEST_ASSERT_FALSE(reading.hasFault(Field::Lux));
+    reading.markFault(Field::Lux);
+    TEST_ASSERT_FALSE(reading.has(Field::Lux));
+    TEST_ASSERT_TRUE(reading.hasFault(Field::Lux));
+    reading.set(Field::Temp, NAN);
+    TEST_ASSERT_FALSE(reading.has(Field::Temp));
+    TEST_ASSERT_TRUE(reading.hasFault(Field::Temp));
+}
+
+void test_first_soil_temperature_after_boot_is_not_a_fault() {
+    NodeConfig config = defaultNodeConfig();
+    FieldInputs inputs;
+    inputs.rawSoil10 = 2000;
+    inputs.rawSoil30 = 2000;
+    inputs.soilTempC = NAN;
+    inputs.soilTempPending = true;
+    Reading reading = buildFieldReading(inputs, config);
+    TEST_ASSERT_FALSE(reading.has(Field::SoilTemp));
+    TEST_ASSERT_FALSE(reading.hasFault(Field::SoilTemp));
+    char out[PAYLOAD_CAPACITY];
+    TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, reading, "m"));
+    TEST_ASSERT_NULL(strstr(out, "sensor_faults"));
+    inputs.soilTempPending = false;
+    TEST_ASSERT_TRUE(buildFieldReading(inputs, config).hasFault(Field::SoilTemp));
 }
 
 void test_reading_without_soil_runs_no_edge_rule() {
@@ -337,7 +421,9 @@ void test_ds18b20_fault_values_are_rejected_and_the_field_is_omitted() {
     Reading reading = buildFieldReading(inputs, config);
     TEST_ASSERT_TRUE(reading.publishable());
     TEST_ASSERT_FALSE(reading.has(Field::SoilTemp));
+    TEST_ASSERT_TRUE(reading.hasFault(Field::SoilTemp));
     TEST_ASSERT_FALSE(reading.has(Field::Temp));
+    TEST_ASSERT_FALSE(reading.hasFault(Field::Temp));
 }
 
 void test_climate_reading_omits_what_it_cannot_measure() {
@@ -357,6 +443,11 @@ void test_climate_reading_omits_what_it_cannot_measure() {
     TEST_ASSERT_FALSE(withoutBme.has(Field::Humidity));
     TEST_ASSERT_FALSE(withoutBme.has(Field::Pressure));
     TEST_ASSERT_TRUE(withoutBme.has(Field::Rain));
+    TEST_ASSERT_TRUE(withoutBme.hasFault(Field::Temp));
+    TEST_ASSERT_TRUE(withoutBme.hasFault(Field::Humidity));
+    TEST_ASSERT_TRUE(withoutBme.hasFault(Field::Pressure));
+    TEST_ASSERT_TRUE(withoutBme.hasFault(Field::Lux));
+    TEST_ASSERT_FALSE(withoutBme.hasFault(Field::Rain));
     inputs.bmeOk = true;
     inputs.tempC = 18.0;
     inputs.humidity = 60.0;
@@ -364,7 +455,10 @@ void test_climate_reading_omits_what_it_cannot_measure() {
     Reading reading = buildClimateReading(inputs, config);
     TEST_ASSERT_TRUE(reading.publishable());
     TEST_ASSERT_FALSE(reading.has(Field::Lux));
+    TEST_ASSERT_TRUE(reading.hasFault(Field::Lux));
+    TEST_ASSERT_FALSE(reading.hasFault(Field::Temp));
     TEST_ASSERT_FALSE(reading.has(Field::Soil));
+    TEST_ASSERT_FALSE(reading.hasFault(Field::Soil));
     TEST_ASSERT_FALSE(reading.has(Field::Soil30));
 }
 
@@ -396,6 +490,12 @@ void test_encoders_match_the_golden_payloads() {
     TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, 1760000000123ULL, field, "n1.7.1760000000.1"));
     TEST_ASSERT_EQUAL_STRING(golden("sensor_field").c_str(), out);
 
+    Reading failed = fieldReading(38.25);
+    failed.set(Field::Soil30, 41.0);
+    failed.markFault(Field::SoilTemp);
+    TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, 1760000000123ULL, failed, "n1.7.1760000000.1"));
+    TEST_ASSERT_EQUAL_STRING(golden("sensor_field_fault").c_str(), out);
+
     Reading climate;
     climate.set(Field::Temp, 18.4);
     climate.set(Field::Humidity, 62.5);
@@ -420,6 +520,7 @@ void test_encoders_match_the_golden_payloads() {
 
 void test_golden_payloads_conform_to_the_schema_files() {
     assertConforms("sensor", golden("sensor_field"));
+    assertConforms("sensor", golden("sensor_field_fault"));
     assertConforms("sensor", golden("sensor_climate"));
     assertConforms("actuator", golden("actuator_open"));
     assertConforms("actuator", golden("actuator_safety_close"));
@@ -442,7 +543,8 @@ void test_encoders_refuse_values_outside_the_schema() {
     Reading hot = fieldReading(40.0);
     hot.set(Field::Temp, -127.0);
     TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, hot, "m"));
-    TEST_ASSERT_NULL(strstr(out, "\"temp_c\""));
+    TEST_ASSERT_NULL(strstr(out, "\"temp_c\":"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\"sensor_faults\":[\"temp_c\"]"));
     Reading onlyBad;
     onlyBad.set(Field::Temp, -127.0);
     TEST_ASSERT_EQUAL(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, onlyBad, "m"));
@@ -451,7 +553,8 @@ void test_encoders_refuse_values_outside_the_schema() {
     Reading bright = fieldReading(40.0);
     bright.set(Field::Lux, -1.0);
     TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, bright, "m"));
-    TEST_ASSERT_NULL(strstr(out, "lux"));
+    TEST_ASSERT_NULL(strstr(out, "\"lux\":"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\"sensor_faults\":[\"lux\"]"));
     TEST_ASSERT_EQUAL(0, encodeSensor(out, 20, "n1", Mode::Fog, EPOCH_BASE_MS, reading, "m"));
     TEST_ASSERT_EQUAL(0, encodePower(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, false, 6000.0, 5.0, 10.0, "m"));
     TEST_ASSERT_EQUAL(0, encodeActuator(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, Action::Open, -1.0, "m"));
@@ -679,6 +782,33 @@ void test_edge_sends_sparse_values_and_summaries() {
     core.onReading(fieldReading(43.0), host.nowUs);
     TEST_ASSERT_EQUAL_MESSAGE(3, host.count(MessageKind::Sensor), "sparse value after a large change");
     TEST_ASSERT_EQUAL_DOUBLE(43.0, numberField(host.last(MessageKind::Sensor), "soil_moisture"));
+}
+
+void test_edge_summary_names_a_field_only_without_a_valid_value_in_the_window() {
+    FakeHost host;
+    NodeCore core(host, identity(Role::Field, Mode::Edge), defaultNodeConfig());
+    core.begin();
+    Reading first = fieldReading(40.0);
+    first.set(Field::Soil30, 41.0);
+    first.markFault(Field::SoilTemp);
+    core.onReading(first, host.nowUs);
+    TEST_ASSERT_EQUAL(1, host.count(MessageKind::Sensor));
+    TEST_ASSERT_EQUAL(1, faultNames(host.last(MessageKind::Sensor)).size());
+    for (int i = 1; i <= 12; ++i) {
+        host.nowUs += 5 * SECOND_US;
+        Reading next = fieldReading(40.0);
+        next.set(Field::Soil30, 41.0);
+        next.markFault(Field::SoilTemp);
+        if (i == 6) next.markFault(Field::Soil30);
+        core.onReading(next, host.nowUs);
+    }
+    TEST_ASSERT_EQUAL(2, host.count(MessageKind::Sensor));
+    std::string summary = host.last(MessageKind::Sensor);
+    std::vector<std::string> names = faultNames(summary);
+    TEST_ASSERT_EQUAL(1, names.size());
+    TEST_ASSERT_EQUAL_STRING("soil_temp_c", names[0].c_str());
+    TEST_ASSERT_TRUE(hasKey(summary, "soil_moisture_30"));
+    TEST_ASSERT_FALSE(hasKey(summary, "soil_temp_c"));
 }
 
 void test_fog_and_cloud_send_raw_data_and_act_only_on_commands() {
@@ -959,6 +1089,9 @@ int main(int, char**) {
     RUN_TEST(test_rain_uses_digital_output_when_analog_is_at_a_rail);
     RUN_TEST(test_field_reading_has_no_air_values);
     RUN_TEST(test_faulty_soil_probe_omits_soil_and_keeps_the_other_values);
+    RUN_TEST(test_failed_read_names_the_field_and_carries_no_value);
+    RUN_TEST(test_a_later_value_clears_the_fault_and_a_later_fault_clears_the_value);
+    RUN_TEST(test_first_soil_temperature_after_boot_is_not_a_fault);
     RUN_TEST(test_reading_without_soil_runs_no_edge_rule);
     RUN_TEST(test_ds18b20_fault_values_are_rejected_and_the_field_is_omitted);
     RUN_TEST(test_climate_reading_omits_what_it_cannot_measure);
@@ -979,6 +1112,7 @@ int main(int, char**) {
     RUN_TEST(test_edge_rule_keeps_irrigating_while_the_clock_is_unset);
     RUN_TEST(test_no_publishing_while_the_clock_is_unset);
     RUN_TEST(test_edge_sends_sparse_values_and_summaries);
+    RUN_TEST(test_edge_summary_names_a_field_only_without_a_valid_value_in_the_window);
     RUN_TEST(test_fog_and_cloud_send_raw_data_and_act_only_on_commands);
     RUN_TEST(test_t_actuator_is_the_moment_the_flow_starts);
     RUN_TEST(test_decision_ms_matches_the_virtual_device_definition);

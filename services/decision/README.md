@@ -18,9 +18,9 @@ The hold time is measured between reading timestamps. The same readings give the
 
 ## Anomaly detection
 
-Per device: window 120 samples, first training at 60, retraining every 60 new samples, contamination 0.02, 100 trees, seed 42. There is no output before the first training. `score` is the scikit-learn `decision_function`; `is_anomaly` is `score < 0`. Features: `soil_moisture`, `temp_c`, `humidity` and the soil change since the previous reading.
+Per device: window 120 samples, first training at 60, retraining every 60 new samples, contamination 0.02, 100 trees, seed 42. There is no output before the first training. `score` is the scikit-learn `decision_function`; `is_anomaly` is `score < 0`. Features: `soil_moisture`, `temp_c`, `humidity`, `soil_temp_c` and the soil change since the previous reading.
 
-The model uses only the fields a device sends. Nothing is imputed. N1 has `soil_moisture` and the soil change, N2 has `temp_c` and `humidity`, and a virtual sensor has all four features. A reading with none of the three is not scored and does not touch the window. If the set of the three fields changes on a device, for example when a sensor fails, its window and model start again from that reading, so there is no output until the next first training.
+The model uses only the fields a device sends. Nothing is imputed. N1 has `soil_moisture`, the soil change and `soil_temp_c`, N2 has `temp_c` and `humidity`, and a virtual sensor has `soil_moisture`, `temp_c`, `humidity` and the soil change, because it never sends `soil_temp_c`. A reading with none of the four measurements is not scored and does not touch the window. If the set of these fields changes on a device, for example when a sensor fails or when N1 sends its first reading after a boot without `soil_temp_c`, its window and model start again from that reading, so there is no output until the next first training. `sensor_faults` is not a feature and does not change the decision.
 
 Scoring is slow compared with the rule. When its queue is full the reading is decided but not scored, and `decision_anomaly_dropped_total` counts it. On a 0.25 CPU container this is an expected result under load, not a fault.
 

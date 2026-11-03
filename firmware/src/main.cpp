@@ -261,13 +261,15 @@ int readAdcAverage(int pin) {
 }
 
 void sampleField(uint64_t sampledUs) {
-    double soilTemp = thermometerArmed ? soilThermometer.getTempCByIndex(0) : NAN;
+    bool soilTempPending = !thermometerArmed;
+    double soilTemp = soilTempPending ? NAN : soilThermometer.getTempCByIndex(0);
     soilThermometer.requestTemperatures();
     thermometerArmed = true;
     FieldInputs inputs;
     inputs.rawSoil10 = readAdcAverage(PIN_SOIL_10CM);
     inputs.rawSoil30 = readAdcAverage(PIN_SOIL_30CM);
     inputs.soilTempC = soilTemp;
+    inputs.soilTempPending = soilTempPending;
     core->onReading(buildFieldReading(inputs, config), sampledUs);
 }
 

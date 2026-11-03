@@ -496,12 +496,12 @@ field-f2/  campaign.json state.json index.csv _attempts/
 | `power.csv` | `run_id,msg_id,device_id,ts,arch,tls,current_ma,voltage_v,power_mw,rx_ts` | `agri/power/+`. `tls` is `true` or `false` |
 | `results.csv` | `run_id,msg_id,arch,profile,devices,t_sensor,t_decision,t_actuator,latency_ms,decision_ms,broker,rx_ts` | See below. `profile` is `clear`, `devices` is 1, the decision service sees only N1 |
 | `traffic.csv` | `run_id,ts_start,ts_end,wan_tx_bytes,wan_rx_bytes,wan_messages,mgmt_bytes,wifi_tx_bytes,wifi_rx_bytes` | One row. From `wan-counter.sh`: `cloud_tx_bytes`, `cloud_rx_bytes`, `messages`, `mgmt_bytes`. Wi-Fi: end minus start of the `/sys/class/net` counters, hub view. `wan_messages` can be empty |
-| `readings.csv` | `run_id,msg_id,device_id,ts,soil_moisture,soil_moisture_30,soil_temp_c,temp_c,humidity,pressure_hpa,lux,rain,rx_ts` | `agri/sensors/+`, values as received |
+| `readings.csv` | `run_id,msg_id,device_id,ts,soil_moisture,soil_moisture_30,soil_temp_c,temp_c,humidity,pressure_hpa,lux,rain,sensor_faults,rx_ts` | `agri/sensors/+`, values as received |
 | `fault.csv` | `run_id,fault,target,requested_s,start_ts,end_ts,exit_code` | One row, times from `fault.sh` stdout, hub clock. `target` is `n2` for `node`, otherwise `hub` |
 | `actuator.csv` | `run_id,msg_id,device_id,ts,action,reason,rx_ts` | `agri/actuator/+`. Endings `.link_lost`, `.max_run`, `.no_flow` are safety events |
 | `events.csv` | `run_id,ts,node,event,target` | See below |
 
-Rows are unique per message, sorted by time, and include everything captured, so filter on `window`. `readings.csv` always has all its columns. A field the node did not send is an empty cell: N1 has no `temp_c` or `humidity`, N2 no `soil_moisture`.
+Rows are unique per message, sorted by time, and include everything captured, so filter on `window`. `sensor_faults` holds the failed fields of a reading, separated by `;`, and is empty when nothing failed. `readings.csv` always has all its columns. A field the node did not send is an empty cell: N1 has no `temp_c` or `humidity`, N2 no `soil_moisture`.
 
 **Latency join.** Edge mode publishes no `agri/results`. The firmware reuses the reading `msg_id` on the actuator message, so `results.csv` in `edge` joins `agri/sensors/n1` and `agri/actuator/n1` on `msg_id`: `t_sensor` is the reading `ts`, `t_actuator` the actuator `ts`, `decision_ms` the actuator value, `t_decision` is `t_sensor + decision_ms`. Device stops have their own `msg_id` and never join. In `fog` and `cloud` the rows come from `agri/results/<arch>`, primary broker first. `decision_ms` in `edge` is rule time on the node, and in the other modes `t_decision - t_sensor` across the network.
 

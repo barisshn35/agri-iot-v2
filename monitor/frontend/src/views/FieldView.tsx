@@ -15,6 +15,7 @@ interface Heartbeat { node: string; ts: number; wan_state: string; queue_len: nu
 interface Reading {
   ts: number; arch: string; soil_moisture: number | null; temp_c: number | null; humidity: number | null;
   soil_moisture_30: number | null; soil_temp_c: number | null; pressure_hpa: number | null; lux: number | null; rain: number | null;
+  sensor_faults?: string | null;
 }
 interface FieldDevice { heartbeat: Heartbeat | null; reading: Reading | null; age_s: number | null; stale: boolean | null; valve: { action: string; ts: number; decision_ms: number } | null }
 interface FieldNodes {
@@ -43,6 +44,10 @@ const N1_KEY: Record<N1Metric, string> = { soil: "field.soil", soil30: "field.so
 type N2Metric = "temp" | "humidity" | "pressure" | "lux" | "rain";
 const N2_METRICS: N2Metric[] = ["temp", "humidity", "pressure", "lux", "rain"];
 const N2_KEY: Record<N2Metric, string> = { temp: "field.temp", humidity: "field.humidity", pressure: "field.pressure", lux: "field.lux", rain: "field.rain" };
+const FAULT_KEY: Record<string, string> = {
+  soil_moisture: "field.soil", soil_moisture_30: "field.soil30", soil_temp_c: "field.soil_temp", temp_c: "field.temp",
+  humidity: "field.humidity", pressure_hpa: "field.pressure", lux: "field.lux", rain: "field.rain",
+};
 type PowerMetric = "power" | "current" | "voltage";
 const POWER_METRICS: PowerMetric[] = ["power", "current", "voltage"];
 const POWER_KEY: Record<PowerMetric, string> = { power: "energy.power", current: "energy.current", voltage: "energy.voltage" };
@@ -110,6 +115,7 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
 function NodeCard({ name, device }: { name: string; device: FieldDevice }) {
   const { t, locale } = useI18n();
   const hb = device.heartbeat;
+  const faults = device.reading?.sensor_faults?.split(";").filter(Boolean) ?? [];
   return (
     <Panel title={<Mono>{name}</Mono>} meta={<IndicativeNote />}>
       {!hb ? (
@@ -128,6 +134,14 @@ function NodeCard({ name, device }: { name: string; device: FieldDevice }) {
             <Row label={t("field.buffer_label")} value={hb.buffer_len === null ? "–" : fmtInt(locale, hb.buffer_len)} />
           </dl>
         </>
+      )}
+      {faults.length > 0 && (
+        <div className="mt-2">
+          <StatusBadge status="warning" label={t("field.sensor_fault")} />
+          <dl className="mt-1">
+            <Row label={t("field.failed_sensors")} value={faults.map((f) => (FAULT_KEY[f] ? t(FAULT_KEY[f]) : f)).join(", ")} />
+          </dl>
+        </div>
       )}
     </Panel>
   );

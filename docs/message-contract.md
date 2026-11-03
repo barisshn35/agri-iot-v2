@@ -6,7 +6,7 @@ Timestamps are epoch seconds (float, UTC, millisecond resolution). Every message
 
 | Topic | Required fields | Optional fields |
 |---|---|---|
-| `agri/sensors/<device_id>` | `device_id, arch, ts, source, msg_id`, and at least one measurement | Measurements: `soil_moisture, temp_c, humidity, soil_moisture_30, soil_temp_c, pressure_hpa, lux, rain` |
+| `agri/sensors/<device_id>` | `device_id, arch, ts, source, msg_id`, and at least one measurement | Measurements: `soil_moisture, temp_c, humidity, soil_moisture_30, soil_temp_c, pressure_hpa, lux, rain`; status: `sensor_faults` |
 | `agri/actuator/<device_id>` | `device_id, arch, ts, action, reason, decision_ms, msg_id` | |
 | `agri/anomaly/<device_id>` | `device_id, arch, ts, score, is_anomaly, msg_id` | |
 | `agri/power/<device_id>` | `device_id, ts, arch, tls, current_ma, voltage_v, power_mw, msg_id` | |
@@ -30,7 +30,9 @@ A device sends only what it measures. A missing field means not measured: it is 
 
 A failed sensor on N1 or N2 leaves its field out, and the rest of the reading is still sent. A reading with no measurement is invalid.
 
-The decision service runs the rule only on a reading with `soil_moisture`. The Isolation Forest uses the fields each device sends, see `services/decision/README.md`.
+`sensor_faults` names the failed sensors of a reading: an array of unique measurement field names from the table above, at least one, and absent when nothing failed. An unknown name is invalid. A field named in `sensor_faults` must not also carry a value, and the schema rejects a reading that does both. `sensor_faults` is not a measurement, so a reading with `sensor_faults` and no measurement is invalid. A missing field without an entry in `sensor_faults` means not measured. Only the firmware sets it, and a gateway passes it through unchanged.
+
+The decision service runs the rule only on a reading with `soil_moisture`. The Isolation Forest uses the fields each device sends and ignores `sensor_faults`, see `services/decision/README.md`.
 
 ## Command, confirmation and result
 

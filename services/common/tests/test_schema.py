@@ -91,6 +91,45 @@ def test_reading_without_a_measurement_is_rejected():
     assert err.value.reason == "missing_field"
 
 
+def test_sensor_faults_names_failed_fields():
+    message = bare_sensor(soil_moisture=30.0, sensor_faults=["soil_temp_c", "soil_moisture_30"])
+    assert schema.validate("sensor", message) == message
+
+
+@pytest.mark.parametrize("name", MEASUREMENTS)
+def test_every_measurement_may_be_named_in_sensor_faults(name):
+    other = "rain" if name == "lux" else "lux"
+    message = bare_sensor(**{other: 10.0}, sensor_faults=[name])
+    assert schema.validate("sensor", message) == message
+
+
+@pytest.mark.parametrize("faults", [["battery"], ["device_id"], [], ["lux", "lux"], "lux", [1], None])
+def test_bad_sensor_faults_are_rejected(faults):
+    with pytest.raises(InvalidMessage) as err:
+        schema.validate("sensor", bare_sensor(soil_moisture=30.0, sensor_faults=faults))
+    assert err.value.reason == "bad_field"
+
+
+@pytest.mark.parametrize("name", MEASUREMENTS)
+def test_field_in_sensor_faults_must_not_carry_a_value(name):
+    value = 500.0 if name == "pressure_hpa" else 10.0
+    with pytest.raises(InvalidMessage) as err:
+        schema.validate("sensor", bare_sensor(**{name: value}, sensor_faults=[name]))
+    assert err.value.reason == "bad_field"
+
+
+def test_sensor_faults_is_not_a_measurement():
+    with pytest.raises(InvalidMessage) as err:
+        schema.validate("sensor", bare_sensor(sensor_faults=["soil_moisture"]))
+    assert err.value.reason == "missing_field"
+
+
+def test_every_measurement_has_a_value_rule_and_a_fault_name():
+    sensor_schema = schema.load_schema("sensor")
+    assert set(sensor_schema["properties"]["sensor_faults"]["items"]["enum"]) == set(MEASUREMENTS)
+    assert {entry["then"]["not"]["required"][0] for entry in sensor_schema["allOf"]} == set(MEASUREMENTS)
+
+
 def test_every_measurement_counts_for_the_any_of_rule():
     sensor_schema = schema.load_schema("sensor")
     assert {entry["required"][0] for entry in sensor_schema["anyOf"]} == set(MEASUREMENTS)

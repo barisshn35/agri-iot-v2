@@ -36,7 +36,7 @@ ROUTER_COLUMNS = ["run_id", "phase", "ts", "iface", "tx_bytes", "rx_bytes"]
 RESOURCE_COLUMNS = ["run_id", "series", "vm", "service", "ts", "value"]
 SERVICE_METRIC_COLUMNS = ["run_id", "phase", "ts", "job", "vm", "metric", "labels", "value"]
 INDEX_COLUMNS = ["run_id", "experiment", "rep", "seed", "arch", "profile", "devices", "interval_s", "outage_s", "store_forward", "status", "window_start", "window_end", "results", "gaps", "warnings"]
-FIELD_READING_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c", "humidity", "pressure_hpa", "lux", "rain", "rx_ts"]
+FIELD_READING_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c", "humidity", "pressure_hpa", "lux", "rain", "sensor_faults", "rx_ts"]
 POWER_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "arch", "tls", "current_ma", "voltage_v", "power_mw", "rx_ts"]
 TRAFFIC_COLUMNS = ["run_id", "ts_start", "ts_end", "wan_tx_bytes", "wan_rx_bytes", "wan_messages", "mgmt_bytes", "wifi_tx_bytes", "wifi_rx_bytes"]
 FAULT_COLUMNS = ["run_id", "fault", "target", "requested_s", "start_ts", "end_ts", "exit_code"]
@@ -44,6 +44,9 @@ ACTUATOR_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "action", "reason", "
 EVENT_COLUMNS = ["run_id", "ts", "node", "event", "target"]
 POISON_LATENCY_MS = 9_000_000.0
 FIELD_INTERVALS = {"n1": 5.0, "n2": 10.0}
+FIELD_VALUE_COLUMNS = ["soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c", "humidity", "pressure_hpa", "lux", "rain"]
+FIELD_FAULT_EVERY = 60
+FIELD_FAULT_FIELD = {"n1": "soil_moisture_30", "n2": "lux"}
 F2_FAULTS = (("wan", 120.0, "hub"), ("wan", 600.0, "hub"), ("hub", 120.0, "hub"), ("node", 120.0, "n2"))
 
 
@@ -419,7 +422,11 @@ def field_readings(run_id: str, start: float, end: float, rng: np.random.Generat
                 values = [soil, round(float(rng.normal(41, 1.5)), 2), temp, "", "", "", "", ""]
             else:
                 values = ["", "", "", round(float(rng.normal(24, 0.5)), 2), round(float(rng.normal(55, 2)), 2), round(float(rng.normal(1008, 1)), 2), round(float(rng.normal(900, 40)), 1), round(float(rng.uniform(0, 5)), 2)]
-            rows.append([run_id, f"{run_id}.{device}.{seq}", device, ms(moment), *values, ms(moment + 0.02)])
+            faults = ""
+            if seq % FIELD_FAULT_EVERY == FIELD_FAULT_EVERY - 1:
+                faults = FIELD_FAULT_FIELD[device]
+                values[FIELD_VALUE_COLUMNS.index(faults)] = ""
+            rows.append([run_id, f"{run_id}.{device}.{seq}", device, ms(moment), *values, faults, ms(moment + 0.02)])
     return rows
 
 

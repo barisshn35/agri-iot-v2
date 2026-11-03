@@ -1,4 +1,6 @@
+import numpy as np
 import pytest
+from sklearn.ensemble import IsolationForest
 
 from agri_common import schema
 from decision.anomaly import AnomalyDetector
@@ -83,12 +85,50 @@ def test_n1_and_n2_get_their_own_models_on_the_fields_they_send(harness):
         send(harness, "n1", soil_moisture=40.0 + step % 3, **N1)
         send(harness, "n2", **{**N2, "temp_c": 20.0 + step % 3})
     detector = harness.service.detector
-    assert detector.devices["n1"].model.n_features_in_ == 2
+    assert detector.devices["n1"].model.n_features_in_ == 3
     assert detector.devices["n2"].model.n_features_in_ == 2
     scored = harness.broker.payloads("agri/anomaly/+")
     assert {message["device_id"] for message in scored} == {"n1", "n2"}
     for message in scored:
         schema.validate("anomaly", message)
+
+
+def test_virtual_shaped_readings_score_the_same_as_the_four_column_model(harness):
+    config = AnomalyConfig(window=20, min_train=10, retrain_every=100, n_estimators=10)
+    harness.service.detector = AnomalyDetector(config)
+    readings = [(40.0 + step % 3, 20.0 + step % 2, 60.0 + step % 5) for step in range(14)]
+    rows, previous = [], None
+    for soil, temp, humidity in readings:
+        rows.append([soil, temp, humidity, 0.0 if previous is None else soil - previous])
+        previous = soil
+    model = IsolationForest(n_estimators=10, contamination=config.contamination, random_state=config.seed).fit(np.asarray(rows[:10], dtype=float))
+    expected = model.decision_function(np.asarray(rows[10:], dtype=float))
+    for soil, temp, humidity in readings:
+        send(harness, "vs-edge1-0001", soil_moisture=soil, temp_c=temp, humidity=humidity)
+    assert harness.service.detector.devices["vs-edge1-0001"].model.n_features_in_ == 4
+    scored = harness.broker.payloads("agri/anomaly/vs-edge1-0001")
+    assert [message["score"] for message in scored] == pytest.approx(list(expected), abs=0)
+
+
+def test_sensor_faults_is_not_a_measurement_for_the_rule_or_the_model(harness):
+    with_detector(harness)
+    for step in range(12):
+        send(harness, "n1", soil_moisture=40.0 + step % 3, soil_moisture_30=33.0, sensor_faults=["soil_temp_c"])
+    assert harness.service.detector.devices["n1"].model.n_features_in_ == 2
+    assert harness.metric("decision_messages_total", kind="sensor", result="ok") == 12
+
+
+def test_reading_with_only_sensor_faults_is_rejected(harness):
+    send(harness, "n1", sensor_faults=["soil_moisture"])
+    assert harness.metric("decision_messages_total", kind="sensor", result="ok") == 0
+    assert harness.commands() == []
+
+
+def test_failed_soil_probe_reading_runs_no_rule(harness):
+    send(harness, "n1", soil_moisture_30=33.0, soil_temp_c=18.0, sensor_faults=["soil_moisture"])
+    assert harness.metric("decision_messages_total", kind="sensor", result="ok") == 1
+    assert harness.commands() == []
+    assert harness.service.rule.states == {}
 
 
 def test_field_set_change_mid_window_does_not_stop_the_service(harness):

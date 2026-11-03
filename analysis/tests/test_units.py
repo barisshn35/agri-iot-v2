@@ -1,5 +1,6 @@
 import json
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -130,6 +131,45 @@ def test_empty_cells_are_not_measurements():
     assert ("n1", "humidity") not in rows and ("n2", "soil_moisture") not in rows and ("n1", "temp_c") not in rows
     assert {("n1", "soil_moisture"), ("n1", "soil_temp_c"), ("n2", "humidity"), ("n2", "temp_c")} <= set(rows)
     assert rows[("n1", "soil_moisture")].mean() == pytest.approx(30.5)
+
+
+def test_fault_counts_per_device_and_field():
+    frame = pd.DataFrame({"device_id": ["n1", "n1", "n2", "n2"], "sensor_faults": ["soil_temp_c", "soil_temp_c;soil_moisture_30", None, "lux"]})
+    assert field.fault_counts(frame) == {("n1", "soil_temp_c"): 2, ("n1", "soil_moisture_30"): 1, ("n2", "lux"): 1}
+    assert field.fault_counts(pd.DataFrame({"device_id": ["n1"], "sensor_faults": [float("nan")]})) == {}
+    assert field.fault_counts(pd.DataFrame({"device_id": ["n1"]})) == {}
+
+
+def test_sensor_table_counts_faults_and_keeps_a_field_with_only_faults():
+    frame = pd.DataFrame({"run_id": ["r"] * 3, "device_id": ["n1", "n1", "n2"], "ts": [10.0, 11.0, 12.0], "soil_moisture": [30.0, 32.0, None], "soil_temp_c": [None, None, None],
+                          "lux": [None, None, 5.0], "sensor_faults": ["soil_temp_c", "soil_temp_c", None]})
+    run = SimpleNamespace(matrix="field-f1", window_start=0.0, window_end=100.0)
+    dataset = SimpleNamespace(included=lambda name: [run] if name == "f1" else [], read=lambda *_: frame)
+    table = field.sensor_summary(dataset).set_index(["device_id", "field"])
+    assert list(table.columns) == ["matrix", "n", "mean", "min", "max", "faults"]
+    assert table.loc[("n1", "soil_moisture"), "faults"] == 0
+    assert table.loc[("n1", "soil_moisture"), "n"] == 2
+    assert table.loc[("n1", "soil_temp_c"), "faults"] == 2
+    assert table.loc[("n1", "soil_temp_c"), "n"] == 0
+    assert math.isnan(table.loc[("n1", "soil_temp_c"), "mean"])
+    assert ("n1", "lux") not in table.index
+
+
+def test_sensor_table_reads_runs_from_before_the_fault_column():
+    frame = pd.DataFrame({"run_id": ["r"], "device_id": ["n1"], "ts": [10.0], "soil_moisture": [30.0]})
+    run = SimpleNamespace(matrix="field-f1", window_start=0.0, window_end=100.0)
+    dataset = SimpleNamespace(included=lambda name: [run] if name == "f1" else [], read=lambda *_: frame)
+    assert field.sensor_summary(dataset)["faults"].tolist() == [0]
+
+
+def test_fake_field_readings_name_a_fault_and_leave_its_value_empty():
+    rows = make_fake_data.field_readings("r", 0.0, 900.0, np.random.default_rng(1), {})
+    columns = make_fake_data.FIELD_READING_COLUMNS
+    faulted = [dict(zip(columns, row)) for row in rows if row[columns.index("sensor_faults")]]
+    assert {row["device_id"] for row in faulted} == {"n1", "n2"}
+    for row in faulted:
+        assert row["sensor_faults"] == make_fake_data.FIELD_FAULT_FIELD[row["device_id"]]
+        assert row[row["sensor_faults"]] == ""
 
 
 def test_partly_empty_column_is_not_averaged_as_zero():

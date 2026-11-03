@@ -52,6 +52,7 @@ This table is the single definition of names not fixed elsewhere. Use them uncha
 | MQTT client ids | `monitor-fog`, `monitor-cloud`, `monitor-hub`, `orchestrator-fog`, `orchestrator-cloud`, `decision-<NODE_ID>`, `gateway-<NODE_ID>`, `gateway-<NODE_ID>-up`, `vsensors-<EDGE_ID>`, `orchestrator-hub`, `nodewatch-<NODE_ID>`, `fieldfog-fault-<pid>-<state>` |
 | Device ids | Virtual: `vs-<EDGE_ID>-<nnnn>`; field: `n1`, `n2` |
 | Reading `msg_id` | Virtual: `<RUN_ID>.<device_id>.<seq>` |
+| Reading status field | `sensor_faults`: optional array in `sensor.json`, see `docs/message-contract.md` |
 | Metrics ports | decision 9108, vsensors 9109, gateway 9110, cAdvisor 9111, node_exporter 9100, mosquitto-exporter 9234, nodewatch 9112 |
 | Queue metrics | `sf_queue_length`, `sf_dropped_messages_total`, `sf_drain_seconds` (gauge, last completed drain), `sf_store_enabled`, `sf_lost_messages_total`, `sf_drains_total` |
 | Gateway metric | `gw_info{placement,publisher}` |

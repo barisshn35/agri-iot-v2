@@ -120,14 +120,29 @@ size_t encodeSensor(char* out, size_t capacity, const char* deviceId, Mode mode,
     writer.add("{\"device_id\":\"%s\",\"arch\":\"%s\",\"ts\":", deviceId, modeName(mode));
     writer.timestamp(epochMs);
     int written = 0;
+    bool failed[FIELD_COUNT];
+    int failedCount = 0;
     for (int i = 0; i < FIELD_COUNT; ++i) {
         Field field = static_cast<Field>(i);
-        if (reading.has(field) && fieldInRange(reading, field)) {
+        bool valid = reading.has(field) && fieldInRange(reading, field);
+        failed[i] = !valid && (reading.has(field) || reading.hasFault(field));
+        if (failed[i]) ++failedCount;
+        if (valid) {
             writer.add(",\"%s\":%.2f", fieldSpec(field).name, reading.get(field));
             ++written;
         }
     }
     if (written == 0) return 0;
+    if (failedCount > 0) {
+        writer.add(",\"sensor_faults\":[");
+        const char* separator = "";
+        for (int i = 0; i < FIELD_COUNT; ++i) {
+            if (!failed[i]) continue;
+            writer.add("%s\"%s\"", separator, fieldSpec(static_cast<Field>(i)).name);
+            separator = ",";
+        }
+        writer.add("]");
+    }
     writer.add(",\"source\":\"%s\",\"msg_id\":\"%s\"}", SOURCE_ESP32, msgId);
     return writer.finish();
 }

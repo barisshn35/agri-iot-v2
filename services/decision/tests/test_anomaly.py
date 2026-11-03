@@ -24,6 +24,12 @@ def test_feature_row():
     assert feature_row(40.0, 20.0, 60.0, 39.0) == [40.0, 20.0, 60.0, 1.0]
 
 
+def test_feature_row_with_soil_temperature():
+    assert feature_row(40.0, None, None, 39.0, 18.0) == [40.0, 18.0, 1.0]
+    assert feature_row(None, None, None, None, 18.0) == [18.0]
+    assert feature_row(40.0, 20.0, 60.0, 39.0, None) == [40.0, 20.0, 60.0, 1.0]
+
+
 def test_first_training_after_60_samples_and_no_score_before():
     detector = AnomalyDetector()
     results = feed(detector, 60)
@@ -87,6 +93,43 @@ def test_all_three_fields_give_the_same_scores_as_the_four_column_model():
     assert [result.score for result in results[60:]] == pytest.approx(list(expected), abs=0)
 
 
+def test_n1_model_uses_soil_its_change_and_soil_temperature():
+    rng = random.Random(9)
+    readings = [(40 + rng.gauss(0, 0.3), 18 + rng.gauss(0, 0.1)) for _ in range(70)]
+    rows, previous = [], None
+    for soil, soil_temp in readings:
+        rows.append([soil, soil_temp, 0.0 if previous is None else soil - previous])
+        previous = soil
+    model = IsolationForest(n_estimators=100, contamination=0.02, random_state=42).fit(np.asarray(rows[:60], dtype=float))
+    expected = model.decision_function(np.asarray(rows[60:], dtype=float))
+    detector = AnomalyDetector()
+    results = [detector.score("n1", soil, None, None, soil_temp) for soil, soil_temp in readings]
+    assert results[:60] == [None] * 60
+    assert detector.devices["n1"].model.n_features_in_ == 3
+    assert [result.score for result in results[60:]] == pytest.approx(list(expected), abs=0)
+
+
+def test_soil_temperature_outlier_lowers_the_score():
+    detector = AnomalyDetector()
+    rng = random.Random(4)
+    for _ in range(120):
+        detector.score("n1", 40 + rng.gauss(0, 0.3), None, None, 18 + rng.gauss(0, 0.1))
+    window = detector.devices["n1"]
+    soil = window.previous_soil
+    normal, outlier = window.model.decision_function(np.asarray([[soil, 18.0, 0.0], [soil, 45.0, 0.0]]))
+    assert outlier < normal - 0.1
+
+
+def test_failed_soil_temperature_starts_a_new_window():
+    detector = AnomalyDetector()
+    for _ in range(70):
+        detector.score("n1", 40.0, None, None, 18.0)
+    assert detector.devices["n1"].model.n_features_in_ == 3
+    assert detector.score("n1", 40.0, None, None, None) is None
+    window = detector.devices["n1"]
+    assert window.model is None and window.fields == (True, False, False, False)
+
+
 def test_feature_row_holds_only_what_was_sent():
     assert feature_row(40.0, None, None, 39.0) == [40.0, 1.0]
     assert feature_row(40.0, None, None, None) == [40.0, 0.0]
@@ -128,7 +171,7 @@ def test_field_set_change_starts_a_new_window_without_a_crash():
     assert detector.devices["d"].model is not None
     assert detector.score("d", 40.0, None, None) is None
     window = detector.devices["d"]
-    assert window.model is None and window.fields == (True, False, False)
+    assert window.model is None and window.fields == (True, False, False, False)
     assert list(window.rows) == [[40.0, 0.0]]
     for _ in range(59):
         assert detector.score("d", 40.0, None, None) is None

@@ -28,7 +28,7 @@ FIELD_DEVICES = ("n1", "n2")
 FIELD_POWER_DEVICE = "n1"
 
 SENSOR_FIELDS = ("device_id", "arch", "ts", "soil_moisture", "temp_c", "humidity", "source",
-                 "soil_moisture_30", "soil_temp_c", "pressure_hpa", "lux", "rain")
+                 "soil_moisture_30", "soil_temp_c", "pressure_hpa", "lux", "rain", "sensor_faults")
 _ID_COLUMNS = {("sensor_readings", "device_id"), ("power_readings", "device_id"), ("node_status", "node")}
 
 

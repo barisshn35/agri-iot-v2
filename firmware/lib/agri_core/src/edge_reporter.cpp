@@ -27,6 +27,7 @@ void EdgeReporter::resetWindow(uint64_t nowUs) {
     for (int i = 0; i < FIELD_COUNT; ++i) {
         sums_[i] = 0.0;
         counts_[i] = 0;
+        faults_[i] = false;
     }
 }
 
@@ -49,6 +50,7 @@ Reading EdgeReporter::windowMean() const {
     Reading mean;
     for (int i = 0; i < FIELD_COUNT; ++i) {
         if (counts_[i] > 0) mean.set(static_cast<Field>(i), sums_[i] / counts_[i]);
+        else if (faults_[i]) mean.markFault(static_cast<Field>(i));
     }
     return mean;
 }
@@ -64,6 +66,7 @@ Report EdgeReporter::feed(const Reading& reading, uint64_t nowUs, bool force) {
             sums_[i] += reading.values[i];
             ++counts_[i];
         }
+        if (reading.faults[i]) faults_[i] = true;
     }
     if (force || changedEnough(reading)) {
         report.send = true;

@@ -172,6 +172,8 @@
     "buffer_label": "Buffer length",
     "hub_mode": "Mode",
     "fault_events": "fault.sh events",
+    "sensor_fault": "Sensor fault",
+    "failed_sensors": "Failed sensors",
     "no_fault_events": "No fault events.",
     "pump": "Pump",
     "flow_confirmed": "Flow confirmed at",

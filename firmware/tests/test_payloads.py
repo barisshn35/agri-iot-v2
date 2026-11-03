@@ -8,6 +8,7 @@ from agri_common import schema
 PAYLOADS = Path(__file__).resolve().parent / "payloads"
 KINDS = {
     "sensor_field": "sensor",
+    "sensor_field_fault": "sensor",
     "sensor_climate": "sensor",
     "actuator_open": "actuator",
     "actuator_safety_close": "actuator",
@@ -51,6 +52,13 @@ def test_field_payload_has_no_air_values():
     message = json.loads((PAYLOADS / "sensor_field.json").read_text())
     assert not {"temp_c", "humidity"} & set(message)
     assert {"soil_moisture", "soil_moisture_30", "soil_temp_c"} <= set(message)
+
+
+def test_failed_field_is_named_and_has_no_value():
+    message = json.loads((PAYLOADS / "sensor_field_fault.json").read_text())
+    assert message["sensor_faults"] == ["soil_temp_c"]
+    assert "soil_temp_c" not in message
+    assert {"soil_moisture", "soil_moisture_30"} <= set(message)
 
 
 def test_climate_payload_has_no_soil_values():

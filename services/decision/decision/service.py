@@ -224,7 +224,7 @@ class DecisionService:
                 log.exception("anomaly scoring failed")
 
     def _score(self, reading: dict[str, Any]) -> None:
-        result = self.detector.score(reading["device_id"], reading.get("soil_moisture"), reading.get("temp_c"), reading.get("humidity"))
+        result = self.detector.score(reading["device_id"], reading.get("soil_moisture"), reading.get("temp_c"), reading.get("humidity"), reading.get("soil_temp_c"))
         if result is None:
             self.metrics.messages.labels("anomaly", "no_model").inc()
             return

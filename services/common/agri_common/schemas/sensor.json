@@ -53,6 +53,176 @@
       ]
     }
   ],
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "sensor_faults"
+        ],
+        "properties": {
+          "sensor_faults": {
+            "contains": {
+              "const": "soil_moisture"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "soil_moisture"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "sensor_faults"
+        ],
+        "properties": {
+          "sensor_faults": {
+            "contains": {
+              "const": "temp_c"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "temp_c"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "sensor_faults"
+        ],
+        "properties": {
+          "sensor_faults": {
+            "contains": {
+              "const": "humidity"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "humidity"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "sensor_faults"
+        ],
+        "properties": {
+          "sensor_faults": {
+            "contains": {
+              "const": "soil_moisture_30"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "soil_moisture_30"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "sensor_faults"
+        ],
+        "properties": {
+          "sensor_faults": {
+            "contains": {
+              "const": "soil_temp_c"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "soil_temp_c"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "sensor_faults"
+        ],
+        "properties": {
+          "sensor_faults": {
+            "contains": {
+              "const": "pressure_hpa"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "pressure_hpa"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "sensor_faults"
+        ],
+        "properties": {
+          "sensor_faults": {
+            "contains": {
+              "const": "lux"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "lux"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "sensor_faults"
+        ],
+        "properties": {
+          "sensor_faults": {
+            "contains": {
+              "const": "rain"
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "rain"
+          ]
+        }
+      }
+    }
+  ],
   "properties": {
     "device_id": {
       "type": "string",
@@ -121,6 +291,24 @@
       "type": "number",
       "minimum": 0,
       "maximum": 100
+    },
+    "sensor_faults": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "soil_moisture",
+          "temp_c",
+          "humidity",
+          "soil_moisture_30",
+          "soil_temp_c",
+          "pressure_hpa",
+          "lux",
+          "rain"
+        ]
+      }
     }
   }
 }

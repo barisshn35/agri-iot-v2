@@ -115,6 +115,24 @@ def test_absent_sensor_fields_are_stored_as_null(app):
     assert (stored["n2"]["soil_moisture"], stored["n2"]["temp_c"], stored["n2"]["humidity"]) == (None, 19.0, 60.0)
 
 
+def test_sensor_faults_are_stored_and_absent_ones_stay_null(app):
+    failed = {"device_id": "n1", "arch": "fog", "ts": NOW - 9, "soil_moisture": 38.0, "sensor_faults": ["soil_moisture_30", "soil_temp_c"], "source": "esp32", "msg_id": "n1.1.1.1"}
+    healthy = {"device_id": "n2", "arch": "fog", "ts": NOW - 9, "temp_c": 19.0, "source": "esp32", "msg_id": "n2.1.1.1"}
+    assert feed(app, "sensor", failed) == "ok"
+    assert feed(app, "sensor", healthy) == "ok"
+    stored = {row["device_id"]: row for row in rows(app, "sensor_readings")}
+    assert stored["n1"]["sensor_faults"] == "soil_moisture_30;soil_temp_c"
+    assert stored["n1"]["soil_temp_c"] is None
+    assert stored["n2"]["sensor_faults"] is None
+
+
+def test_reading_with_an_unknown_or_valued_fault_is_rejected_and_not_stored(app):
+    base = {"device_id": "n1", "arch": "fog", "ts": NOW - 9, "soil_moisture": 38.0, "source": "esp32", "msg_id": "n1.1.1.1"}
+    assert feed(app, "sensor", {**base, "sensor_faults": ["battery"]}) != "ok"
+    assert feed(app, "sensor", {**base, "sensor_faults": ["soil_moisture"]}) != "ok"
+    assert rows(app, "sensor_readings") == []
+
+
 def test_reading_without_a_measurement_is_rejected_and_not_stored(app):
     message = {"device_id": "n1", "arch": "fog", "ts": NOW - 9, "source": "esp32", "msg_id": "n1.1.1.1"}
     assert handle(app, "agri/sensors/n1", message) == "missing_field"
@@ -141,6 +159,26 @@ def test_database_with_required_columns_is_migrated(tmp_path):
     indexes = {r["name"] for r in db.query("SELECT name FROM sqlite_master WHERE type = 'index'")}
     assert {"ix_sensor_device_ts", "ix_sensor_ts"} <= indexes
     assert not db.query("SELECT name FROM sqlite_master WHERE name = 'sensor_readings_required'")
+    assert [dict(row)["sensor_faults"] for row in db.query("SELECT * FROM sensor_readings ORDER BY ts")] == [None, None]
+    faulted = {**row, "msg_id": "o", "ts": 7.0, "sensor_faults": ["lux"]}
+    assert db.insert("sensor", faulted, "fog") is True
+    assert db.query("SELECT sensor_faults FROM sensor_readings WHERE msg_id = 'o'")[0]["sensor_faults"] == "lux"
+
+
+def test_database_without_the_fault_column_gets_it(tmp_path):
+    path = tmp_path / "before.db"
+    old = sqlite3.connect(path)
+    old.executescript(
+        "CREATE TABLE sensor_readings (msg_id TEXT NOT NULL, device_id TEXT NOT NULL, arch TEXT NOT NULL, ts REAL NOT NULL,"
+        " soil_moisture REAL, temp_c REAL, humidity REAL, source TEXT NOT NULL, soil_moisture_30 REAL,"
+        " soil_temp_c REAL, pressure_hpa REAL, lux REAL, rain REAL, broker TEXT NOT NULL, UNIQUE (device_id, msg_id));"
+        "INSERT INTO sensor_readings VALUES ('m', 'n1', 'fog', 5.0, 40.0, NULL, NULL, 'esp32', NULL, NULL, NULL, NULL, NULL, 'fog');"
+    )
+    old.close()
+    db = Database(path)
+    db = Database(path)
+    stored = [dict(row) for row in db.query("SELECT * FROM sensor_readings")]
+    assert [(row["soil_moisture"], row["sensor_faults"]) for row in stored] == [(40.0, None)]
 
 
 def test_power_arch_and_tls_are_stored(app):
