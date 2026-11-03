@@ -126,10 +126,44 @@ Rules are in `monitor/prometheus/rules/agri.yml`. There is no Alertmanager. The 
 - `decision`, `gateway` and `vsensors` targets are normally down on VMs where the placement does not run them, and `cadvisor` outside the `metrics` profile. A separate `info` alert keeps them from reading as faults.
 - The exporters start with the `metrics` profile, so `BrokerDown` also fires when that profile is off.
 - The sfqueue has no WAN metric. `sf_link_up` is 1 when the broker link of that service is up, which is what the queue depends on.
-- `agri_run_phase{phase}` and `agri_run_results_total` are written by the orchestrator through the textfile collector. `nodewatch_node_up{target}` comes with M7.
+- `agri_run_phase{phase}` and `agri_run_results_total` are written by the orchestrator through the textfile collector. `nodewatch_node_up{target}` comes from `services/nodewatch`.
 
 `promtool test rules` runs `monitor/prometheus/tests/agri_test.yml`. In CI `REQUIRE_PROMTOOL=1` makes its absence a failure; elsewhere the test is skipped with the reason.
 
 ## Field access
 
-Addendum section 7 is not built yet. The panel side is ready: set `HUB_MQTT_*` when the hub path exists, and the hub connection follows the same closing rule. Without it, data that stays on the hub in `edge` and `fog` mode does not reach the panel.
+The hub joins the WireGuard of the access VM as a client. The panel and Prometheus on Monitoring reach it through the tunnel.
+
+```
+Monitoring 10.20.0.10 -> static route 10.30.0.0/24 via 10.20.0.5 -> access VM, ufw route allow -> wg0 -> hub 10.30.0.2
+```
+
+| Layer | Rule | Where |
+|---|---|---|
+| Hub client | `AllowedIPs` only 10.30.0.0/24 and 10.20.0.0/24, keepalive on, default route not in the tunnel. The hub MQTT uplink uses the public NSX address, outside the tunnel | `infra/access/hub.conf.example` |
+| Monitoring | Persistent route 10.30.0.0/24 via 10.20.0.5 | `infra/netplan/templates/_mgmt.tmpl`, from `add_routes` in the inventory code |
+| Access VM | Forwards from Monitoring to the hub VPN address only: 1883, 9100, 9108, 9110, 9111, 9112, 9234. Everything else stays `deny routed`, including other VPN clients and SSH | `infra/access/forward-hub.sh` |
+| Source address | `setup-access.sh` masquerades only `-s 10.30.0.0/24 -o <mgmt>`. Monitoring to hub leaves through `wg0`, so no rule rewrites it, and replies follow conntrack. `forward-hub.sh` refuses to run when a NAT rule leaves through `wg0` | `infra/access/wg0.conf.example` |
+| Hub ufw | Those ports only from the Monitoring address on `wg0` | `infra/firewall-role.sh hub` |
+| Hub Docker | Published ports bypass ufw. DOCKER-USER drops the VPN-address ports unless they come in on `wg0` from Monitoring, and 1883, 8883 on the field address unless they come from the field network. Rules match the address before DNAT, because 1883 exists on both | `infra/firewall-role.sh hub` |
+| Hub broker | Host port 1883 on the VPN address is container listener 1884, with its own password and ACL files: only user `monitor`, read only | `broker/hub/mosquitto.conf` |
+| Prometheus | Targets `10.30.0.2:<port>`, labels `vm="hub"`, `role="hub"`, from `field_hub` in `infra/inventory.yml` | `infra/prometheus/targets/` |
+
+Panel settings: `HUB_MQTT_HOST=10.30.0.2`, `HUB_MQTT_PORT=1883`, `HUB_MQTT_USER=monitor`, `HUB_MQTT_PASSWORD`, `HUB_MQTT_TLS=off`.
+
+The hub is off most of the time, so `TargetDown` fires for its `node`, `mosquitto-exporter` and `nodewatch` targets while it is off. To silence them, set `field_hub.vpn_ip` to null and run `infra/prometheus/gen-targets.sh`. The virtual orchestrator ignores series with `vm="hub"`.
+
+### Non-interference in field runs
+
+The field orchestrator runs on the hub, because SSH to the hub is open only from its uplink and the access VM forwards no SSH. The panel reads `current.json` on Monitoring, so a state file on the hub would leave the panel connected.
+
+| Step | How |
+|---|---|
+| Closing | The orchestrator writes `current.json` to `paths.monitoring_state_dir` on Monitoring over SSH through the tunnel, atomically, at every phase change. Hub-to-Monitoring SSH arrives with the source address of the access VM, which the firewall allows. Any phase other than `idle` closes every panel broker connection, the hub one included |
+| Check | Before warm-up ends it runs `curl` on Monitoring against `127.0.0.1:8081/api/internal/broker-state`, since that listener is not reachable from the hub. `hub` must be in the answer and false. Any open connection, an unreachable panel or an answer without `hub` makes the run `invalid`. An empty `panel_internal_url` records `skipped` |
+| No live file | `live.json` is not written, and `updated_at` changes only at a phase change, so a long phase shows as stale on the live page. Stale keeps the connections closed |
+| Other campaign | A field campaign refuses to start when `current.json` shows a run that is not in its plan, because the two would overwrite the state file |
+
+If the tunnel is down when a run starts, the state write fails with a warning and the check then finds the panel unreachable, so the run is `invalid`.
+
+The rule covers F2 as well as F1: the panel closes on any phase that is not `idle`.

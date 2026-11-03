@@ -15,7 +15,7 @@ All scripts run with `bash <script>`, take `--dry-run` and return 2 on bad argum
 | `edge-new.sh <k>` | Files of Edge VM `edge<k>` |
 | `quota.sh` | Org VDC quota for N Edge VMs |
 | `prometheus/gen-targets.sh` | Writes `prometheus/targets/<job>.json` |
-| `access/` | WireGuard |
+| `access/` | WireGuard. `hub.conf.example` is the field hub client, `forward-hub.sh` the forwarding from Monitoring to the hub, see `docs/field-system.md` |
 
 ## Order of work
 

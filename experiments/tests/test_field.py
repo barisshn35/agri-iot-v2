@@ -1,0 +1,1020 @@
+from __future__ import annotations
+
+import ast
+import base64
+import csv
+import gzip
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from agri_common import schema
+from agri_common.testing import FakeBroker
+from agri_exp import cli, field_cli, prom
+from agri_exp.capture import BrokerCapture
+from agri_exp.field_collect import ACTUATOR_COLUMNS, EDGE_SUMMARY_S, EVENT_COLUMNS, FAULT_COLUMNS, FIELD_TOPICS, POWER_COLUMNS, READING_COLUMNS, READING_INTERVAL_S, TRAFFIC_COLUMNS, WAN_COUNTER_COLUMNS, expected_readings, fault_events, id_parts, parse_fault_stdout, read_field_messages
+from agri_exp.field_env import HUB, build_field_env
+from agri_exp.field_matrix import build_field_matrix, is_field_matrix, load_field_matrix
+from agri_exp.field_orchestrator import FIELD_PHASES, FieldExecutor, FieldOrchestrator
+from agri_exp.matrix import RE_RUN_ID, MatrixError
+from agri_exp.orchestrator import CampaignAbort, Clock
+from agri_exp.remote import CommandError, Result
+from conftest import CHRONY_OK, REPO
+
+EXPERIMENTS = Path(__file__).resolve().parents[1]
+MATRICES = EXPERIMENTS / "matrices"
+CLEAR = {"connected": False, "brokers": {"fog": False, "cloud": False, "hub": False}}
+START = 1_790_000_000.0
+TICK_S = 10.0
+
+
+def env_data(tmp_path, **changes):
+    data = {
+        "inventory": str(REPO / "infra" / "inventory.yml"),
+        "wifi_if": "wlan0",
+        "panel_internal_url": "http://127.0.0.1:8081/api/internal/broker-state",
+        "brokers": {"hub": {"user": "orchestrator"}, "cloud": {"user": "orchestrator"}},
+    }
+    data.update(changes)
+    return data
+
+
+def matrix_of(**factors):
+    chosen = {"arch": ["fog"], "tls": [False]}
+    chosen.update(factors)
+    return build_field_matrix(
+        {
+            "name": "unit",
+            "target": "field",
+            "seed": 3,
+            "defaults": {"timing": {"warmup_s": 30, "measure_s": 100, "outage_at_s": 30, "recovery_s": 40, "drain_s": 10, "cooldown_s": 5, "overhead_s": 10}},
+            "experiments": [{"name": "unit", "factors": chosen}],
+        }
+    )
+
+
+class FieldClock(Clock):
+    def __init__(self, bed):
+        self.current = START
+        self.bed = bed
+
+    def now(self):
+        return self.current
+
+    def sleep(self, seconds):
+        remaining = seconds
+        while remaining > 0:
+            step = min(TICK_S, remaining)
+            self.current += step
+            remaining -= step
+            self.bed.tick()
+
+
+class FaultHandle:
+    def __init__(self, bed, kind, seconds):
+        self.bed = bed
+        self.kind = kind
+        self.seconds = seconds
+
+    def wait(self, timeout_s):
+        bed = self.bed
+        down = bed.clock.now()
+        bed.fault_active = self.kind
+        bed.clock.sleep(self.seconds)
+        bed.fault_active = None
+        if bed.fault_result is not None:
+            return bed.fault_result
+        return Result(0, f"fault={self.kind} state=down ts={down:.3f}\nfault={self.kind} state=up ts={down + self.seconds + 0.25:.3f}\n", "")
+
+
+class Bed:
+    dry_run = False
+
+    def __init__(self, brokers):
+        self.brokers = brokers
+        self.clock = FieldClock(self)
+        self.log = []
+        self.states = []
+        self.panel = [CLEAR]
+        self.arch = None
+        self.flashed_arch = None
+        self.flashed_tls = None
+        self.up = False
+        self.fault_active = None
+        self.fault_result = None
+        self.seq = 0
+        self.fail_on = {}
+        self.state_rc = 0
+        self.wifi = 1000
+        self.wan_row = True
+        self.emit_rule = True
+
+    def texts(self):
+        return [command.shell() for command in self.log]
+
+    def on_cloud(self):
+        return self.flashed_arch == "cloud"
+
+    def tick(self):
+        if not self.up or self.fault_active == "hub":
+            return
+        now = round(self.clock.now(), 3)
+        upward = self.brokers["10.20.0.11"] if self.on_cloud() else self.brokers["127.0.0.1"]
+        hub = self.brokers["127.0.0.1"]
+        arch = self.flashed_arch
+        self.seq += 1
+        reading_id = f"n1.7.{int(now)}.{self.seq}"
+        upward.inject(
+            "agri/sensors/n1",
+            {"device_id": "n1", "arch": arch, "ts": now, "soil_moisture": 25.0, "temp_c": 18.0, "humidity": 0.0, "source": "esp32", "msg_id": reading_id, "soil_moisture_30": 30.0},
+        )
+        self.seq += 1
+        upward.inject("agri/power/n1", {"device_id": "n1", "ts": now, "arch": arch, "tls": self.flashed_tls, "current_ma": 80.0, "voltage_v": 5.0, "power_mw": 400.0, "msg_id": f"n1.7.{int(now)}.{self.seq}.p"})
+        if self.fault_active != "node":
+            upward.inject("agri/sensors/n2", {"device_id": "n2", "arch": arch, "ts": now, "soil_moisture": 100.0, "temp_c": 20.0, "humidity": 55.0, "source": "esp32", "msg_id": f"n2.3.{int(now)}.{self.seq}", "lux": 900.0})
+            upward.inject("agri/status/n2", {"node": "n2", "ts": now, "wan_state": "up", "queue_len": 0, "uptime_s": 9.0, "buffer_len": 0, "wifi_rssi": -60.0})
+        upward.inject("agri/status/n1", {"node": "n1", "ts": now, "wan_state": "up", "queue_len": 0, "uptime_s": 9.0, "buffer_len": 0, "wifi_rssi": -55.0})
+        if self.emit_rule and self.seq % 4 == 2:
+            upward.inject("agri/actuator/n1", {"device_id": "n1", "arch": arch, "ts": round(now + 0.5, 3), "action": "open", "reason": "threshold", "decision_ms": 1.5, "msg_id": reading_id})
+            if arch != "edge":
+                upward.inject(f"agri/results/{arch}", {"msg_id": reading_id, "arch": arch, "profile": "clear", "devices": 1, "t_sensor": now, "t_decision": round(now + 0.2, 3), "t_actuator": round(now + 0.5, 3)})
+        if self.fault_active == "node":
+            hub.inject("agri/status/nodewatch", {"node": "nodewatch", "ts": now, "wan_state": "up", "queue_len": 0, "event": "node_lost", "target": "n2"})
+
+    def _answer(self, command):
+        text = command.shell()
+        for fragment, result in self.fail_on.items():
+            if fragment in text:
+                return result
+        argv = command.argv
+        if argv[0] == "sh" and "base64" in argv[2]:
+            if self.state_rc:
+                return Result(self.state_rc, "", "tunnel down")
+            self.states.append(json.loads(base64.b64decode(argv[4])))
+            return Result(0)
+        if argv[0] == "curl":
+            answer = self.panel.pop(0) if len(self.panel) > 1 else self.panel[0]
+            return answer if isinstance(answer, Result) else Result(0, json.dumps(answer))
+        if "switch-mode.sh" in text:
+            self.arch = argv[2]
+            if "--no-up" not in argv:
+                self.up = True
+            return Result(0)
+        if "switch-placement.sh" in text:
+            return Result(0)
+        if "compose.sh" in text:
+            self.up = False
+            return Result(0)
+        if "wan-counter.sh" in text:
+            if "stop" in argv and self.wan_row:
+                row = f"{argv[2]},1.0,2.0,203.0.113.10,8883,5000,700,50,40,120,9000"
+                return Result(0, ",".join(WAN_COUNTER_COLUMNS) + "\n" + row + "\n")
+            return Result(0 if "start" in argv else 1)
+        if argv[0] == "cat":
+            self.wifi += 500
+            return Result(0, f"{self.wifi}\n{self.wifi * 2}\n")
+        if argv[0] == "chronyc":
+            return Result(0, CHRONY_OK)
+        if argv[0] == "git":
+            return Result(0, "0123456789012345678901234567890123456789 2026-11-01T00:00:00+00:00\n")
+        if argv[0] == "docker":
+            return Result(0, "agri-hub-mosquitto-1 eclipse-mosquitto:2.0\n")
+        if argv[0] == "pkill":
+            return Result(0)
+        raise AssertionError(f"unexpected command: {text}")
+
+    def run(self, command):
+        self.log.append(command)
+        result = self._answer(command)
+        if command.check and result.rc != 0:
+            raise CommandError(command, result)
+        return result
+
+    def start(self, command):
+        self.log.append(command)
+        return FaultHandle(self, command.argv[1], int(command.argv[2]))
+
+
+class Rig:
+    def __init__(self, tmp_path, **env_changes):
+        self.env = build_field_env(env_data(tmp_path, **env_changes), EXPERIMENTS)
+        self.brokers = {broker.host: FakeBroker(name) for name, broker in self.env.brokers.items()}
+        self.bed = Bed(self.brokers)
+        self.prompts = []
+        self.output = []
+        self.campaign_dir = tmp_path / "campaign"
+        self.unreachable = set()
+
+    def client_factory(self, settings):
+        return self.brokers[settings.host].client(settings.client_id, settings.clean_session, connected=settings.host not in self.unreachable)
+
+    def operator(self, text):
+        self.prompts.append(text)
+        self.bed.flashed_arch = self.flash_arch or self.bed.flashed_arch
+        self.bed.flashed_tls = self.flash_tls if self.flash_tls is not None else self.bed.flashed_tls
+        return ""
+
+    flash_arch = None
+    flash_tls = None
+
+    def orchestrator(self, matrix, state=None):
+        capture = BrokerCapture(self.env, client_factory=self.client_factory, clock=self.bed.clock.now, connect_wait_s=0, log=self.output.append)
+        return FieldOrchestrator(self.env, matrix, self.bed, capture, campaign_dir=self.campaign_dir, state=state, clock=self.bed.clock, out=self.output.append, operator=self.operator)
+
+    def run_single(self, matrix, flash=None):
+        condition = matrix.conditions[0]
+        self.flash_arch, self.flash_tls = flash if flash else (condition.arch, condition.tls)
+        status = self.orchestrator(matrix).run_one(condition, 1)
+        run_dir = self.campaign_dir / condition.run_id
+        return status, run_dir, json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def rig(tmp_path):
+    return Rig(tmp_path)
+
+
+def rows(path):
+    with path.open(encoding="utf-8", newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+def test_f1_counts_hold():
+    matrix = load_field_matrix(MATRICES / "field-f1.yml")
+    assert len(matrix.conditions) == 18
+    assert matrix.condition_count() == 6
+    assert {(c.arch, c.tls) for c in matrix.conditions} == {(arch, tls) for arch in ("edge", "fog", "cloud") for tls in (False, True)}
+    assert {c.rep for c in matrix.conditions} == {0, 1, 2}
+    assert all(c.window_s() == 900 and not c.has_fault for c in matrix.conditions)
+
+
+def test_f2_counts_hold():
+    matrix = load_field_matrix(MATRICES / "field-f2.yml")
+    assert len(matrix.conditions) == 36
+    assert matrix.condition_count() == 12
+    short = {(c.arch, c.fault) for c in matrix.conditions if c.fault_s == 120}
+    assert short == {(arch, fault) for arch in ("edge", "fog", "cloud") for fault in ("wan", "hub", "node")}
+    assert {(c.arch, c.fault) for c in matrix.conditions if c.fault_s == 600} == {(arch, "wan") for arch in ("edge", "fog", "cloud")}
+    assert {c.fault_s for c in matrix.conditions} == {120, 600}
+    assert {c.rep for c in matrix.conditions} == {0, 1, 2}
+
+
+@pytest.mark.parametrize("name", ["field-f1.yml", "field-f2.yml"])
+def test_run_ids_and_seeds(name):
+    matrix = load_field_matrix(MATRICES / name)
+    for condition in matrix.conditions:
+        assert RE_RUN_ID.fullmatch(condition.run_id), condition.run_id
+    assert len({c.seed for c in matrix.conditions}) == len(matrix.conditions)
+
+
+def test_plan_spreads_repetitions_into_rounds():
+    plan = load_field_matrix(MATRICES / "field-f1.yml").plan()
+    reps = [c.rep for c in plan]
+    assert reps == sorted(reps)
+    rounds = [[c.base_key for c in plan if c.rep == rep] for rep in (0, 1, 2)]
+    assert set(rounds[0]) == set(rounds[1]) == set(rounds[2])
+    assert rounds[0] != rounds[1]
+
+
+def test_field_matrices_are_independent_of_the_virtual_campaign():
+    assert is_field_matrix(MATRICES / "field-f1.yml")
+    assert is_field_matrix(MATRICES / "field-f2.yml")
+    assert not is_field_matrix(MATRICES / "full.yml")
+    assert not is_field_matrix(MATRICES / "pilot.yml")
+    assert not is_field_matrix(MATRICES / "missing.yml")
+    for name in ("field-f1.yml", "field-f2.yml"):
+        assert yaml.safe_load((MATRICES / name).read_text(encoding="utf-8"))["name"] not in ("full", "pilot")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"target": "virtual"},
+        {"bogus": 1},
+        {"experiments": []},
+        {"experiments": [{"name": "a", "factors": {"arch": ["fog"]}}]},
+        {"experiments": [{"name": "a", "factors": {"arch": ["moon"], "tls": [True]}}]},
+        {"experiments": [{"name": "a", "factors": {"arch": ["fog"], "tls": ["yes"]}}]},
+        {"experiments": [{"name": "a", "factors": {"arch": ["fog"], "tls": [True], "fault": ["wan"]}}]},
+        {"experiments": [{"name": "a", "factors": {"arch": ["fog"], "tls": [True], "fault": ["moon"], "fault_s": [10]}}]},
+        {"experiments": [{"name": "a", "factors": {"arch": ["fog"], "tls": [True], "fault": ["wan"], "fault_s": [0]}}]},
+        {"experiments": [{"name": "a", "factors": {"arch": ["fog", "fog"], "tls": [True]}}]},
+        {"experiments": [{"name": "a", "factors": {"arch": ["fog"], "tls": [True], "profile": ["good"]}}]},
+    ],
+)
+def test_bad_matrices_are_refused(change):
+    data = {"name": "m", "target": "field", "experiments": [{"name": "a", "factors": {"arch": ["fog"], "tls": [True]}}]}
+    data.update(change)
+    with pytest.raises(MatrixError):
+        build_field_matrix(data)
+
+
+def test_env_needs_the_wifi_interface(tmp_path):
+    with pytest.raises(ValueError):
+        build_field_env(env_data(tmp_path, wifi_if=""), EXPERIMENTS)
+
+
+def test_cloud_capture_goes_through_the_tunnel_not_the_public_address(rig):
+    assert rig.env.brokers["cloud"].host == "10.20.0.11"
+    assert rig.env.brokers["cloud"].tls is True
+    assert rig.env.brokers["hub"].host == "127.0.0.1"
+    assert rig.env.brokers["hub"].settings().client_id == "orchestrator-hub"
+
+
+def test_executor_runs_hub_commands_locally_and_the_rest_over_ssh(rig):
+    executor = FieldExecutor(rig.env)
+    from agri_exp.remote import RemoteCmd
+
+    assert executor.argv(RemoteCmd(HUB, ("ls",), "x"))[:2] == ["sh", "-c"]
+    remote = executor.argv(RemoteCmd("cloud", ("ls",), "x"))
+    assert remote[0] == "ssh" and any("10.20.0.11" in part for part in remote)
+    assert any("10.20.0.10" in part for part in executor.argv(RemoteCmd("monitoring", ("ls",), "x")))
+
+
+def test_phases_are_in_order(rig):
+    status, _, meta = rig.run_single(matrix_of(fault=["wan"], fault_s=[60]))
+    assert status == "ok", meta
+    seen = [phase for phase in meta["phases"] if phase != "finished"]
+    assert seen == list(FIELD_PHASES)
+
+
+F1_FILES = {"meta.json", "power.csv", "results.csv", "traffic.csv", "readings.csv", "mqtt_hub.jsonl.gz", "mqtt_cloud.jsonl.gz"}
+F2_FILES = {"meta.json", "fault.csv", "actuator.csv", "events.csv", "readings.csv", "mqtt_hub.jsonl.gz", "mqtt_cloud.jsonl.gz"}
+
+
+def test_f1_run_writes_exactly_the_analysis_files(rig):
+    status, run_dir, meta = rig.run_single(matrix_of())
+    assert status == "ok", meta
+    assert {path.name for path in run_dir.iterdir()} == F1_FILES
+    assert meta["target"] == "field"
+    assert meta["condition"]["tls"] is False and meta["condition"]["fault"] is None
+    assert meta["window"]["seconds"] == 100
+    assert meta["expected_readings"] is None
+
+
+def test_f2_run_writes_exactly_the_analysis_files(rig):
+    status, run_dir, meta = rig.run_single(matrix_of(fault=["wan"], fault_s=[60]))
+    assert status == "ok", meta
+    assert {path.name for path in run_dir.iterdir()} == F2_FILES
+    assert set(meta["expected_readings"]) == {"n1", "n2"}
+    assert not [text for text in rig.bed.texts() if "wan-counter.sh" in text]
+
+
+def test_hub_uses_the_mode_script_and_cloud_gets_the_device_filter(rig):
+    rig.run_single(matrix_of(arch=["cloud"]))
+    texts = rig.bed.texts()
+    hub_up = next(text for text in texts if "switch-mode.sh cloud" in text and "--wait" in text)
+    assert "--metrics" in hub_up and "--tls off" in hub_up
+    cloud_up = next(text for text in texts if "switch-placement.sh cloud --vm cloud" in text and "--wait" in text)
+    assert "--set DEVICE_FILTER=n1" in cloud_up
+    order = [index for index, text in enumerate(texts) if "--reset-state" in text]
+    assert "switch-mode.sh" in texts[order[0]] and "switch-placement.sh" in texts[order[1]]
+    assert texts.index(cloud_up) < texts.index(hub_up)
+
+
+def test_capture_takes_power_and_status_topics(rig):
+    assert "agri/power/+" in FIELD_TOPICS and "agri/sensors/+" in FIELD_TOPICS
+
+
+def test_fog_results_come_from_the_results_topic(rig):
+    _, run_dir, meta = rig.run_single(matrix_of())
+    results = rows(run_dir / "results.csv")
+    assert results
+    assert float(results[0]["latency_ms"]) == 500.0
+    assert meta["messages"]["primary_broker"] == "hub"
+    assert meta["messages"]["edge_unjoined"] == 0
+
+
+def test_edge_results_are_joined_on_msg_id_without_a_results_topic(rig):
+    status, run_dir, meta = rig.run_single(matrix_of(arch=["edge"]))
+    assert status == "ok", meta
+    assert not [m for m in rig.brokers["127.0.0.1"].log if m.topic.startswith("agri/results/")]
+    results = rows(run_dir / "results.csv")
+    assert results
+    readings = {row["msg_id"]: row for row in rows(run_dir / "readings.csv")}
+    for row in results:
+        assert row["msg_id"] in readings
+        assert float(row["t_sensor"]) == float(readings[row["msg_id"]]["ts"])
+        assert float(row["latency_ms"]) == 500.0
+        assert float(row["t_decision"]) == pytest.approx(float(row["t_sensor"]) + 0.0015)
+        assert row["arch"] == "edge"
+    assert meta["messages"]["edge_unjoined"] == 0
+
+
+def test_device_stop_is_not_a_result(tmp_path):
+    run_dir = tmp_path
+    now = START
+    records = [
+        ("agri/actuator/n1", {"device_id": "n1", "arch": "edge", "ts": now, "action": "close", "reason": "threshold", "decision_ms": 0.0, "msg_id": "n1.7.1.5.max_run"}),
+        ("agri/actuator/n1", {"device_id": "n1", "arch": "edge", "ts": now, "action": "open", "reason": "threshold", "decision_ms": 1.0, "msg_id": "n1.7.1.6"}),
+    ]
+    with (run_dir / "mqtt_hub.jsonl").open("w", encoding="utf-8") as stream:
+        for topic, message in records:
+            stream.write(json.dumps({"rx_ts": now, "topic": topic, "payload": json.dumps(message)}) + "\n")
+    messages = read_field_messages(run_dir, "r", "edge", ("hub",))
+    assert messages.results.rows == []
+    assert messages.edge_unjoined == 1
+
+
+def test_cloud_mode_reads_the_cloud_broker_first(rig):
+    status, run_dir, meta = rig.run_single(matrix_of(arch=["cloud"]))
+    assert status == "ok", meta
+    assert meta["messages"]["primary_broker"] == "cloud"
+    assert set(meta["messages"]["power"]["per_broker"]) == {"cloud"}
+    assert rows(run_dir / "power.csv")
+
+
+def test_readings_hold_the_values_as_received(rig):
+    _, run_dir, _ = rig.run_single(matrix_of())
+    readings = rows(run_dir / "readings.csv")
+    n1 = [row for row in readings if row["device_id"] == "n1"]
+    n2 = [row for row in readings if row["device_id"] == "n2"]
+    assert n1 and n2
+    assert {row["soil_moisture_30"] for row in n1} == {"30.0"}
+    assert {row["humidity"] for row in n2} == {"55.0"}
+    assert {row["pressure_hpa"] for row in n1} == {""}
+
+
+def test_analysis_keeps_the_placeholders_out_of_its_tables():
+    text = (REPO / "analysis" / "field.py").read_text(encoding="utf-8")
+    assert '"n1": {"humidity"' in text and '"n2": {"soil_moisture"' in text
+
+
+def test_raw_capture_keeps_the_original_values(rig):
+    _, run_dir, _ = rig.run_single(matrix_of())
+    with gzip.open(run_dir / "mqtt_hub.jsonl.gz", "rt", encoding="utf-8") as stream:
+        lines = [json.loads(line) for line in stream]
+    assert any(line["topic"] == "agri/sensors/n2" and json.loads(line["payload"])["soil_moisture"] == 100.0 for line in lines)
+
+
+def test_msg_id_parts():
+    assert id_parts("n1.7.1790000000.12") == {"boot": "7", "seq": "12", "cause": "rule"}
+    assert id_parts("n1.7.1790000000.12.p") == {"boot": "7", "seq": "12", "cause": "p"}
+    assert id_parts("n1.7.1790000000.12.no_flow")["cause"] == "no_flow"
+    assert id_parts("weird")["seq"] == ""
+
+
+def test_traffic_row_keeps_tunnel_and_cloud_apart(rig):
+    _, run_dir, meta = rig.run_single(matrix_of())
+    row = rows(run_dir / "traffic.csv")[0]
+    assert row["wan_tx_bytes"] == "5000" and row["wan_rx_bytes"] == "700"
+    assert row["wan_messages"] == "120" and row["mgmt_bytes"] == "9000"
+    assert row["wifi_tx_bytes"] == "500" and row["wifi_rx_bytes"] == "1000"
+    assert float(row["ts_start"]) == meta["window"]["start"] and float(row["ts_end"]) == meta["window"]["end"]
+
+
+def test_counter_runs_around_the_window(rig):
+    rig.run_single(matrix_of())
+    texts = rig.bed.texts()
+    start = next(i for i, text in enumerate(texts) if "wan-counter.sh start" in text)
+    stop = next(i for i, text in enumerate(texts) if "wan-counter.sh stop" in text)
+    assert start < stop
+    assert texts[start].startswith("sudo -n")
+
+
+def test_missing_wan_row_is_a_gap(rig):
+    rig.bed.wan_row = False
+    status, _, meta = rig.run_single(matrix_of())
+    assert status == "incomplete"
+    assert [gap["kind"] for gap in meta["gaps"]] == ["wan_counter"]
+    assert not (rig.campaign_dir / "unit-fog-tls0-k00" / "traffic.csv").exists()
+
+
+def test_unreadable_wifi_is_a_gap(rig):
+    rig.bed.fail_on["/sys/class/net"] = Result(1, "", "no")
+    status, _, meta = rig.run_single(matrix_of())
+    assert status == "incomplete"
+    assert {gap["kind"] for gap in meta["gaps"]} == {"wifi_counters"}
+
+
+@pytest.mark.parametrize("flash", [("edge", False), ("fog", True)])
+def test_wrong_firmware_makes_the_run_invalid(rig, flash):
+    status, _, meta = rig.run_single(matrix_of(), flash=flash)
+    assert status == "invalid"
+    assert "firmware not as planned" in meta["error"]
+    assert meta["firmware_check"]["status"] == "fail"
+
+
+def test_correct_firmware_passes_the_check(rig):
+    _, _, meta = rig.run_single(matrix_of(tls=[True]))
+    check = meta["firmware_check"]
+    assert check["status"] == "pass"
+    assert check["n1_tls"] == [True] and check["n1_arch"] == ["fog"] and check["n2_arch"] == ["fog"]
+
+
+def test_silent_nodes_are_a_gap(rig):
+    rig.bed.tick = lambda: None
+    status, _, meta = rig.run_single(matrix_of())
+    assert status == "incomplete"
+    assert [gap["kind"] for gap in meta["gaps"]] == ["node_missing"]
+    assert any("no result records" in warning for warning in meta["warnings"])
+
+
+def test_reflash_is_asked_only_when_mode_or_tls_changes(rig):
+    matrix = build_field_matrix(
+        {
+            "name": "u", "target": "field", "seed": 1, "randomize": False,
+            "defaults": {"repetitions": 2, "timing": {"warmup_s": 30, "measure_s": 20, "drain_s": 1, "cooldown_s": 1}},
+            "experiments": [{"name": "a", "factors": {"arch": ["fog"], "tls": [False]}}, {"name": "b", "factors": {"arch": ["edge"], "tls": [False]}}],
+        }
+    )
+    orchestrator = rig.orchestrator(matrix)
+    plan = [c for c in matrix.plan() if c.rep == 0]
+    rig.flash_arch, rig.flash_tls = plan[0].arch, False
+    orchestrator.run_one(plan[0], 1)
+    assert len(rig.prompts) == 1
+    assert f"AGRI_MODE={plan[0].arch} pio run -e field-tls-off" in rig.prompts[0]
+    orchestrator.run_one(matrix.by_run_id()[plan[0].run_id.replace("-k00", "-k01")], 2)
+    assert len(rig.prompts) == 1
+    rig.flash_arch = plan[1].arch
+    orchestrator.run_one(plan[1], 3)
+    assert len(rig.prompts) == 2
+    assert f"AGRI_MODE={plan[1].arch}" in rig.prompts[1]
+
+
+def test_no_operator_stops_the_campaign(rig):
+    def nobody(text):
+        raise EOFError
+
+    rig.operator = nobody
+    with pytest.raises(CampaignAbort):
+        matrix = matrix_of()
+        rig.orchestrator(matrix).run_one(matrix.conditions[0], 1)
+
+
+def test_wan_fault_records_times_and_state(rig):
+    status, run_dir, meta = rig.run_single(matrix_of(arch=["cloud"], fault=["wan"], fault_s=[60]))
+    assert status == "ok", meta
+    fault = rows(run_dir / "fault.csv")[0]
+    assert (fault["fault"], fault["target"], fault["requested_s"], fault["exit_code"]) == ("wan", "hub", "60", "0")
+    assert float(fault["end_ts"]) - float(fault["start_ts"]) == pytest.approx(60.25)
+    assert meta["fault"]["duration_s"] == 60.25
+    assert any(state["phase"] == "outage" and state["wan_state"] == "down" for state in rig.bed.states)
+    assert any("fault.sh wan 60" in text and text.startswith("sudo -n") for text in rig.bed.texts())
+
+
+def test_hub_fault_keeps_wan_state_up(rig):
+    rig.run_single(matrix_of(fault=["hub"], fault_s=[60]))
+    state = next(item for item in rig.bed.states if item["phase"] == "outage")
+    assert state["wan_state"] == "up"
+
+
+def test_node_fault_asks_the_operator_and_nodewatch_events_arrive(rig):
+    status, run_dir, meta = rig.run_single(matrix_of(fault=["node"], fault_s=[60]))
+    assert status == "ok", meta
+    assert any("Cut the power of N2" in text for text in rig.prompts)
+    assert any("Restore the power of N2" in text for text in rig.prompts)
+    assert meta["fault"]["operator_restore_ts"] is not None
+    fault = rows(run_dir / "fault.csv")[0]
+    assert fault["target"] == "n2"
+    events = rows(run_dir / "events.csv")
+    assert events and (events[0]["node"], events[0]["event"], events[0]["target"]) == ("nodewatch", "node_lost", "n2")
+
+
+@pytest.mark.parametrize(
+    "code,status",
+    [(1, "failed"), (3, "failed"), (143, "failed"), (124, "failed")],
+)
+def test_fault_errors_fail_the_run(rig, code, status):
+    rig.bed.fault_result = Result(code, "", "broken")
+    got, _, meta = rig.run_single(matrix_of(fault=["wan"], fault_s=[30]))
+    assert got == status
+    assert meta["error"]
+
+
+def test_fault_not_restored_stops_the_campaign(rig):
+    rig.bed.fault_result = Result(4, "", "broken")
+    matrix = matrix_of(fault=["wan"], fault_s=[30])
+    rig.flash_arch, rig.flash_tls = "fog", False
+    report = rig.orchestrator(matrix).run([matrix.conditions[0].run_id])
+    assert report.aborted and "exit 4" in report.aborted
+
+
+def test_fault_without_times_is_a_gap(rig):
+    rig.bed.fault_result = Result(0, "nothing useful\n", "")
+    status, _, meta = rig.run_single(matrix_of(fault=["wan"], fault_s=[30]))
+    assert status == "incomplete"
+    assert [gap["kind"] for gap in meta["gaps"]] == ["fault_times"]
+
+
+def test_parse_fault_stdout():
+    assert parse_fault_stdout("x\nfault=hub state=down ts=1.5\nfault=hub state=up ts=9.25\n") == {"down_ts": 1.5, "up_ts": 9.25}
+    assert parse_fault_stdout("") == {"down_ts": None, "up_ts": None}
+
+
+def test_panel_state_is_pushed_to_monitoring_before_the_measurement(rig):
+    rig.run_single(matrix_of())
+    phases = [state["phase"] for state in rig.bed.states]
+    assert phases[0] == "versions"
+    assert "measure" in phases and IDLE_NOT_IN(phases)
+    writes = [command for command in rig.bed.log if command.vm == "monitoring" and command.argv[0] == "sh"]
+    assert writes
+    assert writes[0].argv[-1].endswith("experiments/state/current.json")
+    measure = next(state for state in rig.bed.states if state["phase"] == "measure")
+    for key in ("run_id", "family", "condition", "round", "phase_started_at", "phase_ends_at", "done", "total", "eta_s", "placement", "profile", "wan_state", "updated_at"):
+        assert key in measure, key
+
+
+def IDLE_NOT_IN(phases):
+    return "idle" not in phases
+
+
+def test_campaign_is_never_idle_between_runs_and_idle_around_them(rig):
+    matrix = build_field_matrix(
+        {
+            "name": "u", "target": "field", "seed": 1, "randomize": False,
+            "defaults": {"repetitions": 2, "timing": {"warmup_s": 30, "measure_s": 20, "drain_s": 1, "cooldown_s": 1}},
+            "experiments": [{"name": "a", "factors": {"arch": ["fog"], "tls": [False]}}],
+        }
+    )
+    rig.flash_arch, rig.flash_tls = "fog", False
+    report = rig.orchestrator(matrix).run([c.run_id for c in matrix.plan()])
+    assert not report.aborted
+    phases = [state["phase"] for state in rig.bed.states]
+    assert phases[0] == "idle" and phases[-1] == "idle"
+    assert "idle" not in phases[1:-1]
+
+
+def test_panel_check_asks_through_monitoring_and_needs_the_hub(rig):
+    _, _, meta = rig.run_single(matrix_of())
+    assert meta["panel_check"]["status"] == "clear"
+    assert meta["panel_check"]["brokers"]["hub"] is False
+    curl = next(command for command in rig.bed.log if command.argv[0] == "curl")
+    assert curl.vm == "monitoring"
+    assert curl.argv[-1] == "http://127.0.0.1:8081/api/internal/broker-state"
+
+
+def test_panel_on_the_hub_broker_makes_the_run_invalid(rig):
+    rig.bed.panel = [{"connected": True, "brokers": {"fog": False, "cloud": False, "hub": True}}]
+    status, _, meta = rig.run_single(matrix_of())
+    assert status == "invalid"
+    assert "panel holds a broker connection" in meta["error"]
+    assert meta["panel_check"]["status"] == "connected"
+    assert meta["panel_check"]["attempts"] == 5
+
+
+def test_panel_hub_flag_alone_is_enough(rig):
+    rig.bed.panel = [{"connected": False, "brokers": {"fog": False, "cloud": False, "hub": True}}]
+    assert rig.run_single(matrix_of())[0] == "invalid"
+
+
+def test_panel_that_closes_within_the_retries_is_clear(rig):
+    rig.bed.panel = [{"connected": True, "brokers": {"hub": True}}, CLEAR]
+    status, _, meta = rig.run_single(matrix_of())
+    assert status == "ok", meta
+    assert meta["panel_check"]["attempts"] == 2
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        Result(7, "", "curl: connection refused"),
+        Result(0, "not json"),
+        {"connected": False, "brokers": {"fog": False, "cloud": False}},
+    ],
+)
+def test_panel_that_cannot_show_the_hub_makes_the_run_invalid(rig, answer):
+    rig.bed.panel = [answer]
+    status, _, meta = rig.run_single(matrix_of())
+    assert status == "invalid"
+    assert "non-interference cannot be shown" in meta["error"]
+
+
+def test_empty_panel_url_is_recorded_as_skipped(tmp_path):
+    rig = Rig(tmp_path, panel_internal_url="")
+    status, _, meta = rig.run_single(matrix_of())
+    assert status == "ok"
+    assert meta["panel_check"]["status"] == "skipped"
+    assert not [command for command in rig.bed.log if command.argv[0] == "curl"]
+
+
+def test_failed_state_push_only_warns_and_the_panel_check_decides(rig):
+    rig.bed.state_rc = 255
+    status, _, meta = rig.run_single(matrix_of())
+    assert status == "ok"
+    assert meta["panel_state_failures"] > 0
+    assert any("panel state not written" in line for line in rig.output)
+
+
+def test_interrupt_stops_the_fault_and_the_counter(rig):
+    matrix = matrix_of(fault=["wan"], fault_s=[30])
+    rig.flash_arch, rig.flash_tls = "fog", False
+    original = rig.bed.start
+
+    def interrupted(command):
+        rig.bed.log.append(command)
+        raise KeyboardInterrupt
+
+    rig.bed.start = interrupted
+    report = rig.orchestrator(matrix).run([matrix.conditions[0].run_id])
+    assert report.interrupted == matrix.conditions[0].run_id
+    texts = rig.bed.texts()
+    assert any("compose.sh --vm hub stop" in text for text in texts)
+    assert rig.bed.states[-1]["phase"] == "idle"
+    assert json.loads((rig.campaign_dir / matrix.conditions[0].run_id / "meta.json").read_text(encoding="utf-8"))["status"] == "interrupted"
+    assert original
+
+
+def test_index_has_field_columns(rig):
+    rig.run_single(matrix_of(arch=["edge"], tls=[True], fault=["hub"], fault_s=[60]))
+    row = rows(rig.campaign_dir / "index.csv")[0]
+    assert (row["arch"], row["tls"], row["fault"], row["fault_s"], row["status"]) == ("edge", "true", "hub", "60", "ok")
+
+
+def test_meta_has_what_the_panel_reads(rig):
+    _, _, meta = rig.run_single(matrix_of())
+    condition = meta["condition"]
+    for key in ("experiment", "rep", "arch", "profile", "devices", "outage_s", "store_forward"):
+        assert key in condition
+    assert meta["clock_offset"]["max_abs_offset_ms"] is not None
+    assert "finished" in meta["phases"]
+
+
+def test_status_messages_stay_valid_for_the_schema(rig):
+    rig.run_single(matrix_of(fault=["node"], fault_s=[30]))
+    for message in rig.brokers["127.0.0.1"].messages("agri/status/+"):
+        schema.parse("status", message.payload)
+
+
+@pytest.mark.parametrize("name,runs,conditions", [("field-f1.yml", 18, 6), ("field-f2.yml", 36, 12)])
+def test_run_py_dispatches_field_matrices_to_the_dry_run(tmp_path, name, runs, conditions):
+    lines = []
+    code = cli.main([str(MATRICES / name), "--dry-run", "--data", str(tmp_path), "--env", str(EXPERIMENTS / "env-field.example.yml"), "--detail", "0"], out=lines.append)
+    assert code == 0
+    assert f"runs: {runs}" in lines
+    assert f"conditions: {conditions}" in lines
+    assert not list(tmp_path.iterdir())
+
+
+def test_dry_run_prints_commands_and_touches_nothing(tmp_path):
+    lines = []
+    code = cli.main([str(MATRICES / "field-f2.yml"), "--dry-run", "--data", str(tmp_path), "--env", str(EXPERIMENTS / "env-field.example.yml")], out=lines.append)
+    assert code == 0
+    text = "\n".join(lines)
+    assert "curl -fsS" in text and "fault.sh" in text
+    assert "field/switch-mode.sh" in text
+    assert not list(tmp_path.iterdir())
+
+
+def test_interrupted_f1_stops_the_counter(rig):
+    matrix = matrix_of()
+    rig.flash_arch, rig.flash_tls = "fog", False
+    original = rig.bed.run
+
+    def interrupting(command):
+        if command.argv[0] == "cat" and rig.bed.wifi > 1000:
+            rig.bed.log.append(command)
+            raise KeyboardInterrupt
+        return original(command)
+
+    rig.bed.run = interrupting
+    report = rig.orchestrator(matrix).run([matrix.conditions[0].run_id])
+    assert report.interrupted
+    assert any("wan-counter.sh stop" in text for text in rig.bed.texts())
+
+
+def test_list_needs_no_environment(tmp_path):
+    lines = []
+    assert cli.main([str(MATRICES / "field-f1.yml"), "--list", "--env", str(tmp_path / "none.yml")], out=lines.append) == 0
+    assert "runs: 18" in lines
+
+
+def real_env_file(tmp_path, password=True):
+    pass_file = tmp_path / "pass"
+    pass_file.write_text("secret\n", encoding="utf-8")
+    data = env_data(tmp_path, brokers={"hub": {"user": "orchestrator", "password_file": str(pass_file)}, "cloud": {"user": "orchestrator", "password_file": str(pass_file)}})
+    path = tmp_path / "env.yml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return path
+
+
+def test_campaign_is_refused_while_another_one_runs(tmp_path):
+    rig = Rig(tmp_path)
+    calls = []
+
+    class Busy(Bed):
+        def _answer(self, command):
+            calls.append(command)
+            if command.argv[0] == "cat":
+                return Result(0, json.dumps({"phase": "measure", "run_id": "latency-fog-good-n10-i5-k00"}))
+            return super()._answer(command)
+
+    lines = []
+    code = field_cli.main(
+        [str(MATRICES / "field-f1.yml"), "--env", str(real_env_file(tmp_path)), "--data", str(tmp_path / "d"), "--yes"],
+        out=lines.append,
+        executor_factory=lambda env: Busy(rig.brokers),
+        capture_factory=lambda env: None,
+    )
+    assert code == 2
+    assert any("another campaign runs" in line for line in lines)
+    assert calls[0].vm == "monitoring"
+
+
+def test_cli_full_run_writes_campaign_file(tmp_path):
+    rig = Rig(tmp_path)
+    rig.flash_arch, rig.flash_tls = None, None
+
+    class Quiet(Bed):
+        def _answer(self, command):
+            if command.argv[0] == "cat" and "current.json" in command.argv[1]:
+                return Result(1, "", "cat: No such file or directory")
+            return super()._answer(command)
+
+    bed = Quiet(rig.brokers)
+    bed.emit_rule = False
+    data = tmp_path / "d"
+
+    def prompt(text):
+        return ""
+
+    code = field_cli.main(
+        [str(MATRICES / "field-f1.yml"), "--env", str(real_env_file(tmp_path)), "--data", str(data), "--yes", "--limit", "1"],
+        out=lambda line: None,
+        prompt=prompt,
+        executor_factory=lambda env: bed,
+        capture_factory=lambda env: BrokerCapture(env, client_factory=rig.client_factory, clock=bed.clock.now, connect_wait_s=0, log=lambda line: None),
+        clock=bed.clock,
+    )
+    assert code == 1
+    campaign = json.loads((data / "field-f1" / "campaign.json").read_text(encoding="utf-8"))
+    assert campaign["target"] == "field" and len(campaign["plan"]) == 18
+    state = json.loads((data / "field-f1" / "state.json").read_text(encoding="utf-8"))
+    assert state["firmware"]["arch"] in ("edge", "fog", "cloud")
+    assert not list((data / "field-f1").glob("*/mqtt_hub.jsonl"))
+
+
+def constants_of(path):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return {
+        node.targets[0].id: ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and isinstance(node.value, (ast.List, ast.Dict, ast.Tuple))
+        and all(isinstance(child, (ast.List, ast.Dict, ast.Tuple, ast.Constant)) for child in ast.iter_child_nodes(node.value) if not isinstance(child, (ast.Load, ast.Store)))
+    }
+
+
+ANALYSIS_FORMAT = constants_of(REPO / "analysis" / "make_fake_data.py")
+FILE_COLUMNS = {
+    "readings.csv": "FIELD_READING_COLUMNS",
+    "power.csv": "POWER_COLUMNS",
+    "traffic.csv": "TRAFFIC_COLUMNS",
+    "fault.csv": "FAULT_COLUMNS",
+    "actuator.csv": "ACTUATOR_COLUMNS",
+    "events.csv": "EVENT_COLUMNS",
+    "results.csv": "RESULT_COLUMNS",
+}
+
+
+def field_matrix(name, **factors):
+    chosen = {"arch": ["fog"], "tls": [False], **factors}
+    return build_field_matrix(
+        {
+            "name": name, "target": "field", "seed": 3,
+            "defaults": {"timing": {"warmup_s": 30, "measure_s": 300, "outage_at_s": 60, "recovery_s": 120, "drain_s": 10, "cooldown_s": 5, "overhead_s": 10}},
+            "experiments": [{"name": "unit", "factors": chosen}],
+        }
+    )
+
+
+def header(path):
+    return path.read_text(encoding="utf-8").splitlines()[0].split(",")
+
+
+@pytest.mark.parametrize("name", sorted(FILE_COLUMNS))
+def test_column_constants_are_the_analysis_ones(tmp_path, name):
+    matrix = field_matrix("field-f2", fault=["node"], fault_s=[60]) if name in ("fault.csv", "actuator.csv", "events.csv") else field_matrix("field-f1")
+    rig = Rig(tmp_path)
+    _, run_dir, _ = rig.run_single(matrix)
+    assert header(run_dir / name) == ANALYSIS_FORMAT[FILE_COLUMNS[name]]
+
+
+def test_module_columns_match_the_analysis_generator():
+    assert READING_COLUMNS == ANALYSIS_FORMAT["FIELD_READING_COLUMNS"]
+    assert POWER_COLUMNS == ANALYSIS_FORMAT["POWER_COLUMNS"]
+    assert TRAFFIC_COLUMNS == ANALYSIS_FORMAT["TRAFFIC_COLUMNS"]
+    assert FAULT_COLUMNS == ANALYSIS_FORMAT["FAULT_COLUMNS"]
+    assert ACTUATOR_COLUMNS == ANALYSIS_FORMAT["ACTUATOR_COLUMNS"]
+    assert EVENT_COLUMNS == ANALYSIS_FORMAT["EVENT_COLUMNS"]
+
+
+def test_reading_intervals_match_the_firmware():
+    text = (REPO / "firmware" / "lib" / "agri_core" / "src" / "node_config.h").read_text(encoding="utf-8")
+    assert f"FIELD_READING_INTERVAL_MS = {int(READING_INTERVAL_S['n1'] * 1000)};" in text
+    assert f"CLIMATE_READING_INTERVAL_MS = {int(READING_INTERVAL_S['n2'] * 1000)};" in text
+    assert str(int(EDGE_SUMMARY_S * 1000)) in text or str(int(EDGE_SUMMARY_S * 1000000)) in (REPO / "firmware" / "lib" / "agri_core" / "src" / "node_core.cpp").read_text(encoding="utf-8") + text
+
+
+def test_meta_has_what_the_analysis_loader_needs(tmp_path):
+    rig = Rig(tmp_path)
+    _, _, meta = rig.run_single(field_matrix("field-f1", tls=[True]))
+    assert meta["matrix"]["name"] == "field-f1"
+    assert meta["condition"]["tls"] is True and meta["condition"]["rep"] == 0
+    assert set(meta["window"]) == {"start", "end", "seconds"}
+    rig = Rig(tmp_path / "second")
+    _, _, meta = rig.run_single(field_matrix("field-f2", fault=["hub"], fault_s=[60]))
+    assert meta["matrix"]["name"] == "field-f2"
+    assert meta["condition"]["fault"] == "hub" and meta["condition"]["fault_s"] == 60
+
+
+def write_raw(run_dir, records):
+    with (run_dir / "mqtt_hub.jsonl").open("w", encoding="utf-8") as stream:
+        for rx_ts, topic, message in records:
+            stream.write(json.dumps({"rx_ts": rx_ts, "topic": topic, "payload": json.dumps(message)}) + "\n")
+
+
+def reading(device, seq, ts, arch="fog"):
+    return ("agri/sensors/" + device, {"device_id": device, "arch": arch, "ts": ts, "soil_moisture": 40.0, "temp_c": 20.0, "humidity": 50.0, "source": "esp32", "msg_id": f"{device}.1.{int(ts)}.{seq}"})
+
+
+def test_expected_readings_use_the_cadence_and_the_sequence(tmp_path):
+    records = [(START + seq, *reading("n2", seq, START + seq)) for seq in (1, 2, 5)]
+    write_raw(tmp_path, records)
+    messages = read_field_messages(tmp_path, "r", "fog", ("hub",))
+    assert expected_readings(messages, "fog", START, START + 20) == {"n1": 4, "n2": 5}
+    assert expected_readings(messages, "edge", START, START + 600)["n1"] == 10
+
+
+def test_power_ids_are_not_counted_as_expected_readings(tmp_path):
+    power = {"device_id": "n1", "ts": START + 2, "arch": "fog", "tls": False, "current_ma": 1.0, "voltage_v": 5.0, "power_mw": 5.0, "msg_id": f"n1.1.{int(START)}.2.p"}
+    records = [(START + 1, *reading("n1", 1, START + 1)), (START + 2, "agri/power/n1", power), (START + 3, *reading("n1", 3, START + 3))]
+    write_raw(tmp_path, records)
+    messages = read_field_messages(tmp_path, "r", "fog", ("hub",))
+    assert expected_readings(messages, "fog", START, START + 4)["n1"] == 2
+
+
+def status(node, ts, **extra):
+    return ("agri/status/" + node, {"node": node, "ts": ts, "wan_state": extra.pop("wan_state", "up"), "queue_len": 0, **extra})
+
+
+def test_wan_events_come_from_fieldfog(tmp_path):
+    write_raw(tmp_path, [(START, *status("fieldfog", START, wan_state="down")), (START + 60, *status("fieldfog", START + 60))])
+    events = fault_events("r", read_field_messages(tmp_path, "r", "fog", ("hub",)), "wan", START, START + 60)
+    assert [(e["node"], e["event"]) for e in events] == [("fieldfog", "wan_down"), ("fieldfog", "wan_up")]
+
+
+def test_hub_events_come_from_the_link_stop_and_the_first_heartbeat(tmp_path):
+    stop = {"device_id": "n1", "arch": "fog", "ts": START + 12, "action": "close", "reason": "threshold", "decision_ms": 0.0, "msg_id": f"n1.1.{int(START)}.9.link_lost"}
+    write_raw(tmp_path, [(START + 70, "agri/actuator/n1", stop), (START + 75, *status("n1", START + 74, uptime_s=1.0)), (START + 85, *status("n1", START + 84, uptime_s=2.0))])
+    events = fault_events("r", read_field_messages(tmp_path, "r", "fog", ("hub",)), "hub", START, START + 60)
+    assert [(e["event"], e["ts"]) for e in events] == [("link_lost", START + 12), ("link_back", START + 75)]
+
+
+def test_hub_without_a_link_stop_has_no_invented_detection(tmp_path):
+    write_raw(tmp_path, [(START + 75, *status("n1", START + 74, uptime_s=1.0))])
+    events = fault_events("r", read_field_messages(tmp_path, "r", "edge", ("hub",)), "hub", START, START + 60)
+    assert [event["event"] for event in events] == ["link_back"]
+
+
+def analysis_python():
+    folder = REPO / "analysis" / ".venv"
+    for candidate in (folder / "Scripts" / "python.exe", folder / "bin" / "python"):
+        if candidate.exists():
+            return candidate
+    return None
+
+
+@pytest.mark.skipif(analysis_python() is None, reason="analysis/.venv is missing, run tools/run_tests.py analysis to run this end-to-end check")
+def test_collected_runs_go_through_the_real_analysis(tmp_path):
+    data = tmp_path / "data"
+    for name, factors in (("field-f1", {"arch": ["fog", "edge"], "tls": [False, True]}), ("field-f2", {"arch": ["fog"], "fault": ["node", "wan", "hub"], "fault_s": [60]})):
+        matrix = field_matrix(name, **factors)
+        for condition in matrix.conditions:
+            rig = Rig(tmp_path / f"rig-{condition.run_id}")
+            rig.campaign_dir = data / name
+            rig.flash_arch, rig.flash_tls = condition.arch, condition.tls
+            assert rig.orchestrator(matrix).run_one(condition, 1) == "ok"
+    out = tmp_path / "out"
+    result = subprocess.run([str(analysis_python()), "-m", "analysis.run", str(data), "--out", str(out)], cwd=REPO, capture_output=True, text=True, timeout=300)
+    assert result.returncode == 0, result.stdout + result.stderr
+    f1 = rows(next(out.rglob("field_f1_runs.csv")))
+    assert len(f1) == 4
+    assert all(float(row["n1_mwh_per_h"]) > 0 for row in f1)
+    assert all(float(row["field_exit_mb_per_h"]) > 0 and float(row["mgmt_mb_per_h"]) > 0 for row in f1)
+    f2 = {row["fault"]: row for row in rows(next(out.rglob("field_f2_runs.csv")))}
+    assert set(f2) == {"node", "wan", "hub"}
+    assert float(f2["node"]["detection_s"]) >= 0
+    assert f2["node"]["lost_readings"] != ""
+
+
+def test_virtual_collection_ignores_the_hub_series():
+    assert all('vm!="hub"' in query for query in prom.VM_QUERIES.values())
+    seen = []
+
+    class Recorder(prom.Prometheus):
+        def query(self, query, at):
+            seen.append(query)
+            return []
+
+    prom.collect_service_metrics(Recorder("http://x"), "r", {"final": 1.0})
+    assert seen and all('vm!="hub"' in query for query in seen)
+
+
+def test_virtual_placement_table_is_untouched_by_field_rows():
+    from agri_exp.collect import load_placement
+    from agri_exp.envconfig import PLACEMENT_TABLE
+
+    assert not [key for key in load_placement(PLACEMENT_TABLE) if key[1] == "hub"]

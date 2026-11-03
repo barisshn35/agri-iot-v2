@@ -37,7 +37,12 @@ case "$key_type" in
   *) echo "error: --key-type must be ec or rsa" >&2; exit 2 ;;
 esac
 san=""
+seen=" "
 for name in "${names[@]}"; do
+  case "$seen" in
+    *" $name "*) continue ;;
+  esac
+  seen="$seen$name "
   if [[ "$name" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || [[ "$name" == *:* ]]; then
     entry="IP:$name"
   elif [[ "$name" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then

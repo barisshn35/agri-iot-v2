@@ -17,7 +17,8 @@ The brokers run on a defined Docker bridge network. A container does not hold th
 | Cloud | none | 8883 | same | Containers of the Cloud stack, as `mosquitto:8883` |
 | Hub | `192.168.50.1:1883` | 1883 | MQTT, user and password | ESP32 nodes |
 | Hub | `192.168.50.1:8883` | 8883 | TLS 1.2+ | ESP32 nodes with `MQTT_TLS=on` |
-| Hub | `127.0.0.1:1883` | 1883 | same as field | Tools on the hub |
+| Hub | `127.0.0.1:1883` | 1883 | same as field | Tools on the hub, the field orchestrator |
+| Hub | `10.30.0.2:1883` (VPN) | 1884 | MQTT, only user `monitor` | Only the Monitoring VM, through the tunnel: the panel while idle |
 | Hub | none | 1883 | same | Containers of the hub stack, as `mosquitto:1883` |
 
 The Fog monitor listener port is `1884`. Port 1883 is not published on mgmt-net. A published port bypasses ufw, so `infra/firewall-role.sh fog` adds a DOCKER-USER rule that drops 1884 from everything but the Monitoring VM.
@@ -32,6 +33,7 @@ The Cloud certificate must list `mosquitto`, because the Cloud decision service 
 | Fog 1883 | 1024 | Three clients per Edge VM, so this does not limit the number of Edge VMs in practice |
 | Fog 1884 | 16 | Panel and orchestrator |
 | Hub 1883, 8883 | 64 | Two nodes and the hub stack |
+| Hub 1884 | 4 | The panel |
 
 ## Roles and users
 
@@ -51,9 +53,11 @@ The Cloud certificate must list `mosquitto`, because the Cloud decision service 
 | `monitor` | all | `monitor`, `orchestrator` | Panel, orchestrator | Read `agri/{sensors,actuator,anomaly,power,status,results}/+`. No write, no `raw/`, no `agri/cmd/` |
 | `router` | cloud | `router` | Router status messages | Write `agri/status/router` |
 | `hub` | cloud | `hub` | Hub gateway upstream | `n1` and `n2` only: write readings, confirmations, power and hub status nodes, read their commands |
-| `hub` | hub | `hub` | Operator tools on the hub | Write `agri/status/hub`, `agri/status/fieldfog` |
+| `hub` | hub | `hub` | Operator tools on the hub, `field/fault.sh` | Write `agri/status/hub`, `agri/status/fieldfog` |
 | `nodewatch` | hub | `nodewatch` | Node heartbeat watcher | Read `raw/agri/status/+`, write `agri/status/nodewatch` |
 | `exporter` | all | `exporter` | mosquitto-exporter | Read `$SYS/#` |
+
+On the hub `per_listener_settings` is `true`, so each listener names its own `password_file` and `acl_file`. `add-user.sh hub monitor monitor` writes the user `monitor` only to `secrets/passwd-monitor` and `secrets/acl-monitor`, the files of listener 1884. No other user can log in there, and `monitor` cannot log in on the field listeners. The user `orchestrator`, also role `monitor`, stays in the normal files and connects locally. Add at least one hub user before starting the broker, because Mosquitto refuses to start when a named file is missing. A real Mosquitto has not checked this setup; the tests use a model.
 
 `exporter` and `nodewatch` are additions to the role list of the specification: the exporter needs `$SYS`, and nodewatch must not hold gateway rights.
 
@@ -121,10 +125,10 @@ On the admin machine, once:
 ```
 broker/gen-ca.sh
 broker/gen-server-cert.sh cloud --san <public NSX address>
-broker/gen-server-cert.sh hub
+broker/gen-server-cert.sh hub --san hub.agri-field --san 192.168.50.1
 ```
 
-Copy `<tier>/secrets/certs/` to the VM. The CA private key stays on the admin machine. Fog needs `ca.crt` only, at `broker/fog/secrets/certs/ca.crt`, for the gateway upstream link.
+The hub certificate carries both names because the firmware connects to `192.168.50.1` and verifies `hub.agri-field`: IP SAN matching in mbedTLS is unverified, see `firmware/README.md`. Copy `<tier>/secrets/certs/` to the VM. The CA private key stays on the admin machine. Fog needs `ca.crt` only, at `broker/fog/secrets/certs/ca.crt`, for the gateway upstream link.
 
 Users, on the VM of the broker. The password is asked twice, or read from stdin:
 
@@ -152,6 +156,7 @@ broker/add-user.sh hub decision-hub decision
 broker/add-user.sh hub nodewatch nodewatch
 broker/add-user.sh hub hub hub
 broker/add-user.sh hub monitor monitor
+broker/add-user.sh hub orchestrator monitor
 broker/add-user.sh hub exporter exporter
 ```
 

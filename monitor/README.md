@@ -83,7 +83,7 @@ The panel validates every message with `agri_common.schema`; there is no second 
 - Rejected, and counted by reason: `bad_topic`, `too_large`, `bad_json`, `not_object`, `missing_field`, `unknown_field`, `bad_field`, `id_mismatch`, `future_ts`. Old timestamps are never rejected, because store-and-forward replays them.
 - `agri/cmd/+` reaches the panel only if the `monitor` ACL role can read it. Without that the commands table stays empty and the command count is hidden.
 
-Nodes on the hub are visible only through the Cloud broker: the Monitoring VM does not reach the hub broker, so field data that stays on the hub in `edge` and `fog` mode does not appear here.
+With `HUB_MQTT_HOST=10.30.0.2`, port 1883, user `monitor`, TLS off (the tunnel encrypts it), the panel reads the hub broker through the access VM while idle. Without it, field data that stays on the hub in `edge` and `fog` mode does not appear here. See `docs/monitoring.md`, section "Field access".
 
 ## CSV export
 

@@ -15,10 +15,10 @@ CONTAINER_QUERIES = {
 }
 NET_DEVICES = 'device!~"lo|docker.*|veth.*|br-.*"'
 VM_QUERIES = {
-    "vm_cpu_pct": f'100 * (1 - avg by (vm) (rate(node_cpu_seconds_total{{job="node",mode="idle"}}[{RATE_WINDOW}])))',
-    "vm_memory_used_bytes": 'sum by (vm) (node_memory_MemTotal_bytes{job="node"} - node_memory_MemAvailable_bytes{job="node"})',
-    "vm_net_rx_bytes_per_s": f'sum by (vm) (rate(node_network_receive_bytes_total{{job="node",{NET_DEVICES}}}[{RATE_WINDOW}]))',
-    "vm_net_tx_bytes_per_s": f'sum by (vm) (rate(node_network_transmit_bytes_total{{job="node",{NET_DEVICES}}}[{RATE_WINDOW}]))',
+    "vm_cpu_pct": f'100 * (1 - avg by (vm) (rate(node_cpu_seconds_total{{job="node",vm!="hub",mode="idle"}}[{RATE_WINDOW}])))',
+    "vm_memory_used_bytes": 'sum by (vm) (node_memory_MemTotal_bytes{job="node",vm!="hub"} - node_memory_MemAvailable_bytes{job="node",vm!="hub"})',
+    "vm_net_rx_bytes_per_s": f'sum by (vm) (rate(node_network_receive_bytes_total{{job="node",vm!="hub",{NET_DEVICES}}}[{RATE_WINDOW}]))',
+    "vm_net_tx_bytes_per_s": f'sum by (vm) (rate(node_network_transmit_bytes_total{{job="node",vm!="hub",{NET_DEVICES}}}[{RATE_WINDOW}]))',
 }
 SERVICE_JOBS = "decision|gateway|vsensors"
 SERVICE_METRICS = (
@@ -148,7 +148,7 @@ def collect_service_metrics(prometheus: Prometheus, run_id: str, moments: Mappin
     rows = []
     for phase, at in moments.items():
         for metric in SERVICE_METRICS:
-            for labels, value in prometheus.query(f'{metric}{{job=~"{SERVICE_JOBS}"}}', at):
+            for labels, value in prometheus.query(f'{metric}{{job=~"{SERVICE_JOBS}",vm!="hub"}}', at):
                 extra = ",".join(f"{key}={labels[key]}" for key in sorted(labels) if key not in LABEL_IGNORED)
                 rows.append(
                     {

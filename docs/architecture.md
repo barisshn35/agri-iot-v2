@@ -40,10 +40,14 @@ This table is the single definition of names not fixed elsewhere. Use them uncha
 | Gateway variables | `RAW_PREFIX`, `MAX_PAYLOAD_BYTES`, `FUTURE_TOLERANCE_S` |
 | Sensor fleet variables | `DEVICES`, `SENSOR_INTERVAL_S`, `VSENSORS_MODE`, `SEED`, `DURATION_S`, `RUN_ID`, `TIME_SCALE`, `SIM_START_HOUR`, `JITTER`, `RATE_SKEW`, `DATASET_PATH`, `SCAN_STATION`, `SCAN_START`, `SCAN_END`, `REPLAY_PATH`, `REPLAY_DEVICE`, `LABELS_PATH`, `ACK_DELAY_MS` |
 | Infrastructure variables | `AGRI_VERSION`, `FIELD_IP`, `WAN_B_IP`, `VSENSORS_DATA_DIR`, `LOG_MAX_SIZE`, `LOG_MAX_FILE`, `<SERVICE>_MQTT_USER`, `<SERVICE>_MQTT_PASSWORD`, `<SERVICE>_MEM_LIMIT` |
+| Nodewatch variables | `NODEWATCH_TARGETS`, `NODEWATCH_INTERVAL_S`, `NODEWATCH_MISSED` |
+| Field variables | `FIELD_STATUS_MQTT_PASSWORD`, `HUB_ENV_FILE`, `COMPOSE_DIR`, `FIELD_DATA_DIR`, `FAULT_LOG`, `FAULT_STATE_DIR`, `FIELD_ROOT`, `WG_PORT` |
+| Field environment file | `experiments/env-field.yml`: `wifi_if`, `paths.monitoring_state_dir` |
+| Nodewatch metrics | `nodewatch_node_up{target}`, `nodewatch_last_seen_timestamp_seconds{target}`, `nodewatch_heartbeats_total{target}`, `nodewatch_events_total{event,target}`, `nodewatch_ignored_messages_total{reason}`, `nodewatch_link_up` |
 | Panel variables | `FOG_MQTT_*`, `CLOUD_MQTT_*`, `SESSION_SECRET`, `PROMETHEUS_TARGETS_DIR`, `SCRAPE_INTERVAL`, `RETENTION_DAYS`, `STALE_AFTER`, `FUTURE_TS_TOLERANCE`, `SESSION_HOURS`, `LOCKOUT_ATTEMPTS`, `LOCKOUT_SECONDS`, `ENERGY_MAX_GAP`, `COOKIE_SECURE`, `DB_PATH` |
 | Panel state variables | `HUB_MQTT_*`, `EXPERIMENT_STATE_DIR`, `RUN_DATA_DIR`, `ANALYSIS_OUTPUT_DIR`, `*_HOST_DIR`, `STATE_POLL_S`, `STATE_STALE_S`, `INTERNAL_BIND`, `INTERNAL_PORT` |
 | Broker roles | `device`, `edge-vm`, `gateway`, `decision`, `monitor`, `router`, `hub`, `exporter`, `nodewatch` |
-| MQTT client ids | `monitor-fog`, `monitor-cloud`, `monitor-hub`, `orchestrator-fog`, `orchestrator-cloud`, `decision-<NODE_ID>`, `gateway-<NODE_ID>`, `gateway-<NODE_ID>-up`, `vsensors-<EDGE_ID>` |
+| MQTT client ids | `monitor-fog`, `monitor-cloud`, `monitor-hub`, `orchestrator-fog`, `orchestrator-cloud`, `decision-<NODE_ID>`, `gateway-<NODE_ID>`, `gateway-<NODE_ID>-up`, `vsensors-<EDGE_ID>`, `orchestrator-hub`, `nodewatch-<NODE_ID>`, `fieldfog-fault-<pid>-<state>` |
 | Device ids | Virtual: `vs-<EDGE_ID>-<nnnn>`; field: `n1`, `n2` |
 | Reading `msg_id` | Virtual: `<RUN_ID>.<device_id>.<seq>` |
 | Metrics ports | decision 9108, vsensors 9109, gateway 9110, cAdvisor 9111, node_exporter 9100, mosquitto-exporter 9234, nodewatch 9112 |

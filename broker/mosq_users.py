@@ -18,6 +18,7 @@ USER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 EDGE_USER_RE = re.compile(r"^edge[0-9]+$")
 BASE = Path(__file__).resolve().parent
 TIERS = ("fog", "cloud", "hub")
+MONITOR_LISTENER_USERS = {"hub": "monitor"}
 
 
 def hash_password(password: str, salt: bytes | None = None, iterations: int = ITERATIONS) -> str:
@@ -65,6 +66,8 @@ def check_user(tier: str, user: str, role: str) -> None:
         raise ValueError(f"invalid user name {user!r}: letters, digits, '_', '.', '-', at most 64")
     if role == "edge-vm" and not EDGE_USER_RE.match(user):
         raise ValueError(f"role edge-vm needs the EDGE_ID as user name, got {user!r}")
+    if MONITOR_LISTENER_USERS.get(tier) == user and role != "monitor":
+        raise ValueError(f"user {user!r} on {tier} belongs to the monitor listener and must have role monitor")
     role_lines(tier, role, user)
 
 
@@ -92,17 +95,29 @@ def secrets_dir(tier: str, override: str | None = None) -> Path:
     return Path(override) if override else BASE / tier / "secrets"
 
 
+def read_passwd(directory: Path) -> dict[str, str]:
+    return {**read_pairs(directory / "passwd", ":"), **read_pairs(directory / "passwd-monitor", ":")}
+
+
+def passwd_text(passwd: dict[str, str]) -> str:
+    return "".join(f"{user}:{value}\n" for user, value in sorted(passwd.items()))
+
+
 def write_all(tier: str, directory: Path, passwd: dict[str, str], users: dict[str, str]) -> None:
-    write_private(directory / "passwd", "".join(f"{user}:{value}\n" for user, value in sorted(passwd.items())))
+    listener_user = MONITOR_LISTENER_USERS.get(tier)
+    write_private(directory / "passwd", passwd_text({user: value for user, value in passwd.items() if user != listener_user}))
     write_private(directory / "users.roles", "".join(f"{user} {role}\n" for user, role in sorted(users.items())))
-    write_private(directory / "acl", build_acl(tier, users))
+    write_private(directory / "acl", build_acl(tier, {user: role for user, role in users.items() if user != listener_user}))
+    if listener_user:
+        write_private(directory / "passwd-monitor", passwd_text({user: value for user, value in passwd.items() if user == listener_user}))
+        write_private(directory / "acl-monitor", build_acl(tier, {user: role for user, role in users.items() if user == listener_user}))
 
 
 def add_user(tier: str, user: str, role: str, password: str, directory: Path) -> None:
     check_user(tier, user, role)
     if len(password) < MIN_PASSWORD:
         raise ValueError(f"password too short, at least {MIN_PASSWORD} characters")
-    passwd = read_pairs(directory / "passwd", ":")
+    passwd = read_passwd(directory)
     users = read_pairs(directory / "users.roles", " ")
     passwd[user] = hash_password(password)
     users[user] = role
@@ -110,7 +125,7 @@ def add_user(tier: str, user: str, role: str, password: str, directory: Path) ->
 
 
 def remove_user(tier: str, user: str, directory: Path) -> bool:
-    passwd = read_pairs(directory / "passwd", ":")
+    passwd = read_passwd(directory)
     users = read_pairs(directory / "users.roles", " ")
     found = passwd.pop(user, None) is not None
     found = users.pop(user, None) is not None or found

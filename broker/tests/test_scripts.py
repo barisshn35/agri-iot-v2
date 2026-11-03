@@ -95,6 +95,20 @@ def test_hub_cert_lists_field_address():
 
 
 @needs_bash
+def test_hub_cert_for_the_firmware_lists_the_name_and_the_address_once():
+    result = run("gen-server-cert.sh", "hub", "--san", "hub.agri-field", "--san", "192.168.50.1", "--dry-run")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count("DNS:hub.agri-field") == 1
+    assert result.stdout.count("IP:192.168.50.1") == 1
+
+
+def test_field_documents_give_the_hub_certificate_names():
+    command = "gen-server-cert.sh hub --san hub.agri-field --san 192.168.50.1"
+    assert command in (BASE / "README.md").read_text(encoding="utf-8")
+    assert command in (BASE.parent / "docs" / "field-system.md").read_text(encoding="utf-8")
+
+
+@needs_bash
 @pytest.mark.parametrize("args", [[], ["fog"], ["moon"], ["cloud", "--san", "bad name!"], ["cloud", "--days", "0"], ["cloud", "--bogus"]])
 def test_server_cert_rejects_bad_arguments(args):
     assert run("gen-server-cert.sh", *args, "--dry-run").returncode == 2

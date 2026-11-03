@@ -182,6 +182,10 @@ def load(path: str | None = None, edge_count: int | None = None) -> Inventory:
 
 
 def add_routes(inventory: Inventory) -> None:
+    access = inventory.hosts.get(inventory.raw.get("access_host"))
+    if access is not None and access.role != "monitoring":
+        for monitoring in inventory.by_role("monitoring"):
+            monitoring.routes.append(Route(str(inventory.networks["vpn"]), access.mgmt_ip, "mgmt"))
     routers = inventory.by_role("router")
     if not routers:
         return
@@ -224,6 +228,20 @@ def export_values(inventory: Inventory) -> dict[str, str]:
         "NODE_EXPORTER_PORT": str(raw["metrics_ports"]["node"]),
         "CADVISOR_PORT": str(raw["metrics_ports"]["cadvisor"]),
     }
+    hub = raw.get("field_hub") or {}
+    access_on_monitoring = inventory.access_host.role == "monitoring"
+    values.update(
+        {
+            "HUB_VPN_IP": str(hub.get("vpn_ip") or ""),
+            "HUB_WG_IF": str(hub.get("wg_interface") or "wg0"),
+            "HUB_FIELD_CIDR": str(hub.get("field_cidr") or ""),
+            "HUB_FIELD_IP": str(hub.get("field_ip") or ""),
+            "HUB_MONITOR_PORT": str(hub.get("monitor_listener_port", 1883)),
+            "HUB_PUBLISHED_PORTS": " ".join(str(port) for port in hub.get("published_ports") or []),
+            "HUB_MONITOR_SOURCE": str(nth_host(networks["vpn"], 1)) if access_on_monitoring else values["MONITORING_IP"],
+            "ACCESS_ON_MONITORING": "1" if access_on_monitoring else "0",
+        }
+    )
     for role, ports in (raw.get("published_mgmt_ports") or {}).items():
         values[f"PUBLISHED_PORTS_{role.upper()}"] = " ".join(str(port) for port in ports)
     return values

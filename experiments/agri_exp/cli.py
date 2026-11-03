@@ -5,7 +5,7 @@ import signal
 from pathlib import Path
 from typing import Callable, Sequence
 
-from . import collect, prom
+from . import collect, field_cli, prom
 from .capture import BrokerCapture, NullCapture
 from .live import StatePublisher
 from .envconfig import EXPERIMENTS_DIR, EnvError, load_env
@@ -44,6 +44,8 @@ def main(
     live_interval_s: float = 5.0,
 ) -> int:
     args = build_parser().parse_args(argv)
+    if field_cli.is_field_matrix(args.matrix):
+        return field_cli.main(argv, prompt=prompt, out=out, executor_factory=executor_factory, capture_factory=capture_factory, clock=clock)
     try:
         matrix = load_matrix(args.matrix)
     except (OSError, MatrixError) as error:

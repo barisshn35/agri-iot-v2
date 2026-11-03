@@ -5,6 +5,6 @@
       addresses: [${MGMT_ADDR}]
       routes:
         - to: default
-          via: ${MGMT_GW}
+          via: ${MGMT_GW}${MGMT_EXTRA_ROUTES}
       nameservers:
         addresses: [${MGMT_DNS}]

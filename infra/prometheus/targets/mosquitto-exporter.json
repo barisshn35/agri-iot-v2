@@ -16,5 +16,14 @@
       "vm": "cloud",
       "role": "cloud"
     }
+  },
+  {
+    "targets": [
+      "10.30.0.2:9234"
+    ],
+    "labels": {
+      "vm": "hub",
+      "role": "hub"
+    }
   }
 ]

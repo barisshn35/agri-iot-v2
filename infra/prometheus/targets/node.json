@@ -61,5 +61,14 @@
       "vm": "edge2",
       "role": "edge"
     }
+  },
+  {
+    "targets": [
+      "10.30.0.2:9100"
+    ],
+    "labels": {
+      "vm": "hub",
+      "role": "hub"
+    }
   }
 ]

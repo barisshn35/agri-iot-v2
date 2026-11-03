@@ -134,6 +134,20 @@ Anomaly finding: F1 is at chance level and this is a method mismatch, not a bug.
 
 Labels and scaling were ruled out, and training on clean data moved F1 only from 0.040 to 0.044. About 1.85 episodes are scored per 10-device run at 5 s, none in 14 of 100 runs, and none in the pilot at 5 s. The detector is unchanged, because the method is in the specification. Options for the owner: keep it and state the limit, or add temporal features (point F1 about 0.17, the best of 12 variants on the same seeds, so optimistic). The analysis reports F1 beside the chance baseline.
 
+## M7 Field system
+
+Done: `services/nodewatch/`; `field/` with `prepare-hub.sh`, access point templates, `switch-mode.sh`, `fault.sh`, `wan-counter.sh`; field target in the orchestrator with `field-f1.yml` (18 runs) and `field-f2.yml` (36 runs); hub panel access from the addendum: `infra/access/hub.conf.example`, `infra/access/forward-hub.sh`, the Monitoring route in netplan, a hub role in `firewall-role.sh`, a separate monitor listener in `broker/hub/mosquitto.conf`, and the `mgmt_bytes` column.
+
+Tests: nodewatch 29, field 103, broker 108, infra 381 passed and 4 skipped, monitor 389 passed and 1 skipped, experiments 299. `experiments/tests/test_field.py` runs fake field runs through the real `analysis.run`.
+
+Not run: real nftables, hostapd, dnsmasq, WireGuard, ufw or iptables, Docker, Mosquitto `per_listener_settings`, Linux.
+
+Choices to review: the field orchestrator runs on the hub, because SSH to the hub is open only from its uplink, and it asks the panel's `broker-state` over SSH through the tunnel; an answer without `hub` makes the run invalid. VPN `:1883` maps to container port 1884 with its own password and ACL files. F2 runs with TLS off, because the specification names no level. WAN and Wi-Fi counters run only in F1.
+
+Known gaps: `wan_down` is the moment `fault.sh` announces it, so WAN `detection_s` is about 0 by construction. Hub `link_lost` exists only after a `.link_lost` stop, otherwise `detection_s` is empty. `wan_messages` is empty if the gateway restarted. `expected_readings` is an estimate: a lost power message can count as a lost reading, and N2 loss in a node fault includes the outage. Latency samples exist only per pump action, so an operator may have to wet or dry the probe during a run. `TargetDown` fires while the hub is off. The panel shows long phases of a field run as stale. The hub is a WireGuard client, and VPN clients are NATed into mgmt-net, so a compromised hub can reach mgmt-net.
+
+Manual: hub WireGuard keys, `forward-hub.sh` on the access VM, the Monitoring static route, hub certificates and users, `prepare-hub.sh`, SSH keys and sudoers, reflashing the nodes at the prompts.
+
 ## M8 Firmware
 
 Done: `firmware/` with two roles, three modes, TLS on and off, safety behaviour, native tests. Rule vectors are the same file the decision service uses.

@@ -18,6 +18,7 @@ JOB_ROLES = {
     "vsensors": ("edge",),
     "nodewatch": (),
 }
+HUB_JOBS = ("node", "cadvisor", "mosquitto-exporter", "decision", "gateway", "nodewatch")
 ROLE_ORDER = {role: position for position, role in enumerate(("access", "monitoring", "router", "fog", "cloud", "edge"))}
 
 
@@ -32,10 +33,9 @@ def job_targets(inventory: Inventory, job: str) -> list[dict]:
         key=lambda host: (ROLE_ORDER[host.role], host.index or 0, host.name),
     )
     groups = [group(host, port) for host in hosts]
-    if job == "nodewatch":
-        hub = inventory.raw.get("field_hub") or {}
-        if hub.get("nodewatch_address"):
-            groups.append({"targets": [f"{hub['nodewatch_address']}:{port}"], "labels": {"vm": hub.get("name", "hub"), "role": "hub"}})
+    hub = inventory.raw.get("field_hub") or {}
+    if job in HUB_JOBS and hub.get("vpn_ip"):
+        groups.append({"targets": [f"{hub['vpn_ip']}:{port}"], "labels": {"vm": hub.get("name", "hub"), "role": "hub"}})
     return groups
 
 

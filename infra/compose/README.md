@@ -77,7 +77,7 @@ bash switch-placement.sh <edge|fog|cloud> [--vm edge|fog|cloud|hub] [--net-profi
 | `--vm` | VM role. Default: `AGRI_VM`, else the host name (`edge<k>`, `fog`, `cloud`, `hub`) |
 | `--net-profile` | `NET_PROFILE`, the `profile` label in results |
 | `--gateway-publisher`, `--store-and-forward` | `GATEWAY_PUBLISHER`, `DECISION_STORE_AND_FORWARD`. "Without store-and-forward" means `direct` and `off` together |
-| `--set KEY=VALUE` | Run parameters kept in `placement.env`. Allowed: `NET_PROFILE EXPERIMENT_DEVICES DEVICES SENSOR_INTERVAL_S VSENSORS_MODE SEED DURATION_S RUN_ID TIME_SCALE SIM_START_HOUR JITTER RATE_SKEW ANOMALY_RATE ACK_DELAY_MS ACK_TIMEOUT_S GATEWAY_PUBLISHER DECISION_STORE_AND_FORWARD SF_MAX_MESSAGES SCAN_STATION SCAN_START SCAN_END REPLAY_DEVICE LOG_LEVEL` |
+| `--set KEY=VALUE` | Run parameters kept in `placement.env`. Allowed: `NET_PROFILE EXPERIMENT_DEVICES DEVICES SENSOR_INTERVAL_S VSENSORS_MODE SEED DURATION_S RUN_ID TIME_SCALE SIM_START_HOUR JITTER RATE_SKEW ANOMALY_RATE ACK_DELAY_MS ACK_TIMEOUT_S GATEWAY_PUBLISHER DECISION_STORE_AND_FORWARD SF_MAX_MESSAGES SCAN_STATION SCAN_START SCAN_END REPLAY_DEVICE LOG_LEVEL DEVICE_FILTER` |
 | `--metrics` | Adds the `metrics` profile |
 | `--no-fleet` | Does not start `vsensors`, and stops it if it runs |
 | `--reset-state` | Stops the whole stack and removes its volumes: `mosquitto-data` (broker sessions and queues), `gateway-data`, `decision-data` (`/data` queues). On Edge it also deletes `labels.csv`. Datasets next to it stay |
@@ -126,4 +126,17 @@ Fog and Cloud do not write `labels.csv`. `prepare.sh` creates the directory on a
 docker compose --env-file infra/compose/<vm>/.env.example -f infra/compose/<vm>/docker-compose.yml --profile metrics config --quiet
 ```
 
-`services/nodewatch` arrives in M7. The hub stack names its image and Dockerfile already; its environment needs a review then.
+## Hub stack
+
+`field/switch-mode.sh` wraps `switch-placement.sh --vm hub` and adds `DEVICE_FILTER=n1`. See `field/README.md`.
+
+| Published | Container | Reached by |
+|---|---|---|
+| `192.168.50.1:1883`, `192.168.50.1:8883` | 1883, 8883 | Nodes |
+| `127.0.0.1:1883` | 1883 | Tools on the hub: fault.sh, the orchestrator |
+| `${MGMT_IP}:1883` | 1884, monitor listener, only user `monitor` | Monitoring VM through the tunnel |
+| `${MGMT_IP}:9108`, `9110`, `9111`, `9112`, `9234` | Metrics | Monitoring VM through the tunnel |
+
+On the hub `MGMT_IP` is the VPN address, 10.30.0.2 in `.env.example`. Without it the monitor listener falls back to `127.0.0.2`, because `127.0.0.1:1883` is already taken, and the metrics to `127.0.0.1`. Docker needs the address when it starts a container, so `field/prepare-hub.sh` orders Docker after `wg-quick@wg0` and the Wi-Fi address.
+
+`nodewatch` reads `NODEWATCH_TARGETS`, `NODEWATCH_INTERVAL_S`, `NODEWATCH_MISSED`; it has no `PLACEMENT` and no volume. `decision` takes `DEVICE_FILTER`, `n1` by default on the hub and `*` on Cloud. The orchestrator sets `n1` on Cloud for a field run. The gateway does not take it, so N2 data still flows.

@@ -129,7 +129,7 @@ def test_cloud_broker_is_tls_on_wan_b_and_mgmt():
 
 
 def test_hub_broker_binds_field_address():
-    assert services("hub")["mosquitto"]["ports"] == ["192.168.50.1:1883:1883", "192.168.50.1:8883:8883", "127.0.0.1:1883:1883"]
+    assert services("hub")["mosquitto"]["ports"] == ["192.168.50.1:1883:1883", "192.168.50.1:8883:8883", "127.0.0.1:1883:1883", "10.30.0.2:1883:1884"]
 
 
 def test_field_ip_default_matches_the_inventory():
@@ -295,7 +295,7 @@ def test_images_follow_the_name_rule():
 def test_buildable_images_point_at_existing_dockerfiles():
     for vm, name in ALL:
         build = services(vm)[name].get("build")
-        if build and name != "nodewatch":
+        if build:
             assert (COMPOSE / vm / build["context"] / build["dockerfile"]).resolve().is_file(), name
 
 

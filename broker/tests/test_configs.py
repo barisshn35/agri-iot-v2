@@ -24,7 +24,7 @@ def test_only_known_directives(tier):
             assert line.value in ("true", "false"), line
 
 
-@pytest.mark.parametrize("tier", TIERS)
+@pytest.mark.parametrize("tier", ("fog", "cloud"))
 def test_authentication_required(tier):
     lines = conf(tier)
     assert one(lines, "allow_anonymous") == "false"
@@ -102,9 +102,34 @@ def test_connection_limit_sits_under_each_listener():
 
 def test_hub_offers_plain_and_tls():
     found = listeners(conf("hub"))
-    assert set(found) == {"1883", "8883"}
+    assert set(found) == {"1883", "1884", "8883"}
     assert "certfile" not in found["1883"]
+    assert "certfile" not in found["1884"]
     assert found["8883"]["certfile"].endswith("server.crt")
+
+
+def test_hub_settings_are_per_listener_and_the_monitor_listener_has_its_own_files():
+    lines = conf("hub")
+    assert lines[0].key == "per_listener_settings" and lines[0].value == "true"
+    blocks = {}
+    current = None
+    for line in lines:
+        if line.key == "listener":
+            current = blocks.setdefault(line.value, {})
+        elif line.key in ("allow_anonymous", "password_file", "acl_file") and current is not None:
+            current[line.key] = line.value
+    assert not [line for line in lines[: [line.key for line in lines].index("listener")] if line.key in ("allow_anonymous", "password_file", "acl_file")]
+    for port in ("1883", "8883"):
+        assert blocks[port] == {
+            "allow_anonymous": "false",
+            "password_file": "/mosquitto/config/secrets/passwd",
+            "acl_file": "/mosquitto/config/secrets/acl",
+        }
+    assert blocks["1884"] == {
+        "allow_anonymous": "false",
+        "password_file": "/mosquitto/config/secrets/passwd-monitor",
+        "acl_file": "/mosquitto/config/secrets/acl-monitor",
+    }
 
 
 def test_autosave_does_not_block_every_thirty_seconds():

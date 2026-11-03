@@ -23,6 +23,7 @@ def host_vars(inventory: Inventory, host: Host) -> dict[str, str]:
         "MGMT_ADDR": host.addresses["mgmt"],
         "MGMT_GW": mgmt["gateway"],
         "MGMT_DNS": ", ".join(mgmt.get("dns") or []),
+        "MGMT_EXTRA_ROUTES": "".join(f"\n        - to: {route.to}\n          via: {route.via}" for route in host.routes if route.net == "mgmt"),
     }
     for net in ("field", "wan_a", "wan_b"):
         key = net.upper()

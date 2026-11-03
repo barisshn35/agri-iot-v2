@@ -1,0 +1,27 @@
+name: field-f2
+target: field
+description: Decisions, pump state, data loss, detection and recovery under component faults
+seed: 20261102
+randomize: true
+defaults:
+  repetitions: 3
+  timing:
+    warmup_s: 120
+    outage_at_s: 120
+    recovery_s: 300
+    drain_s: 15
+    cooldown_s: 5
+    overhead_s: 420
+experiments:
+  - name: f2
+    factors:
+      arch: [edge, fog, cloud]
+      tls: [false]
+      fault: [wan, hub, node]
+      fault_s: [2m]
+  - name: f2_long
+    factors:
+      arch: [edge, fog, cloud]
+      tls: [false]
+      fault: [wan]
+      fault_s: [10m]

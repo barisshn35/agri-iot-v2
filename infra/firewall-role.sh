@@ -6,16 +6,20 @@ BEGIN_MARK="# BEGIN agri docker-user"
 END_MARK="# END agri docker-user"
 AFTER_RULES="${UFW_AFTER_RULES:-/etc/ufw/after.rules}"
 
-usage() { echo "usage: firewall-role.sh <access|monitoring|cloud|fog|router|edge> [--also-ssh-from IP] [--inventory FILE] [--dry-run]" >&2; }
+usage() { echo "usage: firewall-role.sh <access|monitoring|cloud|fog|router|edge|hub> [--also-ssh-from IP] [--wifi-if IF] [--uplink-if IF] [--inventory FILE] [--dry-run]" >&2; }
 
 ROLE=""
 DRY_RUN=0
 INVENTORY_ARGS=()
 ALSO_SSH=()
+WIFI_IF=""
+UPLINK_IF=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift ;;
     --inventory) INVENTORY_ARGS=(--inventory "${2:?--inventory needs a value}"); shift 2 ;;
+    --wifi-if) WIFI_IF="${2:?--wifi-if needs a value}"; shift 2 ;;
+    --uplink-if) UPLINK_IF="${2:?--uplink-if needs a value}"; shift 2 ;;
     --also-ssh-from)
       [[ "${2:-}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "error: --also-ssh-from needs an IPv4 address" >&2; exit 2; }
       ALSO_SSH+=("$2")
@@ -27,12 +31,21 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$ROLE" in
-  access|monitoring|cloud|fog|router|edge) ;;
+  access|monitoring|cloud|fog|router|edge|hub) ;;
   *) echo "error: unknown role '$ROLE'" >&2; usage; exit 2 ;;
 esac
 
 VALUES="$(PYTHONPATH="$INFRA" "${PYTHON:-python3}" -m agri_infra.inventory export "${INVENTORY_ARGS[@]+"${INVENTORY_ARGS[@]}"}" | tr -d '\r')"
 eval "$VALUES"
+
+if [ "$ROLE" = hub ]; then
+  [ -n "$HUB_VPN_IP" ] || { echo "error: field_hub.vpn_ip is empty in the inventory" >&2; exit 2; }
+  if [ "$DRY_RUN" -eq 1 ]; then
+    WIFI_IF="${WIFI_IF:-<wifi interface>}"
+    UPLINK_IF="${UPLINK_IF:-<uplink interface>}"
+  fi
+  [ -n "$WIFI_IF" ] && [ -n "$UPLINK_IF" ] || { echo "error: role hub needs --wifi-if and --uplink-if" >&2; exit 2; }
+fi
 
 ufw_do() {
   printf '  ufw'
@@ -65,6 +78,34 @@ base_rules() {
   ufw_do delete allow from "$MGMT_CIDR" to any port 22 proto tcp || true
 }
 
+hub_rules() {
+  allow "$HUB_FIELD_CIDR" 1883 tcp "mosquitto from the field network"
+  allow "$HUB_FIELD_CIDR" 8883 tcp "mosquitto tls from the field network"
+  allow "$HUB_FIELD_CIDR" 123 udp "chrony from the field network"
+  ufw_do allow in on "$WIFI_IF" to any port 67 proto udp comment "dhcp for the nodes"
+  ufw_do allow in on "$UPLINK_IF" to any port 22 proto tcp comment "ssh from the uplink"
+  ufw_do delete allow from "$HUB_FIELD_CIDR" to any port 22 proto tcp || true
+  local port
+  for port in "$NODE_EXPORTER_PORT" $HUB_PUBLISHED_PORTS; do
+    ufw_do allow in on "$HUB_WG_IF" from "$HUB_MONITOR_SOURCE" to any port "$port" proto tcp comment "monitoring through the tunnel"
+  done
+  ufw_do default deny routed
+  ufw_do route deny in on "$WIFI_IF" out on "$UPLINK_IF" comment "no internet from the field network"
+}
+
+hub_docker_block() {
+  printf '%s\n' "$BEGIN_MARK" "*filter" ":DOCKER-USER - [0:0]"
+  local port
+  for port in 1883 8883; do
+    printf '%s\n' "-A DOCKER-USER -p tcp -m conntrack --ctorigdst $HUB_FIELD_IP --ctorigdstport $port --ctdir ORIGINAL ! --ctorigsrc $HUB_FIELD_CIDR -j DROP"
+  done
+  for port in $HUB_PUBLISHED_PORTS; do
+    printf '%s\n' "-A DOCKER-USER ! -i $HUB_WG_IF -p tcp -m conntrack --ctorigdst $HUB_VPN_IP --ctorigdstport $port --ctdir ORIGINAL -j DROP"
+    printf '%s\n' "-A DOCKER-USER -p tcp -m conntrack --ctorigdst $HUB_VPN_IP --ctorigdstport $port --ctdir ORIGINAL ! --ctorigsrc $HUB_MONITOR_SOURCE/32 -j DROP"
+  done
+  printf '%s\n' "-A DOCKER-USER -j RETURN" "COMMIT" "$END_MARK"
+}
+
 docker_block() {
   local port
   printf '%s\n' "$BEGIN_MARK" "*filter" ":DOCKER-USER - [0:0]"
@@ -75,9 +116,13 @@ docker_block() {
 }
 
 docker_rules() {
-  local block current work
-  block="$(docker_block "$@")"
   echo "  DOCKER-USER in $AFTER_RULES: published ports $* only from $MONITORING_IP"
+  write_docker_block "$(docker_block "$@")"
+}
+
+write_docker_block() {
+  local block current work
+  block="$1"
   if [ "$DRY_RUN" -eq 1 ]; then
     printf '%s\n' "$block" | sed 's/^/    /'
     return 0
@@ -99,7 +144,11 @@ docker_rules() {
 }
 
 echo "ufw rules for role $ROLE"
-base_rules
+if [ "$ROLE" = hub ]; then
+  hub_rules
+else
+  base_rules
+fi
 case "$ROLE" in
   access)
     ;;
@@ -130,6 +179,10 @@ case "$ROLE" in
   edge)
     allow "$MONITORING_IP" "$CADVISOR_PORT" tcp "cadvisor from monitoring"
     docker_rules $PUBLISHED_PORTS_EDGE
+    ;;
+  hub)
+    echo "  DOCKER-USER in $AFTER_RULES: 1883 and 8883 on $HUB_FIELD_IP only from $HUB_FIELD_CIDR; $HUB_PUBLISHED_PORTS on $HUB_VPN_IP only from $HUB_MONITOR_SOURCE on $HUB_WG_IF"
+    write_docker_block "$(hub_docker_block)"
     ;;
 esac
 if [ "$DRY_RUN" -eq 1 ]; then

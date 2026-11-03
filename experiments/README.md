@@ -1,6 +1,6 @@
 # experiments
 
-Experiment orchestrator for the virtual testbed. It runs on the Monitoring VM, drives the other VMs by SSH with the repository scripts, and writes one folder per run. Specification section 4.5. `analysis/` reads what is described under "Run data layout".
+Experiment orchestrator. The field target is described in "Field target". For the virtual testbed it runs on the Monitoring VM, drives the other VMs by SSH with the repository scripts, and writes one folder per run. Specification section 4.5. `analysis/` reads what is described under "Run data layout".
 
 ```
 python run.py matrices/pilot.yml --dry-run
@@ -433,6 +433,90 @@ Services restart in every run, so counters start near 0 when the fleet starts. `
 
 Everything received from that broker, one JSON object per line: `rx_ts`, `topic`, `payload` (the message as a string, unparsed). Topics: `agri/results/+`, `agri/actuator/+`, `agri/anomaly/+`, `agri/status/+`, and `agri/sensors/+` in outage runs. Latency runs do not capture readings, to keep the disk usage low; use `vs_messages_published_total` and `decision_messages_total` there. Compare `agri/status/router` to `outage.csv` only as a check.
 
+## Field target
+
+Independent of the virtual campaign: own matrices, own environment file, own data folders. `run.py` sees `target: field` in the matrix and switches to the field target, so the command is the same.
+
+```
+python run.py matrices/field-f1.yml --dry-run
+python run.py matrices/field-f1.yml
+python run.py matrices/field-f2.yml --only f2-fog-tls0-node-o120-k00
+```
+
+It runs **on the hub**, from a checkout, with `cp env-field.example.yml env-field.yml`. SSH to the hub is open only from its uplink and the access VM forwards no SSH, so Monitoring cannot drive it. Hub commands run locally. Cloud and Monitoring commands go over SSH through the tunnel. Do not run a virtual campaign at the same time: they share Cloud and the panel state file, and the field target refuses to start if it sees a foreign run.
+
+| Key of `env-field.yml` | Default | Meaning |
+|---|---|---|
+| `wifi_if` | required | Wi-Fi interface for the byte counters |
+| `panel_internal_url` | empty, check skipped | Asked with `curl` on Monitoring |
+| `paths.repo_dir` | `~/agri-iot-v2` | Checkout on Cloud |
+| `paths.monitoring_state_dir` | `~/agri-iot-v2/experiments/state` | Where the panel reads `current.json` |
+| `brokers.hub` | `orchestrator` | 127.0.0.1:1883 |
+| `brokers.cloud` | `orchestrator` | 10.20.0.11:8883 with TLS, through the tunnel, so the capture counts as `mgmt_bytes` and never as data leaving the field |
+| `ssh`, `inventory`, `data_dir` | As above | |
+
+| Matrix | Runs | Conditions | Estimated |
+|---|---|---|---|
+| `field-f1.yml` | 18 | architecture × TLS | 7 h 18 min |
+| `field-f2.yml` | 36 | 9 at 2 min, wan × architecture at 10 min | 12 h 12 min |
+
+F2 runs with TLS off. The specification does not name a level, and this is a choice to review. Run id: `<experiment>-<arch>-tls<0|1>[-<fault>-o<fault_s>]-k<rep>`. The estimate includes 420 s per run for reflashing and setup.
+
+### Life of a field run
+
+`agri_exp.field_orchestrator.FIELD_PHASES`: `versions`, `firmware`, `reset`, `services`, `capture`, `warmup`, `measure`, `outage`, `recovery`, `drain`, `capture_stop`, `teardown`, `collect`. `outage` is the fault, named so the panel shades it.
+
+| Phase | Action |
+|---|---|
+| `firmware` | When mode or TLS differs from the last flash, the operator gets the `pio` commands and presses Enter. The state file remembers the last flash |
+| `reset`, `services` | `field/switch-mode.sh` on the hub and `switch-placement.sh --vm cloud` on Cloud, with `DEVICE_FILTER=n1` for both decision services |
+| `warmup` | Asks the panel before it ends, see `docs/monitoring.md` |
+| `measure` | F1: `wan-counter.sh start`, Wi-Fi counters, `measure_s`. F2: waits `outage_at_s`; no counters |
+| `outage`, `recovery` | F2: `sudo -n field/fault.sh <fault> <s>`. For `node` the operator cuts N2 at the prompt and restores it at the next one. Then `recovery_s` |
+
+Status: `invalid` when the firmware reports another mode or TLS, the panel holds a connection or cannot be asked. `incomplete` with a gap: `broker` (hub always, Cloud only in `cloud`), `node_missing`, `wan_counter`, `wifi_counters`, `clock_offset`, `fault_times`. Exit 4 from `fault.sh` stops the campaign. `firmware_check` covers N1 mode and TLS from `agri/power/n1`, and N2 mode from `agri/sensors/n2`. N2 TLS cannot be seen.
+
+### Field run data layout
+
+The format is the one in `analysis/README.md`, section "Field input format". All paths are below `<data_dir>`, on the hub. Copy them to the analysis machine after a campaign, so no data crosses the WAN during a run.
+
+```
+field-f1/  campaign.json state.json index.csv _attempts/
+  <run_id>/  meta.json power.csv results.csv traffic.csv readings.csv mqtt_hub.jsonl.gz mqtt_cloud.jsonl.gz
+field-f2/  campaign.json state.json index.csv _attempts/
+  <run_id>/  meta.json fault.csv actuator.csv events.csv readings.csv mqtt_hub.jsonl.gz mqtt_cloud.jsonl.gz
+```
+
+| File | Columns | Source |
+|---|---|---|
+| `power.csv` | `run_id,msg_id,device_id,ts,arch,tls,current_ma,voltage_v,power_mw,rx_ts` | `agri/power/+`. `tls` is `true` or `false` |
+| `results.csv` | `run_id,msg_id,arch,profile,devices,t_sensor,t_decision,t_actuator,latency_ms,decision_ms,broker,rx_ts` | See below. `profile` is `clear`, `devices` is 1, the decision service sees only N1 |
+| `traffic.csv` | `run_id,ts_start,ts_end,wan_tx_bytes,wan_rx_bytes,wan_messages,mgmt_bytes,wifi_tx_bytes,wifi_rx_bytes` | One row. From `wan-counter.sh`: `cloud_tx_bytes`, `cloud_rx_bytes`, `messages`, `mgmt_bytes`. Wi-Fi: end minus start of the `/sys/class/net` counters, hub view. `wan_messages` can be empty |
+| `readings.csv` | `run_id,msg_id,device_id,ts,soil_moisture,soil_moisture_30,soil_temp_c,temp_c,humidity,pressure_hpa,lux,rain,rx_ts` | `agri/sensors/+`, values as received |
+| `fault.csv` | `run_id,fault,target,requested_s,start_ts,end_ts,exit_code` | One row, times from `fault.sh` stdout, hub clock. `target` is `n2` for `node`, otherwise `hub` |
+| `actuator.csv` | `run_id,msg_id,device_id,ts,action,reason,rx_ts` | `agri/actuator/+`. Endings `.link_lost`, `.max_run`, `.no_flow` are safety events |
+| `events.csv` | `run_id,ts,node,event,target` | See below |
+
+Rows are unique per message, sorted by time, and include everything captured, so filter on `window`. In `readings.csv` N1 `humidity` and N2 `soil_moisture` are **placeholders, not measurements**: 0 and 100 from the firmware, and N1 `temp_c` repeats the soil temperature. `analysis.field.NOT_MEASURED` keeps them out of its tables.
+
+**Latency join.** Edge mode publishes no `agri/results`. The firmware reuses the reading `msg_id` on the actuator message, so `results.csv` in `edge` joins `agri/sensors/n1` and `agri/actuator/n1` on `msg_id`: `t_sensor` is the reading `ts`, `t_actuator` the actuator `ts`, `decision_ms` the actuator value, `t_decision` is `t_sensor + decision_ms`. Device stops have their own `msg_id` and never join. In `fog` and `cloud` the rows come from `agri/results/<arch>`, primary broker first. `decision_ms` in `edge` is rule time on the node, and in the other modes `t_decision - t_sensor` across the network.
+
+**Events.**
+
+| Fault | `event` | Source | Meaning of the time |
+|---|---|---|---|
+| any | `node_lost`, `node_back` | `agri/status/nodewatch` | Detection on the hub. Real for `node`. After a `hub` fault nodewatch starts over and may report these too; analysis reads only the events of its fault |
+| `wan` | `wan_down` | `agri/status/fieldfog` | **The moment `fault.sh` announced it, so `detection_s` is about 0 by construction.** Nothing on the hub reports the loss of the WAN: the gateway status goes through the same dead link |
+| `wan` | `wan_up` | In `cloud`, the first N1 or N2 message that reached the Cloud broker after the fault, `rx_ts`, node `gateway-hub`. In `edge` and `fog`, `agri/status/fieldfog` | Real recovery in `cloud` |
+| `hub` | `link_lost` | First `.link_lost` stop of N1 after the fault start | Exists only when the pump was open in `fog` or `cloud`. Otherwise no row and `detection_s` is empty |
+| `hub` | `link_back` | First N1 heartbeat received after the fault end, `rx_ts` | |
+
+**`expected_readings`** in `meta.json`, per device: the larger of two estimates. Cadence: window length divided by the firmware interval, N1 5 s, N2 10 s, in `edge` the 60 s summary. Sequence: per boot, the span of `seq` in `msg_id` minus the ids known to be power messages or device stops. A lost power message counts as a lost reading in the sequence estimate. Readings the sampled node never produced because it was off count as lost, as in the analysis generator. So in F2 `node`, the loss of N2 includes the fault itself.
+
+Other `meta.json` keys: `target` (`field`), `matrix`, `condition` (`experiment`, `rep`, `arch`, `tls`, `fault`, `fault_s`, and `profile`, `devices`, `outage_s`, `store_forward` for the panel), `timing`, `phases`, `window`, `fault` (`down_ts`, `up_ts`, `duration_s`, `exit_code`, `operator_restore_ts`), `firmware`, `firmware_check`, `panel_check`, `panel_state_failures`, `gaps`, `warnings`, `brokers`, `messages`, `wan`, `wifi`, `expected_readings`, `clock_offset`, `versions`.
+
+`index.csv`: `run_id,experiment,rep,seed,arch,tls,fault,fault_s,status,window_start,window_end,results,gaps,warnings`. The raw captures also hold `agri/anomaly/+` and every status field, such as RSSI and `buffer_len`.
+
 ## Not carried over
 
 | Old code | Why |
@@ -451,4 +535,4 @@ Linux: `python3.12 tools/run_tests.py experiments`
 
 Windows: `py -3.12 tools\run_tests.py experiments`
 
-No VM, Docker or real broker. `tests/conftest.py` has a fake testbed that answers the remote commands and acts as Prometheus, and it uses `FakeBroker` from `agri_common.testing`. `tests/fake_ssh.py` stands in for the `ssh` program, so the real subprocess code runs. One test uses a real HTTP client against a local fake Prometheus. `tests/test_contracts.py` checks the interfaces against the real files of `infra/`, `router/`, `broker/`, `monitor/` and `services/`, and calls the real `switch-placement.sh --dry-run`. That test skips visibly when bash is missing.
+No VM, Docker or real broker. `tests/test_field.py` has its own fake field bed, compares the written columns with `analysis/make_fake_data.py`, and feeds collected runs through the real `analysis.run` when `analysis/.venv` exists; otherwise that one test skips with the reason. `tests/conftest.py` has a fake testbed that answers the remote commands and acts as Prometheus, and it uses `FakeBroker` from `agri_common.testing`. `tests/fake_ssh.py` stands in for the `ssh` program, so the real subprocess code runs. One test uses a real HTTP client against a local fake Prometheus. `tests/test_contracts.py` checks the interfaces against the real files of `infra/`, `router/`, `broker/`, `monitor/` and `services/`, and calls the real `switch-placement.sh --dry-run`. That test skips visibly when bash is missing.

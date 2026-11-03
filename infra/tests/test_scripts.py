@@ -22,6 +22,7 @@ INVALID = {
     "access/setup-access.sh": ["--bogus"],
     "access/add-peer.sh": [],
     "access/gen-client-key.sh": [],
+    "access/forward-hub.sh": ["--bogus"],
     "compose/compose.sh": [],
     "compose/switch-placement.sh": [],
 }
@@ -38,6 +39,7 @@ VALID = {
     "access/setup-access.sh": ["--mgmt-if", "ens192"],
     "access/add-peer.sh": ["laptop", "A" * 43 + "=", "10.30.0.2"],
     "access/gen-client-key.sh": ["laptop"],
+    "access/forward-hub.sh": ["--mgmt-if", "ens192"],
     "compose/compose.sh": ["--vm", "fog", "ps"],
     "compose/switch-placement.sh": ["fog", "--vm", "fog"],
 }
@@ -162,7 +164,7 @@ def test_no_secrets_or_keys_in_the_folder():
 
 def test_access_only_has_examples():
     names = {path.name for path in (INFRA / "access").iterdir()}
-    assert names == {"setup-access.sh", "add-peer.sh", "gen-client-key.sh", "wg0.conf.example", "client.conf.example"}
+    assert names == {"setup-access.sh", "add-peer.sh", "gen-client-key.sh", "forward-hub.sh", "wg0.conf.example", "client.conf.example", "hub.conf.example"}
     client = (INFRA / "access" / "client.conf.example").read_text(encoding="utf-8")
     assert re.search(r"^PrivateKey =\s*$", client, re.M)
     assert re.search(r"^PublicKey =\s*$", client, re.M)

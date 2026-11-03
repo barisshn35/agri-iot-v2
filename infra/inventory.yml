@@ -44,7 +44,12 @@ monitor_docker_cidr: 172.28.0.0/24
 
 field_hub:
   name: hub
-  nodewatch_address: null
+  vpn_ip: 10.30.0.2
+  wg_interface: wg0
+  field_cidr: 192.168.50.0/24
+  field_ip: 192.168.50.1
+  monitor_listener_port: 1883
+  published_ports: [1883, 9108, 9110, 9111, 9112, 9234]
 
 metrics_ports:
   node: 9100

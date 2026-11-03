@@ -124,7 +124,7 @@ def test_job_file_names_and_ports():
     assert targets["gateway"][0]["targets"][0].endswith(":9110")
     assert targets["vsensors"][0]["targets"][0].endswith(":9109")
     assert targets["node"][0]["targets"][0].endswith(":9100")
-    assert targets["nodewatch"] == []
+    assert targets["nodewatch"] == [{"targets": ["10.30.0.2:9112"], "labels": {"vm": "hub", "role": "hub"}}]
 
 
 def vms_of(groups):
@@ -133,11 +133,11 @@ def vms_of(groups):
 
 def test_targets_per_job():
     targets = promsd.all_targets(inventory.load())
-    assert vms_of(targets["node"]) == ["access", "monitoring", "router", "fog", "cloud", "edge1", "edge2"]
-    assert vms_of(targets["cadvisor"]) == ["fog", "cloud", "edge1", "edge2"]
-    assert vms_of(targets["mosquitto-exporter"]) == ["fog", "cloud"]
-    assert vms_of(targets["decision"]) == ["fog", "cloud", "edge1", "edge2"]
-    assert vms_of(targets["gateway"]) == ["fog", "edge1", "edge2"]
+    assert vms_of(targets["node"]) == ["access", "monitoring", "router", "fog", "cloud", "edge1", "edge2", "hub"]
+    assert vms_of(targets["cadvisor"]) == ["fog", "cloud", "edge1", "edge2", "hub"]
+    assert vms_of(targets["mosquitto-exporter"]) == ["fog", "cloud", "hub"]
+    assert vms_of(targets["decision"]) == ["fog", "cloud", "edge1", "edge2", "hub"]
+    assert vms_of(targets["gateway"]) == ["fog", "edge1", "edge2", "hub"]
     assert vms_of(targets["vsensors"]) == ["edge1", "edge2"]
 
 
@@ -145,13 +145,22 @@ def test_targets_follow_the_edge_count():
     targets = promsd.all_targets(inventory.load(edge_count=7))
     assert vms_of(targets["vsensors"])[-1] == "edge7"
     assert len(targets["vsensors"]) == 7
-    assert len(targets["node"]) == 12
+    assert len(targets["node"]) == 13
 
 
-def test_nodewatch_target_comes_from_the_hub_entry(tmp_path):
-    path = write_inventory(tmp_path, lambda raw: raw["field_hub"].update(nodewatch_address="10.30.0.9"))
-    groups = promsd.all_targets(inventory.load(path))["nodewatch"]
-    assert groups == [{"targets": ["10.30.0.9:9112"], "labels": {"vm": "hub", "role": "hub"}}]
+def test_hub_targets_come_from_the_hub_entry(tmp_path):
+    path = write_inventory(tmp_path, lambda raw: raw["field_hub"].update(vpn_ip="10.30.0.9"))
+    targets = promsd.all_targets(inventory.load(path))
+    assert targets["nodewatch"] == [{"targets": ["10.30.0.9:9112"], "labels": {"vm": "hub", "role": "hub"}}]
+    assert targets["node"][-1] == {"targets": ["10.30.0.9:9100"], "labels": {"vm": "hub", "role": "hub"}}
+    assert "hub" not in vms_of(targets["vsensors"])
+
+
+def test_no_hub_targets_without_a_vpn_address(tmp_path):
+    path = write_inventory(tmp_path, lambda raw: raw["field_hub"].update(vpn_ip=None))
+    targets = promsd.all_targets(inventory.load(path))
+    assert targets["nodewatch"] == []
+    assert "hub" not in vms_of(targets["node"])
 
 
 def test_committed_targets_are_current():

@@ -3,7 +3,7 @@
 | VM | vCPU / RAM / disk | mgmt-net | Experiment network | Routes |
 |---|---|---|---|---|
 | access | 1 / 1 GB / 20 GB | 10.20.0.5 | – | – |
-| monitoring | 2 / 4 GB / 40 GB | 10.20.0.10 | – | – |
+| monitoring | 2 / 4 GB / 40 GB | 10.20.0.10 | – | 10.30.0.0/24 via 10.20.0.5, to reach the field hub |
 | cloud | 4 / 8 GB / 40 GB | 10.20.0.11 | wan-b 10.10.3.1 | 10.10.2.0/24 and 10.10.1.0/24 via 10.10.3.254 |
 | fog | 2 / 4 GB / 30 GB | 10.20.0.12 | field-net 10.10.1.1, wan-a 10.10.2.1 | 10.10.3.0/24 via 10.10.2.254 |
 | router | 1 / 1 GB / 20 GB | 10.20.0.13 | wan-a 10.10.2.254, wan-b 10.10.3.254 | ip_forward=1 |

@@ -30,6 +30,7 @@ services:
       - "${FIELD_IP:-192.168.50.1}:1883:1883"
       - "${FIELD_IP:-192.168.50.1}:8883:8883"
       - "127.0.0.1:1883:1883"
+      - "${MGMT_IP:-127.0.0.2}:1883:1884"
     volumes:
       - ../../../broker/hub:/mosquitto/config:ro
       - mosquitto-data:/mosquitto/data
@@ -112,6 +113,7 @@ services:
       MQTT_PASSWORD: ${DECISION_MQTT_PASSWORD:-}
       NET_PROFILE: ${NET_PROFILE:-clear}
       EXPERIMENT_DEVICES: ${EXPERIMENT_DEVICES:-0}
+      DEVICE_FILTER: ${DEVICE_FILTER:-n1}
       ACK_TIMEOUT_S: ${ACK_TIMEOUT_S:-30}
       DECISION_STORE_AND_FORWARD: ${DECISION_STORE_AND_FORWARD:-on}
       SF_MAX_MESSAGES: ${SF_MAX_MESSAGES:-660000}
@@ -146,6 +148,9 @@ services:
       MQTT_PORT: "1883"
       MQTT_USER: ${NODEWATCH_MQTT_USER:-nodewatch}
       MQTT_PASSWORD: ${NODEWATCH_MQTT_PASSWORD:-}
+      NODEWATCH_TARGETS: ${NODEWATCH_TARGETS:-n1,n2}
+      NODEWATCH_INTERVAL_S: ${NODEWATCH_INTERVAL_S:-10}
+      NODEWATCH_MISSED: ${NODEWATCH_MISSED:-3}
       METRICS_PORT: "9112"
       LOG_LEVEL: ${LOG_LEVEL:-info}
     healthcheck:
