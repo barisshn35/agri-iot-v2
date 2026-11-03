@@ -4,7 +4,7 @@ import { buildUrl } from "../lib/api";
 import { fmtNum } from "../lib/format";
 import { seriesVar } from "../lib/theme";
 import { useApi } from "../lib/time";
-import { Plot, type PlotSeries, type Row } from "../components/RunCharts";
+import { MarkerLegend, Plot, type PlotMarker, type PlotSeries, type Row } from "../components/RunCharts";
 import { Legend, swatches } from "../components/ChartParts";
 import { Button, EmptyState, ErrorState, Mono, Panel, Segmented, SelectField, Skeleton } from "../components/ui";
 
@@ -107,6 +107,14 @@ function ChartBlock({ chart, output, rq, lang }: { chart: Chart; output: string;
     const { rows, numeric } = toRows(chart);
     const series: PlotSeries[] = (chart.series ?? []).map((s, i) => ({ key: s.id, label: s.label[lang], color: `var(${seriesVar(i)})` }));
     const keysWithError = new Set((chart.series ?? []).filter((s) => s.points.some((p) => typeof p.low === "number")).map((s) => s.id));
+    const colorVars = new Map((chart.series ?? []).map((s, i) => [s.id, seriesVar(i)]));
+    const markers: PlotMarker[] = (chart.markers ?? []).map((m) => ({
+      axis: m.axis,
+      value: m.value,
+      label: m.label[lang],
+      secondary: m.limit !== undefined && m.limit !== "primary",
+      colorVar: m.series ? colorVars.get(m.series) : undefined,
+    }));
     body = (
       <>
         <p className="mb-2 text-sm text-ink-2">{`${chart.y_axis?.label[lang] ?? ""} · ${chart.x_axis?.label[lang] ?? ""}`}</p>
@@ -119,13 +127,14 @@ function ChartBlock({ chart, output, rq, lang }: { chart: Chart; output: string;
           yLog={chart.y_axis?.scale === "log"}
           series={series}
           errorKey={(s) => (keysWithError.has(s.key) ? `${s.key}__err` : undefined)}
-          markers={(chart.markers ?? []).map((m) => ({ axis: m.axis, value: m.value, label: m.label[lang], secondary: m.limit !== undefined && m.limit !== "primary" }))}
+          markers={markers}
           bands={(chart.shaded ?? []).map((b) => ({ from: b.from, to: b.to, label: b.label[lang] }))}
           yFormat={(v) => `${fmtNum(locale, v, 2)}${unit}`}
           height={280}
           ariaLabel={title}
         />
         <Legend label={t("chart.legend")} items={series.map((s) => ({ key: s.key, label: s.label, swatch: swatches.lane(s.color.slice(4, -1)) }))} />
+        <MarkerLegend markers={markers} />
       </>
     );
   }

@@ -258,3 +258,13 @@ Done: the orchestrator runs on Monitoring and connects to the hub at 10.30.0.2 o
 Check before a campaign: a hub capture and SSH sessions now cross the tunnel, so they count in `mgmt_bytes` and use the uplink. They stay out of data leaving the field, which is only Cloud:8883. If the tunnel is down, the hub loses its upstream time and serves the nodes from `local stratum 10 orphan`, and hub commands fail, so the run is `failed`. If the access VM is on Monitoring, chrony on Monitoring needs `--allow 10.30.0.2/32`, in `docs/field-system.md`.
 
 Tests: infra 389 passed and 4 skipped, field 104, experiments 305. Not run: real iptables, ufw, chrony, ssh through a real tunnel.
+
+### 5. Threshold labels on the comparison page
+
+Done: markers at one position are grouped into a numbered badge above or beside the plot, and the full text is in a numbered legend under the chart, so labels cannot collide at any width. Coincident lines are stacked segments, each with its series colour and its own dash for primary or sensitivity.
+
+Checked in a browser against a local stub and a fixture copy with 13 markers, 6 of them at one x value: screenshots at 1280 in Turkish and English, 768 in English, 375 in Turkish and English; 320 in English by a DOM check. No badge overlapped or clipped. `npm run lint`, `typecheck`, `build` pass. The check after the last width change covered 375 in English only.
+
+Changes to review: a threshold outside the data range now stays visible and extends the axis, so a threshold far above the data squashes the curves. Marker lines tied to a series use the series colour. The y axis is 76 px wide, which also applies to the live run page, not opened in a browser.
+
+Not run: the real backend, real analysis output, 320 and 768 in Turkish. Seen and left: the bottom navigation breaks "Infrastructure" mid-word at 375 px. Markers 1 px apart have separate badges but their lines nearly coincide.
