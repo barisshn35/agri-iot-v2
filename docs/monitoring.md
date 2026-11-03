@@ -51,7 +51,7 @@ Field data comes from broker subscriptions, so it stops updating during any run.
 
 `live.json`: `run_id`, `windows` [{`t`, `n_results`, `n_expected`, `p50_ms`, `p95_ms`, `queue_len`, `decision_cpu`}]. Any value except `t` may be null. A null latency draws a gap.
 
-Run data is described in `experiments/README.md`, section "Run data layout". The panel reads `condition`, `status`, `error`, `gaps`, `clock_offset.max_abs_offset_ms`, `store_forward_check.ok`, `profile_check.ok` (shown as "–" when absent) and `phases`. `_attempts/` is ignored.
+Run data is described in `experiments/README.md`, section "Run data layout". The panel reads `condition`, `status`, `error`, `gaps`, `clock_offset.max_abs_offset_ms`, `store_forward_check.ok`, `profile_check.status` (`pass`, `fail`; `skipped` or absent is shown as "–") and `phases`. `_attempts/` is ignored.
 
 ## Analysis output
 

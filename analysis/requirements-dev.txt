@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest==9.1.1
+fastjsonschema==2.22.3
+scikit-posthocs==0.17.1

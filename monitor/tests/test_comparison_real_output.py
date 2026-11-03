@@ -1,0 +1,60 @@
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app.comparison import REQUIRED_CHARTS, RQS, list_outputs, load_comparison, source_csv_path
+
+REPO = Path(__file__).resolve().parents[2]
+SKIP_REASON = "the analysis venv is missing, so make_fake_data and analysis.run cannot run here. Run tools/run_tests.py analysis first or set ANALYSIS_PYTHON. analysis/tests/test_pipeline.py runs the same check with this loader"
+
+
+def analysis_python() -> str | None:
+    configured = os.environ.get("ANALYSIS_PYTHON")
+    candidates = [Path(configured)] if configured else []
+    candidates += [REPO / "analysis" / ".venv" / "Scripts" / "python.exe", REPO / "analysis" / ".venv" / "bin" / "python"]
+    for candidate in candidates:
+        if candidate.is_file():
+            probe = subprocess.run([str(candidate), "-c", "import numpy, pandas, scipy, matplotlib"], capture_output=True)
+            if probe.returncode == 0:
+                return str(candidate)
+    return None
+
+
+@pytest.fixture(scope="module")
+def real_output(tmp_path_factory) -> Path:
+    python = analysis_python()
+    if python is None:
+        pytest.skip(SKIP_REASON)
+    base = tmp_path_factory.mktemp("real_analysis")
+    data, out = base / "campaign", base / "output"
+    for arguments in (["analysis.make_fake_data", str(data), "--invalid", "1", "--failed", "1"], ["analysis.run", str(data), "--out", str(out), "--lang", "en", "--formats", "svg"]):
+        done = subprocess.run([python, "-m", *arguments], cwd=REPO, capture_output=True, text=True, timeout=600)
+        assert done.returncode == 0, done.stderr
+    return out
+
+
+def test_real_output_is_listed(real_output):
+    assert list_outputs(real_output) == ["."]
+
+
+@pytest.mark.parametrize("rq", RQS)
+def test_real_output_loads_with_every_required_chart(real_output, rq):
+    result = load_comparison(real_output, ".", rq)
+    assert result["status"] == "ok", result["reason"]
+    assert result["missing"] == []
+    ids = {chart["id"] for chart in result["charts"]}
+    assert set(REQUIRED_CHARTS[rq]) <= ids
+    assert all(chart["source_available"] for chart in result["charts"])
+    assert all(chart["has_data"] for chart in result["charts"])
+    assert result["manifest"]["file"] == "manifest.json"
+    for chart in result["charts"]:
+        assert source_csv_path(real_output, ".", rq, chart["source_csv"]).is_file()
+
+
+def test_real_summary_is_stable_json(real_output):
+    for rq in RQS:
+        raw = (real_output / rq / "panel_summary.json").read_text(encoding="utf-8")
+        assert raw == json.dumps(json.loads(raw), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"

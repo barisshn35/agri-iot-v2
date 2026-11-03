@@ -109,6 +109,31 @@ Choices to review: `anomaly_rate` 0.02; `interval_s` {5, 1} replaces `rate_hz`; 
 
 Manual: `setup-router.sh` writes no sudoers rule, so the operator must allow `sudo -n` for the router scripts and `pkill`.
 
+## M6 Analysis
+
+Done: `analysis/` with `python -m analysis.run <data> [--matrix NAME] [--out DIR]`. All tables and figures per RQ, run-level statistics with exact or seeded Monte Carlo permutation Kruskal-Wallis, Dunn with Holm, epsilon squared, the power model, the field tables, `panel_summary.json` per RQ and `manifest.json`.
+
+Tests: analysis 65 passed, including a byte comparison of PNG, SVG, CSV and JSON across two folders and `PYTHONHASHSEED` values. `monitor/tests/test_comparison_real_output.py` loads the same output through the panel loader; `analysis` now runs before `monitor` in `tools/packages.txt`, so CI runs that test instead of skipping it.
+
+Not run: real campaign data.
+
+Changed from the old code: Router is out of the `roles_included` energy sum; p99 is suppressed below n=100; the exact or Monte Carlo permutation p was added.
+
+Corrected in the panel: `monitor/app/campaign.py` read `profile_check.ok`, but the orchestrator writes `status`, so the column always showed a dash.
+
+Choices to review: scalability limits of 500 ms p95 and 1 % loss are assumptions. N1 `temp_c` copies `soil_temp_c`, so it is excluded from sensor values with the placeholders.
+
+Anomaly finding: F1 is at chance level and this is a method mismatch, not a bug. The Isolation Forest scores absolute levels with no temporal context, while `stuck` and `drift` stay inside the normal range. Over 200 device-runs per row:
+
+| `TIME_SCALE` / interval | Flag rate | Precision | Recall | Point F1 | Episode F1 |
+|---|---|---|---|---|---|
+| 60 / 5 s | 0.718 | 0.020 | 0.747 | 0.039 | 0.113 |
+| 360 / 5 s | 0.088 | 0.025 | 0.112 | 0.040 | 0.044 |
+| 60 / 1 s | 0.522 | 0.028 | 0.692 | 0.054 | 0.059 |
+| 360 / 1 s | 0.506 | 0.022 | 0.524 | 0.042 | 0.068 |
+
+Labels and scaling were ruled out, and training on clean data moved F1 only from 0.040 to 0.044. About 1.85 episodes are scored per 10-device run at 5 s, none in 14 of 100 runs, and none in the pilot at 5 s. The detector is unchanged, because the method is in the specification. Options for the owner: keep it and state the limit, or add temporal features (point F1 about 0.17, the best of 12 variants on the same seeds, so optimistic). The analysis reports F1 beside the chance baseline.
+
 ## M8 Firmware
 
 Done: `firmware/` with two roles, three modes, TLS on and off, safety behaviour, native tests. Rule vectors are the same file the decision service uses.

@@ -158,6 +158,18 @@ def write_meta(data, run_id, status="ok", family="latency", rep=1, arch="fog", *
     (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
 
 
+@pytest.mark.parametrize("block, shown", [
+    ({"status": "pass", "detail": "x"}, True),
+    ({"status": "fail", "detail": "x"}, False),
+    ({"status": "skipped", "detail": "x"}, None),
+])
+def test_campaign_page_reads_orchestrator_profile_check(world, block, shown):
+    client, _, _, data, _ = world
+    write_meta(data, "latency-fog-rural-n10-i5-k01", profile_check=block)
+    run = client.get("/api/campaign").json()["runs"][0]
+    assert run["profile_check"] is shown
+
+
 def test_campaign_page_reads_meta_files(world):
     client, _, _, data, _ = world
     write_meta(data, "latency-fog-rural-n10-i5-k01")

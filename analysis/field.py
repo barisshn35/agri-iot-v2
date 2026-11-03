@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from . import panel, stats
+from .common import sort_frame
+from .config import FAULTS, Params
+from .load import Dataset, Run
+
+GROUP_F1 = "field_f1"
+GROUP_F2 = "field_f2"
+GROUP_SENSORS = "field_sensors"
+MEASURED_FIELDS = ("soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c", "humidity", "pressure_hpa", "lux", "rain")
+NOT_MEASURED = {"n1": {"humidity": "placeholder 0", "temp_c": "copy of soil_temp_c"}, "n2": {"soil_moisture": "placeholder 100"}}
+FAULT_EVENTS = {"wan": ("wan_down", "wan_up"), "hub": ("link_lost", "link_back"), "node": ("node_lost", "node_back")}
+SAFETY_SUFFIXES = (".link_lost", ".max_run", ".no_flow")
+ENERGY_NODE = "n1"
+F1_MEANS = ("n1_mwh_per_h", "n1_mean_power_mw", "latency_p50_ms", "latency_p95_ms", "field_exit_mb_per_h", "wan_rx_mb_per_h", "mgmt_mb_per_h", "wifi_mb_per_h", "wan_messages_per_h")
+F2_MEANS = ("decisions_during_fault", "safety_events", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s")
+
+
+def measured_rows(frame: pd.DataFrame) -> list[tuple[str, str, np.ndarray]]:
+    rows = []
+    for device in sorted(frame["device_id"].unique()):
+        part = frame[frame["device_id"] == device]
+        for name in MEASURED_FIELDS:
+            if name not in part.columns or name in NOT_MEASURED.get(device, {}):
+                continue
+            values = stats.clean(pd.to_numeric(part[name], errors="coerce"))
+            if values.size:
+                rows.append((device, name, values))
+    return rows
+
+
+def sensor_summary(ds: Dataset) -> pd.DataFrame:
+    parts = []
+    for run in ds.included("f1") + ds.included("f2"):
+        frame = ds.read(run, "readings.csv", GROUP_SENSORS)
+        if frame is not None:
+            inside = pd.to_numeric(frame["ts"], errors="coerce").between(run.window_start, run.window_end)
+            parts.append(frame[inside].assign(field_matrix=run.matrix))
+    rows = []
+    if parts:
+        joined = pd.concat(parts, ignore_index=True)
+        for matrix in sorted(joined["field_matrix"].unique()):
+            for device, name, values in measured_rows(joined[joined["field_matrix"] == matrix]):
+                rows.append({"matrix": matrix, "device_id": device, "field": name, "n": values.size, "mean": float(values.mean()), "min": float(values.min()), "max": float(values.max())})
+    return pd.DataFrame(rows, columns=["matrix", "device_id", "field", "n", "mean", "min", "max"])
+
+
+def _f1_row(ds: Dataset, run: Run, params: Params) -> dict[str, Any] | None:
+    power = ds.read(run, "power.csv", GROUP_F1)
+    traffic = ds.read(run, "traffic.csv", GROUP_F1)
+    results = ds.read(run, "results.csv", GROUP_F1)
+    if power is None or traffic is None or traffic.empty:
+        return None
+    node = power[power["device_id"] == ENERGY_NODE]
+    times = pd.to_numeric(node["ts"], errors="coerce")
+    node = node[(times >= run.window_start) & (times <= run.window_end)]
+    ordered = np.sort(stats.clean(pd.to_numeric(node["ts"], errors="coerce")))
+    steps = np.diff(ordered)
+    gap = params.max_gap_factor * float(np.median(steps)) if steps.size else None
+    energy = stats.trapezoid_mwh(pd.to_numeric(node["ts"], errors="coerce"), pd.to_numeric(node["power_mw"], errors="coerce"), max_gap_s=gap)
+    latency = np.array([])
+    if results is not None:
+        sensor = pd.to_numeric(results["t_sensor"], errors="coerce")
+        latency = stats.clean(pd.to_numeric(results.loc[(sensor >= run.window_start) & (sensor <= run.window_end), "latency_ms"], errors="coerce"))
+    p50, p95 = stats.percentiles(latency, (0.5, 0.95))
+    row = traffic.iloc[0]
+    hours = run.window_s / 3600.0
+    megabytes = lambda column: float(pd.to_numeric(row[column], errors="coerce")) / 1e6 / hours  # noqa: E731
+    wifi = (float(pd.to_numeric(row["wifi_tx_bytes"], errors="coerce")) + float(pd.to_numeric(row["wifi_rx_bytes"], errors="coerce"))) / 1e6 / hours
+    return {"run_id": run.run_id, "arch": run.arch, "tls": run.tls, "rep": run.rep, "power_samples": energy["n"], "covered_s": energy["covered_s"], "gap_s": energy["gap_s"],
+            "n1_mwh_per_h": energy["energy_mwh"] / energy["covered_s"] * 3600 if energy["covered_s"] > 0 else np.nan, "n1_mean_power_mw": energy["mean_power_mw"],
+            "n_results": latency.size, "latency_p50_ms": p50, "latency_p95_ms": p95, "field_exit_mb_per_h": megabytes("wan_tx_bytes"), "wan_rx_mb_per_h": megabytes("wan_rx_bytes"),
+            "mgmt_mb_per_h": megabytes("mgmt_bytes"), "wifi_mb_per_h": wifi, "wan_messages_per_h": float(pd.to_numeric(row["wan_messages"], errors="coerce")) / hours}
+
+
+def f1_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
+    rows = [row for row in (_f1_row(ds, run, params) for run in ds.included("f1")) if row is not None]
+    columns = ["run_id", "arch", "tls", "rep", "power_samples", "covered_s", "gap_s", "n1_mwh_per_h", "n1_mean_power_mw", "n_results", "latency_p50_ms", "latency_p95_ms",
+               "field_exit_mb_per_h", "wan_rx_mb_per_h", "mgmt_mb_per_h", "wifi_mb_per_h", "wan_messages_per_h"]
+    runs = sort_frame(pd.DataFrame(rows, columns=columns), ["arch", "tls", "rep"])
+    aggregated = []
+    for (arch, tls), part in runs.groupby(["arch", "tls"], sort=False):
+        row: dict[str, Any] = {"arch": arch, "tls": bool(tls), "n_runs": len(part)}
+        for column in F1_MEANS:
+            mean, low, high = stats.bootstrap_mean_ci(part[column], seed=params.seed, key=("f1", column, arch, tls), ci=params.ci, n_boot=params.n_boot)
+            row.update({column: mean, f"{column}_lo": low, f"{column}_hi": high})
+        aggregated.append(row)
+    summary_columns = ["arch", "tls", "n_runs"] + [f"{name}{suffix}" for name in F1_MEANS for suffix in ("", "_lo", "_hi")]
+    table = sort_frame(pd.DataFrame(aggregated, columns=summary_columns), ["arch", "tls"])
+    extras = {"tls_extra_latency_ms": "latency_p50_ms", "tls_extra_field_exit_mb_per_h": "field_exit_mb_per_h", "tls_extra_mwh_per_h": "n1_mwh_per_h"}
+    for extra, column in extras.items():
+        values = []
+        for _, row in table.iterrows():
+            plain = table[(table["arch"] == row["arch"]) & (~table["tls"].astype(bool))]
+            values.append(row[column] - plain[column].iloc[0] if row["tls"] and not plain.empty else np.nan)
+        table[extra] = pd.Series(values, index=table.index, dtype=float)
+    return runs, table
+
+
+def f1_chart(table: pd.DataFrame) -> dict[str, Any]:
+    return panel.table_chart(
+        "rq3_field_f1_table", panel.text("Field F1: node energy, TLS cost and data leaving the field", "Saha F1: düğüm enerjisi, TLS maliyeti ve sahadan çıkan veri"), "field_f1.csv", table,
+        (("arch", "Architecture", "Mimari"), ("tls", "TLS", "TLS"), ("n_runs", "Runs", "Koşu"), ("n1_mwh_per_h", "N1 mWh/h", "N1 mWh/saat"), ("latency_p50_ms", "p50 ms", "p50 ms"), ("latency_p95_ms", "p95 ms", "p95 ms"),
+         ("field_exit_mb_per_h", "Leaving field MB/h", "Sahadan çıkan MB/saat"), ("wifi_mb_per_h", "Wi-Fi MB/h", "Wi-Fi MB/saat"), ("tls_extra_latency_ms", "TLS extra ms", "TLS ek ms"),
+         ("tls_extra_field_exit_mb_per_h", "TLS extra MB/h", "TLS ek MB/saat"), ("tls_extra_mwh_per_h", "TLS extra mWh/h", "TLS ek mWh/saat")),
+        note=panel.text("Physical system, never merged with virtual results. Leaving the field counts only Cloud:8883 traffic.", "Fiziksel sistem; sanal sonuçlarla birleştirilmez. Sahadan çıkan veri yalnızca Cloud:8883 trafiğidir."))
+
+
+def pump_state(actuator: pd.DataFrame, start: float, end: float) -> tuple[str, float]:
+    events = actuator.assign(ts=pd.to_numeric(actuator["ts"], errors="coerce")).sort_values("ts", kind="mergesort")
+    state = "close"
+    earlier = events[events["ts"] < start]
+    if not earlier.empty:
+        state = str(earlier["action"].iloc[-1])
+    opened = 0.0
+    moment = start
+    for _, event in events[(events["ts"] >= start) & (events["ts"] <= end)].iterrows():
+        if state == "open":
+            opened += float(event["ts"]) - moment
+        moment = float(event["ts"])
+        state = str(event["action"])
+    if state == "open":
+        opened += end - moment
+    return state, opened
+
+
+def _first_after(events: pd.DataFrame, name: str, moment: float) -> float:
+    times = pd.to_numeric(events.loc[events["event"] == name, "ts"], errors="coerce")
+    times = times[times >= moment]
+    return float(times.min() - moment) if not times.empty else np.nan
+
+
+def _f2_row(ds: Dataset, run: Run) -> dict[str, Any] | None:
+    fault = ds.read(run, "fault.csv", GROUP_F2)
+    actuator = ds.read(run, "actuator.csv", GROUP_F2)
+    events = ds.read(run, "events.csv", GROUP_F2)
+    readings = ds.read(run, "readings.csv", GROUP_F2)
+    if fault is None or fault.empty or actuator is None or events is None or readings is None:
+        return None
+    start = float(pd.to_numeric(fault["start_ts"], errors="coerce").iloc[0])
+    end = float(pd.to_numeric(fault["end_ts"], errors="coerce").iloc[0])
+    if not np.isfinite(start) or not np.isfinite(end) or end <= start:
+        ds.issue(run, "error", "no_fault_times", "fault.csv has no start and end time")
+        return None
+    pump = actuator[actuator["device_id"] == ENERGY_NODE]
+    times = pd.to_numeric(pump["ts"], errors="coerce")
+    inside = pump[(times >= start) & (times <= end)]
+    safety = inside["msg_id"].astype(str).str.endswith(SAFETY_SUFFIXES)
+    state, opened = pump_state(pump, start, end)
+    expected = run.meta.get("expected_readings") if isinstance(run.meta.get("expected_readings"), dict) else None
+    lost = loss = np.nan
+    if expected:
+        ts = pd.to_numeric(readings["ts"], errors="coerce")
+        window = readings[(ts >= run.window_start) & (ts <= run.window_end)]
+        received = window.drop_duplicates(["device_id", "msg_id"]).groupby("device_id").size().to_dict()
+        lost = float(sum(max(0.0, float(count) - float(received.get(device, 0))) for device, count in expected.items()))
+        total = float(sum(float(count) for count in expected.values()))
+        loss = 100.0 * lost / total if total > 0 else np.nan
+    else:
+        ds.issue(run, "warning", "no_expected_readings", "meta.json has no expected_readings, data loss is unknown")
+    down, up = FAULT_EVENTS[run.fault]
+    return {"run_id": run.run_id, "fault": run.fault, "fault_s": run.fault_s, "arch": run.arch, "rep": run.rep, "start_ts": start, "end_ts": end, "decisions_during_fault": int((~safety).sum()),
+            "safety_events": int(safety.sum()), "pump_state_at_end": state, "pump_open_s": opened, "lost_readings": lost, "loss_pct": loss,
+            "detection_s": _first_after(events, down, start), "recovery_s": _first_after(events, up, end)}
+
+
+def f2_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
+    rows = [row for row in (_f2_row(ds, run) for run in ds.included("f2")) if row is not None]
+    columns = ["run_id", "fault", "fault_s", "arch", "rep", "start_ts", "end_ts", "decisions_during_fault", "safety_events", "pump_state_at_end", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s"]
+    runs = pd.DataFrame(rows, columns=columns)
+    runs = sort_frame(runs, ["fault", "fault_s", "arch", "rep"])
+    aggregated = []
+    for fault in FAULTS:
+        for (fault_s, arch), part in sort_frame(runs[runs["fault"] == fault], ["fault_s", "arch"]).groupby(["fault_s", "arch"], sort=False):
+            row: dict[str, Any] = {"fault": fault, "fault_s": fault_s, "arch": arch, "n_runs": len(part),
+                                   "pump_open_at_end_runs": int((part["pump_state_at_end"] == "open").sum())}
+            for column in F2_MEANS:
+                mean, low, high = stats.bootstrap_mean_ci(part[column], seed=params.seed, key=("f2", column, fault, fault_s, arch), ci=params.ci, n_boot=params.n_boot)
+                row.update({column: mean, f"{column}_lo": low, f"{column}_hi": high})
+            aggregated.append(row)
+    summary_columns = ["fault", "fault_s", "arch", "n_runs", "pump_open_at_end_runs"] + [f"{name}{suffix}" for name in F2_MEANS for suffix in ("", "_lo", "_hi")]
+    return runs, pd.DataFrame(aggregated, columns=summary_columns)
+
+
+def f2_chart(table: pd.DataFrame) -> dict[str, Any]:
+    return panel.table_chart(
+        "rq2_field_f2_table", panel.text("Field F2: behaviour during component faults", "Saha F2: bileşen arızası sırasında davranış"), "field_f2.csv", table,
+        (("fault", "Fault", "Arıza"), ("fault_s", "Length s", "Süre sn"), ("arch", "Architecture", "Mimari"), ("n_runs", "Runs", "Koşu"), ("decisions_during_fault", "Decisions", "Karar"),
+         ("pump_open_s", "Pump open s", "Pompa açık sn"), ("pump_open_at_end_runs", "Runs with pump open at end", "Sonda pompa açık koşu"), ("lost_readings", "Lost readings", "Kayıp okuma"), ("loss_pct", "Loss %", "Kayıp %"),
+         ("detection_s", "Detection s", "Algılama sn"), ("recovery_s", "Recovery s", "Toparlanma sn")),
+        note=panel.text("Physical system, never merged with virtual results.", "Fiziksel sistem; sanal sonuçlarla birleştirilmez."))

@@ -28,9 +28,11 @@ def _number(value: Any) -> float | int | None:
 
 
 def _check(block: Any) -> bool | None:
-    if isinstance(block, dict) and isinstance(block.get("ok"), bool):
+    if not isinstance(block, dict):
+        return None
+    if isinstance(block.get("ok"), bool):
         return block["ok"]
-    return None
+    return {"pass": True, "fail": False}.get(block.get("status"))
 
 
 def _duration(phases: Any) -> float | None:

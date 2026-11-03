@@ -1,0 +1,214 @@
+import json
+import math
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from analysis import config, field, make_fake_data, rq1, rq2, rq3
+from analysis.config import Params
+from analysis.load import DataSelectionError, load
+
+RUN = "r"
+
+
+def _scores(rows):
+    return pd.DataFrame([{"msg_id": f"{RUN}.{device}.{seq}", "device_id": device, "ts": 100.0 + seq, "is_anomaly": str(flag)} for device, seq, flag in rows])
+
+
+def _labels(rows):
+    return pd.DataFrame([{"run_id": RUN, "device_id": device, "ts": 100.0 + seq, "seq": seq, "kind": "stuck", "field": "soil_moisture", "episode": episode} for device, seq, episode in rows],
+                        columns=["run_id", "device_id", "ts", "seq", "kind", "field", "episode"])
+
+
+def test_anomaly_counts_join_on_msg_id_not_on_time():
+    scores = _scores([("d", 0, False), ("d", 1, True), ("d", 2, False), ("d", 3, False), ("d", 4, True), ("d", 5, True), ("d", 6, False), ("d", 7, False), ("e", 0, False), ("e", 1, False)])
+    scores["ts"] = 999.0
+    labels = _labels([("d", 1, 1), ("d", 2, 1), ("e", 0, 1), ("d", 50, 2)])
+    counts = rq3.anomaly_counts(scores, labels, RUN, 0.0, 1000.0)
+    assert (counts["tp"], counts["fp"], counts["fn"], counts["tn"]) == (1, 2, 2, 5)
+    assert counts["flag_rate"] == pytest.approx(0.3)
+    assert counts["prevalence"] == pytest.approx(0.3)
+    assert counts["labels_unscored"] == 1
+    assert (counts["episodes_scored"], counts["episode_tp"], counts["episode_fn"], counts["episode_fp"]) == (2, 1, 1, 1)
+    scores_out = rq3.anomaly_scores(counts)
+    assert scores_out["point_precision"] == pytest.approx(1 / 3)
+    assert scores_out["point_recall"] == pytest.approx(1 / 3)
+    assert scores_out["point_f1"] == pytest.approx(1 / 3)
+    assert scores_out["episode_precision"] == pytest.approx(0.5)
+    assert scores_out["episode_recall"] == pytest.approx(0.5)
+
+
+def test_chance_baseline_follows_flag_rate():
+    scores = _scores([("d", seq, seq % 5 == 0) for seq in range(100)])
+    labels = _labels([("d", seq, seq // 10) for seq in range(1, 21)])
+    counts = rq3.anomaly_counts(scores, labels, RUN, 0.0, 1000.0)
+    result = rq3.anomaly_scores(counts)
+    flag_rate, prevalence = 0.2, 0.2
+    assert result["point_precision_chance"] == pytest.approx(prevalence)
+    assert result["point_recall_chance"] == pytest.approx(flag_rate)
+    assert result["point_f1_chance"] == pytest.approx(2 * prevalence * flag_rate / (prevalence + flag_rate))
+    sizes = pd.Series([seq // 10 for seq in range(1, 21)]).value_counts().to_numpy()
+    assert counts["chance_episode_tp"] == pytest.approx(float((1 - 0.8 ** sizes).sum()))
+    assert counts["chance_episode_fp"] == pytest.approx(80 * 0.2 * 0.8)
+
+
+def test_zero_scored_episodes_are_undefined_not_zero():
+    scores = _scores([("d", 0, True), ("d", 1, False)])
+    counts = rq3.anomaly_counts(scores, _labels([]), RUN, 0.0, 1000.0)
+    result = rq3.anomaly_scores(counts)
+    assert counts["episodes_scored"] == 0
+    for name in ("point_f1", "point_recall", "episode_f1", "episode_recall", "episode_precision", "episode_f1_chance"):
+        assert math.isnan(result[name]), name
+
+
+def test_missed_episodes_give_f1_zero_when_defined():
+    assert rq3.prf(0, 3, 2)["f1"] == 0.0
+    assert rq3.prf(0, 0, 2)["f1"] == 0.0
+    assert math.isnan(rq3.prf(0, 0, 2)["precision"])
+
+
+def test_service_totals_leave_overhead_out():
+    frame = pd.DataFrame([
+        {"series": "container_cpu_cores", "vm": "edge1", "service": "decision", "value": 0.2},
+        {"series": "container_cpu_cores", "vm": "edge1", "service": "decision", "value": 0.4},
+        {"series": "container_cpu_cores", "vm": "edge2", "service": "decision", "value": 0.1},
+        {"series": "container_memory_bytes", "vm": "edge1", "service": "decision", "value": 100.0},
+        {"series": "overhead_cadvisor_cpu_cores", "vm": "edge1", "service": "cadvisor", "value": 50.0},
+        {"series": "overhead_cadvisor_memory_bytes", "vm": "edge1", "service": "cadvisor", "value": 5000.0},
+        {"series": "vm_cpu_pct", "vm": "edge1", "service": "", "value": 90.0},
+    ])
+    totals = rq3.service_totals(frame).set_index("role")
+    assert totals.loc["edge", "cpu_cores"] == pytest.approx(0.4)
+    assert totals.loc["edge", "memory_bytes"] == pytest.approx(100.0)
+    assert len(rq3.overhead_means(frame)) == 2
+
+
+def test_power_model_file_follows_the_specification():
+    data = json.loads(config.POWER_MODEL_FILE.read_text(encoding="utf-8"))
+    assert data["idle_w_per_vcpu"] == 3.0 and data["max_w_per_vcpu"] == 9.0
+    assert data["roles_included"] == ["edge", "fog", "cloud"]
+    assert "router" not in data["roles_included"] and "monitoring" not in data["roles_included"]
+    model = config.load_power_model()
+    assert model.watts("cloud", 0) == 12.0 and model.watts("cloud", 100) == 36.0 and model.watts("fog", 50) == 12.0
+
+
+def test_energy_total_leaves_router_and_monitoring_out():
+    model = config.load_power_model()
+    run = load_stub()
+    machines = pd.DataFrame([{"series": "vm_cpu_pct", "vm": vm, "value": 50.0} for vm in ("edge1", "edge2", "fog", "cloud", "router", "monitoring", "access")])
+    row = rq3.energy_row(run, machines, model, 1000.0)
+    assert row["edge_w_tahmini"] == pytest.approx(12.0)
+    assert row["total_w_tahmini"] == pytest.approx(12.0 + 12.0 + 24.0)
+    assert row["router_w_tahmini"] == pytest.approx(6.0)
+    assert row["monitoring_w_tahmini"] == pytest.approx(12.0)
+
+
+def load_stub():
+    from analysis.load import Run
+    return Run("r", "m", "r", {}, "ok", arch="fog", profile="good", devices=10, interval_s=5.0, window_s=3600.0)
+
+
+def test_scaling_limit_uses_configured_thresholds():
+    summary = pd.DataFrame({"arch": ["fog"] * 3, "profile": ["good"] * 3, "interval_s": [5.0] * 3, "devices": [10, 100, 500], "run_p95_ms": [100.0, 600.0, 900.0], "loss_pct": [0.0, 0.0, 2.0]})
+    limits = rq1.scaling_limits(summary, Params()).iloc[0]
+    assert (limits["limit_by_p95"], limits["limit_by_loss"], limits["limit_devices"]) == (100, 500, 100)
+    relaxed = rq1.scaling_limits(summary, Params(limit_p95_ms=1000, limit_loss_pct=5)).iloc[0]
+    assert np.isnan(relaxed["limit_devices"]) and relaxed["result"] == "none up to max tested"
+
+
+def test_clock_rule():
+    values, errors, clipped = rq1.apply_clock_rule(np.array([5.0, -0.5, -3.0]), 1.0)
+    assert values.tolist() == [5.0, 0.0, -3.0]
+    assert errors.tolist() == [False, False, True]
+    assert clipped == 1
+
+
+def test_recovery_time_is_the_end_of_replay_and_first_live_reading():
+    frame = pd.DataFrame({"ts": [90.0, 95.0, 101.0, 106.0], "rx_ts": [90.1, 104.0, 105.0, 106.1]})
+    assert rq2.recovery_time(frame, 100.0) == pytest.approx(5.0)
+    without_replay = pd.DataFrame({"ts": [90.0, 101.0], "rx_ts": [90.1, 101.2]})
+    assert rq2.recovery_time(without_replay, 100.0) == pytest.approx(1.2)
+    assert math.isnan(rq2.recovery_time(pd.DataFrame({"ts": [90.0], "rx_ts": [90.1]}), 100.0))
+
+
+def test_placeholders_are_not_measurements():
+    frame = pd.DataFrame({"device_id": ["n1", "n1", "n2"], "soil_moisture": [30.0, 31.0, 100.0], "soil_temp_c": [20.0, 21.0, None], "temp_c": [20.0, 21.0, 25.0], "humidity": [0.0, 0.0, 50.0]})
+    rows = {(device, name) for device, name, _ in field.measured_rows(frame)}
+    assert ("n1", "humidity") not in rows and ("n2", "soil_moisture") not in rows and ("n1", "temp_c") not in rows
+    assert {("n1", "soil_moisture"), ("n1", "soil_temp_c"), ("n2", "humidity"), ("n2", "temp_c")} <= rows
+
+
+def test_pump_state_during_a_fault():
+    frame = pd.DataFrame({"ts": [10.0, 110.0, 130.0], "action": ["open", "close", "open"]})
+    assert field.pump_state(frame, 100.0, 200.0) == ("open", pytest.approx(10.0 + 70.0))
+    assert field.pump_state(frame.iloc[:0], 100.0, 200.0) == ("close", 0.0)
+
+
+def _small_dataset(path, name):
+    run = path / name / "run-a"
+    run.mkdir(parents=True)
+    meta = {"run_id": f"{name}-a", "status": "ok", "matrix": {"name": name}, "condition": {"arch": "fog", "profile": "good", "devices": 10, "interval_s": 5, "outage_s": 0, "rep": 0},
+            "window": {"start": 1.0, "end": 2.0, "seconds": 1.0}}
+    (run / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def test_several_virtual_matrices_are_not_pooled(tmp_path):
+    _small_dataset(tmp_path, "pilot")
+    _small_dataset(tmp_path, "full")
+    with pytest.raises(DataSelectionError, match="pooled"):
+        load(tmp_path)
+    assert [run.matrix for run in load(tmp_path, ["full"]).runs] == ["full"]
+    with pytest.raises(DataSelectionError):
+        load(tmp_path, ["absent"])
+
+
+def test_broken_meta_and_unknown_condition_are_reported(tmp_path):
+    _small_dataset(tmp_path, "full")
+    broken = tmp_path / "full" / "run-b"
+    broken.mkdir()
+    (broken / "meta.json").write_text("{not json", encoding="utf-8")
+    other = tmp_path / "full" / "run-c"
+    other.mkdir()
+    (other / "meta.json").write_text(json.dumps({"run_id": "c", "status": "ok", "matrix": {"name": "full"}, "condition": {"arch": "moon"}}), encoding="utf-8")
+    dataset = load(tmp_path)
+    codes = {issue["code"] for issue in dataset.issues}
+    assert {"meta_unreadable", "bad_condition"} <= codes
+    assert [run.run_id for run in dataset.runs if run.included] == ["full-a"]
+
+
+def test_profile_alias_and_warnings(tmp_path):
+    _small_dataset(tmp_path, "full")
+    path = tmp_path / "full" / "run-a" / "meta.json"
+    meta = json.loads(path.read_text(encoding="utf-8"))
+    meta["condition"]["profile"] = "bad"
+    meta["profile_check"] = {"status": "fail", "detail": "x"}
+    meta["clock_offset"] = {"max_abs_offset_ms": 3.0}
+    path.write_text(json.dumps(meta), encoding="utf-8")
+    dataset = load(tmp_path)
+    assert dataset.runs[0].profile == "poor"
+    assert {"profile_check_failed", "clock_offset_high"} <= {issue["code"] for issue in dataset.issues}
+
+
+def test_fake_data_is_deterministic(tmp_path):
+    options = make_fake_data.Options(scale="tiny")
+    assert make_fake_data.latency_design("tiny")[0]["devices"] == 10
+    condition = make_fake_data.outage_design("tiny")[0]
+    first_dir, second_dir = tmp_path / "a", tmp_path / "b"
+    first_dir.mkdir()
+    second_dir.mkdir()
+    make_fake_data.write_virtual_run(first_dir, condition, 0, "", options)
+    make_fake_data.write_virtual_run(second_dir, condition, 0, "", options)
+    names = sorted(path.name for path in next(first_dir.iterdir()).iterdir())
+    assert {"meta.json", "results.csv", "anomaly.csv", "readings.csv", "outage.csv", "labels.csv", "router_counters.csv", "resources.csv", "service_metrics.csv", "mqtt_fog.jsonl.gz", "mqtt_cloud.jsonl.gz"} <= set(names)
+    for name in names:
+        assert (next(first_dir.iterdir()) / name).read_bytes() == (next(second_dir.iterdir()) / name).read_bytes()
+
+
+def test_suppressed_p99_is_null_in_the_chart():
+    table = pd.DataFrame([{"arch": "fog", "devices": 10, "interval_s": 5.0, "n": 29, "p50": 30.0, "p50_lo": 28.0, "p50_hi": 33.0, "p95": 50.0, "p95_lo": 45.0, "p95_hi": 60.0, "p99": np.nan, "p99_lo": np.nan, "p99_hi": np.nan}])
+    chart = rq1._latency_chart("good", table, Params())
+    points = {point["x"]: point for point in chart["series"][0]["points"]}
+    assert points["p99"]["y"] is None and "low" not in points["p99"]
+    assert points["p95"]["y"] == 50
+    assert chart["series"][0]["label"]["en"] == "Fog (n=29)"
