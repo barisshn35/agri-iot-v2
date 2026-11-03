@@ -115,9 +115,12 @@ def energy_row(run: Run, vm_frame: pd.DataFrame, model: PowerModel, readings: fl
             continue
         machine_w = model.watts(role, float(row["value"]))
         if role == GENERATOR_VM_ROLE:
-            share = np.nan if row["vm"] not in generator_cores else min(model.core_watts(generator_cores[row["vm"]]), max(0.0, machine_w - model.idle_watts(role)))
             if not placement.runs_architecture_service(run.arch, role):
-                share += model.idle_watts(role)
+                share = machine_w
+            elif row["vm"] in generator_cores:
+                share = min(model.core_watts(generator_cores[row["vm"]]), max(0.0, machine_w - model.idle_watts(role)))
+            else:
+                share = np.nan
             generator_w += share
             machine_w -= share
         watts[role] = watts.get(role, 0.0) + machine_w
@@ -369,7 +372,7 @@ def _energy_chart(summary: pd.DataFrame, reference: tuple[Any, ...] | None) -> d
     condition = _reference_text(reference)
     return panel.plot_chart("rq3_server_energy_estimated", "bar", panel.text("Server power", "Sunucu gücü"), "server_energy_tahmini.csv", panel.axis("Architecture", "Mimari", scale="category"), panel.axis("Power", "Güç", "W"),
                             [total, router, generator] if not part.empty else [], estimated=True,
-                            note=panel.text(f"{condition}. Linear model, 3 W idle, 9 W full per vCPU. An estimate. Load generator: vsensors CPU, plus Edge idle power in fog and cloud. Monitoring excluded.", f"{condition}. Doğrusal model, vCPU başına 3 W boşta, 9 W tam yük. Tahmindir. Yük üreteci: vsensors CPU'su, fog ve cloud'da Edge boşta gücü de. Monitoring hariç."))
+                            note=panel.text(f"{condition}. Linear model, 3 W idle, 9 W full per vCPU. An estimate. Load generator: vsensors CPU in edge, the whole Edge VMs in fog and cloud. Monitoring excluded.", f"{condition}. Doğrusal model, vCPU başına 3 W boşta, 9 W tam yük. Tahmindir. Yük üreteci: edge'de vsensors CPU'su, fog ve cloud'da Edge VM'lerinin tamamı. Monitoring hariç."))
 
 
 def _per_tier_text(table: pd.DataFrame, column: str) -> str:

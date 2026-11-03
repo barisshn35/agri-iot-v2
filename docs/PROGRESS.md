@@ -190,7 +190,7 @@ Last full run, after Revision 2, on Windows, Python 3.12, `py -3.12 tools/run_te
 | broker | 108 | 0 |
 | infra | 389 | 4 (`docker compose config`, runs in CI) |
 | router | 141 | 0 |
-| analysis | 130 | 0 |
+| analysis | 132 | 0 |
 | monitor | 399 | 1 (promtool, runs in CI) |
 | field | 104 | 0 |
 | experiments | 305 | 0 |
@@ -301,7 +301,15 @@ Done: The idle power of a VM counts in the architecture total when the VM runs a
 
 Effect to read the results with: the `edge` total now carries the idle power of every Edge VM, 3 W per vCPU, and the other two do not, so the gap grows with the Edge VM count. With two Edge VMs it is 6 W.
 
-What stays: in `fog` and `cloud`, `edge_w_tahmini` keeps the CPU above idle that `vsensors` does not explain, mostly the monitoring tools, so it is small but not 0.
+Changed in section 8: in `fog` and `cloud`, `edge_w_tahmini` first kept the CPU above idle that `vsensors` does not explain.
 
 Tests: analysis 130 passed, monitor 399 passed and 1 skipped. Not run: the chart in a browser, real campaign data.
+
+### 8. Whole Edge VMs as load generator
+
+Done: in `fog` and `cloud`, where the Edge VMs run only `vsensors`, their whole estimate goes to `load_generator_w_tahmini`: idle power, `vsensors` and the monitoring tools. `edge_w_tahmini` is 0 and enters no total, as the `edge` row of `resources_roles` is in those placements. These placements no longer need a `vsensors` CPU series. In the `edge` placement nothing changes. `docs/placement.md` and `analysis/README.md` state the rule.
+
+Effect to read the results with: the `edge` total carries the idle power and monitoring tools of every Edge VM, and the other two totals do not, so the gap grows with the Edge VM count.
+
+Tests: analysis 132 passed, monitor 399 passed and 1 skipped. Not run: the chart in a browser, real campaign data.
 

@@ -207,11 +207,19 @@ def test_power_chart_shows_the_load_generator_outside_the_total(out_dir):
 
 
 @pytest.mark.parametrize("arch", ["fog", "cloud"])
-def test_edge_idle_power_goes_to_the_load_generator_when_edge_runs_only_vsensors(arch):
+def test_whole_edge_vm_goes_to_the_load_generator_when_it_runs_only_vsensors(arch):
     row = power_row({"edge1": 0.1}, arch=arch)
-    assert row["load_generator_w_tahmini"] == pytest.approx(3.0 + 0.6)
-    assert row["edge_w_tahmini"] == pytest.approx(6.0 - 3.6)
-    assert row["total_w_tahmini"] == pytest.approx(2.4 + 6.0 + 12.0)
+    assert row["load_generator_w_tahmini"] == pytest.approx(6.0)
+    assert row["edge_w_tahmini"] == 0.0
+    assert row["total_w_tahmini"] == pytest.approx(6.0 + 12.0)
+
+
+@pytest.mark.parametrize("arch", ["fog", "cloud"])
+def test_a_load_generator_vm_needs_no_vsensors_series(arch):
+    row = power_row({}, arch=arch)
+    assert row["load_generator_w_tahmini"] == pytest.approx(6.0)
+    assert row["edge_w_tahmini"] == 0.0
+    assert row["total_w_tahmini"] == pytest.approx(6.0 + 12.0)
 
 
 def test_edge_idle_power_stays_in_the_total_in_edge_placement():
@@ -221,12 +229,12 @@ def test_edge_idle_power_stays_in_the_total_in_edge_placement():
     assert row["total_w_tahmini"] == pytest.approx(5.4 + 6.0 + 12.0)
 
 
-def test_every_edge_vm_gives_up_its_idle_power():
-    machines = pd.DataFrame([{"series": "vm_cpu_pct", "vm": vm, "value": 0.0} for vm in ("edge1", "edge2", "fog", "cloud", "router")])
+def test_every_edge_vm_goes_to_the_load_generator():
+    machines = pd.DataFrame([{"series": "vm_cpu_pct", "vm": vm, "value": 50.0} for vm in ("edge1", "edge2", "fog", "cloud", "router")])
     run = SimpleNamespace(run_id="r", arch="fog", profile="rural", devices=100, interval_s=5, rep=1, window_s=600.0)
     row = rq3.energy_row(run, machines, power_model(), 1000.0, {"edge1": 0.0, "edge2": 0.0}, load_placement_table())
-    assert row["load_generator_w_tahmini"] == pytest.approx(6.0)
-    assert row["edge_w_tahmini"] == pytest.approx(0.0)
+    assert row["load_generator_w_tahmini"] == pytest.approx(12.0)
+    assert row["edge_w_tahmini"] == 0.0
 
 
 def test_rule_follows_the_table_and_not_the_placement_name():
@@ -267,14 +275,16 @@ def test_manifest_records_the_placement_table(out_dir):
     assert manifest["placement"]["sha256"] == load_placement_table().sha256
 
 
-def test_power_tables_apply_the_idle_rule_by_placement(out_dir):
+def test_power_tables_match_the_roles_table_by_placement(out_dir):
     energy = csv_table(out_dir, "server_energy_runs_tahmini")
-    edge_vms = 2
     placed = energy[energy["arch"] == "edge"]
     others = energy[energy["arch"] != "edge"]
     assert not placed.empty and not others.empty
-    assert (placed["load_generator_w_tahmini"] < 3.0 * edge_vms).all()
-    assert (others["load_generator_w_tahmini"] > 3.0 * edge_vms).all()
-    assert (placed["edge_w_tahmini"] >= 3.0 * edge_vms).all()
-    assert (others["edge_w_tahmini"] < 3.0 * edge_vms).all()
-
+    assert (placed["edge_w_tahmini"] > 0).all()
+    assert (others["edge_w_tahmini"] == 0).all()
+    assert others["total_w_tahmini"].to_numpy() == pytest.approx((others["fog_w_tahmini"] + others["cloud_w_tahmini"]).to_numpy())
+    roles = csv_table(out_dir, "resources_roles")
+    edge_rows = roles[(roles["role"] == "edge") & (roles["arch"] != "edge")]
+    assert not edge_rows.empty and (edge_rows["cpu_cores"] == 0).all()
+    summary = csv_table(out_dir, "server_energy_tahmini")
+    assert (summary.loc[summary["arch"] != "edge", "edge_w_tahmini"] == 0).all()

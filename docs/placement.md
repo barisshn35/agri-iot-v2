@@ -38,13 +38,12 @@ There is no broker on the Edge VM, so in `edge` the Edge services talk over the 
 
 ## Server power by placement
 
-All VMs stay on in every run, so each placement has the same idle power in total. What differs is which of it the architecture needs. The server power estimate in `analysis/rq3.py` applies one rule: The idle power of a VM counts in the architecture total when the VM runs an architecture service in that placement: the decision service, the broker or the gateway, per `infra/compose/placement.tsv`.
+All VMs stay on in every run, so each placement has the same machines. What differs is which of them the architecture needs. The server power estimate in `analysis/rq3.py` applies one rule: an Edge VM counts in the architecture total when it runs an architecture service in that placement, the decision service, the broker or the gateway, per `infra/compose/placement.tsv`. Otherwise the whole VM belongs to the load generator.
 
-| PLACEMENT | Idle power of Edge VMs | Idle power of Fog and Cloud VMs |
+| PLACEMENT | Edge VMs | Fog and Cloud VMs |
 |---|---|---|
-| `edge` | In the total, Edge VMs run gateway and decision | In the total, they run the broker |
-| `fog` | `load_generator_w_tahmini`, Edge VMs run only `vsensors` | In the total |
-| `cloud` | `load_generator_w_tahmini`, Edge VMs run only `vsensors` | In the total |
+| `edge` | In the total, without the CPU of `vsensors`, which goes to `load_generator_w_tahmini` | In the total, they run the broker |
+| `fog` | All of it in `load_generator_w_tahmini`, because they run only `vsensors`. `edge_w_tahmini` is 0 | In the total |
+| `cloud` | All of it in `load_generator_w_tahmini`, because they run only `vsensors`. `edge_w_tahmini` is 0 | In the total |
 
-The CPU of `vsensors` is always in `load_generator_w_tahmini`. The Router and Monitoring VMs stay in their own columns outside the total. So the `edge` total carries the idle power of every Edge VM, 3 W per vCPU, and the other two do not. A larger number of Edge VMs widens that gap, so read the total with the Edge VM count of the run. Details are in `analysis/README.md`.
-
+This matches `resources_roles`, `rq3_cpu` and `rq3_memory`, where the `edge` row is also 0 in `fog` and `cloud`. The Router and Monitoring VMs stay in their own columns outside the total. So the `edge` total carries the idle power and the monitoring tools of every Edge VM, and the other two totals do not. A larger number of Edge VMs widens that gap, so read the total with the Edge VM count of the run. Details are in `analysis/README.md`.
