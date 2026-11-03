@@ -1,0 +1,169 @@
+# Monitoring
+
+The panel is the observation layer of the experiments. Two rules do not change:
+
+- The panel does not interfere with a measurement.
+- The panel computes no results. It shows analysis output. Live values carry the label "indicative" ("gösterge amaçlı").
+
+## Non-interference rules
+
+| Rule | How | Reason |
+|---|---|---|
+| No broker subscription during a run | A background task reads `current.json` about every 2 s (`STATE_POLL_S`). Any phase other than `idle` closes every broker connection. Only `idle` opens them | An extra subscriber loads the Fog VM in `edge` and `fog` and the Cloud VM in `cloud`, which would bias the comparison between architectures |
+| Safe side when in doubt | Missing file: idle. Missing state folder, broken JSON, no `phase`: phase `unknown`, connections closed. Old `updated_at` while not idle: shown as stale, connections stay closed | A crashed orchestrator must not let the panel reconnect during a run it cannot see |
+| Before the first state read | Connections are closed. The first poll happens before the panel serves requests | A restart during a run must not connect even briefly |
+| Field F1 runs | The same rule closes the hub connection (`HUB_MQTT_*`, off when empty) | Addendum section 7 |
+| Orchestrator check | Before warm-up ends the orchestrator reads `GET http://127.0.0.1:8081/api/internal/broker-state`. Open means the run is `invalid` | Detects a broken rule instead of trusting it |
+| No write access | The only mutating routes are `POST /login` and `POST /logout`. The panel cannot start or stop runs or change network or placement. The broker `monitor` role only reads | The panel faces the internet |
+
+The latency between a run start and the close is at most one poll, well inside the warm-up. Outage intervals on the live page are recorded in memory from the same poll, so a panel restart forgets those of the current run.
+
+### Internal listener
+
+`/api/internal/broker-state` answers without login, only on a separate listener on port 8081, published as `127.0.0.1:8081` on the host. Checking the client address in the application would not work, because with Docker publishing the source is the Docker gateway.
+
+```json
+{"connected": false, "brokers": {"fog": false, "cloud": false, "hub": false}}
+```
+
+`connected` is the true socket state: a socket counts as open from the start of the connect until it is closed, including before the broker accepts it. A client that failed to close stays reported as open. The route does not exist in the public application, and Nginx returns 404 for `/api/internal` and has only port 8080 as upstream.
+
+## Pages
+
+| Page | Content | Source |
+|---|---|---|
+| Overview | Alert band, topology (Edge VMs, Fog, Router, Cloud, Monitoring, Access, hub), up state, WAN state, active netem profile, placement | Prometheus `up`, `current.json`, last `agri/status/router` and `hub` |
+| Live run | Run id, condition, round, phase, time left. 10 s windows, last 15 min: p50, p95, decisions, expected minus received, queue, decision CPU. Outage shaded | `current.json`, `live.json` |
+| Campaign | Progress by family and round, estimated end, run list with status, reason, clock offset, profile check, store-and-forward check, duration. Filters and CSV | `<data>/<matrix>/*/meta.json`, `campaign.json`, `current.json` |
+| Comparison | Selected analysis output with manifest summary, charts, tables, source file and CSV link | `<analysis output>` |
+| Field | N1, N2: last seen, RSSI, uptime, buffer. node_lost and node_back timeline. N1: two soil depths, soil temperature, pump, flow confirmation, INA219 power, mWh. N2: climate. Hub: mode, TLS, WAN, fault.sh events | SQLite, filled from brokers only while idle |
+| Infrastructure | VM and container metrics, broker rates, chrony offset, disk, CPU steal, target health, ingestion state | Prometheus, panel counters |
+
+The code status `ok` is shown as "valid" on screen. Data and CSV keep `ok`. Campaign progress is a count of runs, not a result.
+
+Field data comes from broker subscriptions, so it stops updating during any run. The page says so. Hub mode comes from the `arch` of the last power message, and fault.sh events from `agri/status/fieldfog`. The contract has no flow field, so "flow confirmation" is the `agri/actuator/n1` confirmation, whose `ts` is the moment flow started. The mWh figure on this page is the only value the panel integrates, is labelled indicative, and is not used by the analysis.
+
+## State files
+
+`experiments/state/` is mounted read only at `/experiments/state`. Both files are written atomically. They must be readable by uid 10001, so the mode must allow others to read (0644).
+
+`current.json`: `phase`, `run_id`, `family`, `condition` {`arch`, `profile`, `devices`, `outage_s`, `store_forward`}, `round`, `phase_started_at`, `phase_ends_at`, `done`, `total`, `eta_s`, `placement`, `profile`, `wan_state`, `updated_at`. Missing means idle.
+
+`live.json`: `run_id`, `windows` [{`t`, `n_results`, `n_expected`, `p50_ms`, `p95_ms`, `queue_len`, `decision_cpu`}]. Any value except `t` may be null. A null latency draws a gap.
+
+Run data is described in `experiments/README.md`, section "Run data layout". The panel reads `condition`, `status`, `error`, `gaps`, `clock_offset.max_abs_offset_ms`, `store_forward_check.ok`, `profile_check.status` (`pass`, `fail`; `skipped` or absent is shown as "–") and `phases`. `_attempts/` is ignored.
+
+## Analysis output
+
+`ANALYSIS_OUTPUT_DIR` holds one output, or one folder per output. Each output:
+
+```
+<output>/manifest.json
+<output>/rq1_performance/panel_summary.json  and its CSV files
+<output>/rq2_resilience/panel_summary.json   and its CSV files
+<output>/rq3_cost_security/panel_summary.json and its CSV files
+```
+
+`<output>/<rq>/manifest.json` is accepted when the root file is absent. The panel shows scalar manifest fields as they are, and the item count of lists and objects. No output, no summary, or a summary that fails the schema is said in words and no chart is drawn. A chart without values shows a message. A required chart id that is absent is named on the page.
+
+### panel_summary.json
+
+The machine-readable schema is `monitor/app/panel_summary.schema.json` (JSON Schema draft-07). M6 should validate against it. Unknown fields are rejected.
+
+The file must be byte-for-byte reproducible: `json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)` plus one newline, a stable order of arrays, no timestamps, rounded floats. It is listed in `manifest.json`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `format` | 1 | |
+| `rq` | string | The folder name |
+| `charts` | list | |
+
+Each chart:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | `[a-z0-9_]+`, unique |
+| `kind` | yes | `bar`, `line` or `table` |
+| `title` | yes | {`en`, `tr`} |
+| `source_csv` | yes | File name in the same folder, offered as the download |
+| `note` | no | {`en`, `tr`}, shown under the title |
+| `estimated` | no | `true` adds "tahmini" / "estimated" to the title |
+| `x_axis`, `y_axis` | bar, line | {`label` {`en`, `tr`}, `unit`, `scale`: `linear`, `log`, `category`} |
+| `series` | bar, line | [{`id`, `label` {`en`, `tr`}, `points`}] |
+| `points` | | [{`x` number or string, `y` number or null, `low`, `high`}]. `low` and `high` are the confidence interval, absolute values, drawn as error bars |
+| `markers` | no | [{`axis`: `x` or `y`, `value`, `series`, `limit`, `label`}], a line such as the scalability limit. `limit` names the threshold in `analysis/scalability_limits.json`. A value other than `primary` draws a dotted line |
+| `shaded` | no | [{`from`, `to`, `label`}], a shaded x range such as an outage |
+| `columns` | table | [{`key`, `label` {`en`, `tr`}}] |
+| `rows` | table | [{key: string, number, boolean or null}]: KW, Dunn, ε², field F1, field F2 |
+
+Required chart ids:
+
+| Folder | Ids |
+|---|---|
+| `rq1_performance` | `rq1_latency_good`, `rq1_latency_rural`, `rq1_latency_poor` (p50, p95, p99 per architecture with CI), `rq1_scaling_p95`, `rq1_scaling_loss` (by device count, the limit under each threshold as markers), `rq1_scaling_limits_table` (primary and sensitivity limit side by side), `rq1_kruskal_table` (KW and ε²), `rq1_dunn_table` |
+| `rq2_resilience` | `rq2_decisions_during_outage`, `rq2_lost_messages`, `rq2_recovery_time` (outage length × store-and-forward), `rq2_field_f2_table` |
+| `rq3_cost_security` | `rq3b_compute_traffic_table` (RQ3b main table: inference time, decision service CPU and memory, traffic per architecture), `rq3b_compute_traffic_chart`, `rq3_inference_time`, `rq3_cloud_bytes_per_hour`, `rq3_cpu`, `rq3_memory` (series `edge`, `fog`, `cloud`, `load_generator`; `vsensors` is only in `load_generator`), `rq3_server_energy_estimated` (`estimated: true`; series `total`, `router`, `load_generator`, only `total` sums Edge, Fog and Cloud), `rq3_field_f1_table`, `rq3_anomaly_validity_table` (validity check, not a result: see `docs/anomaly-detection.md`) |
+
+The loader is tested against a schema-valid fixture, `monitor/tests/fixtures/comparison_output`, which is not analysis output. The test with the real synthetic output of M6 comes with M6.
+
+## Alerts
+
+Rules are in `monitor/prometheus/rules/agri.yml`. There is no Alertmanager. The panel reads `/api/v1/alerts` and shows firing alerts in the band; the label text is translated by alert name.
+
+| Alert | Condition | Severity |
+|---|---|---|
+| `TargetDown` | `up == 0` for 30 s on `node`, `mosquitto-exporter`, `nodewatch` | warning |
+| `PlacementServiceDown` | The same on `decision`, `gateway`, `vsensors`, `cadvisor` | info |
+| `DiskAbove85` | Real file system above 85 % for 1 min | warning |
+| `ClockOffsetHigh` | `abs(node_timex_offset_seconds)` above 1 ms for 30 s, outside measure | warning |
+| `ClockOffsetHighDuringMeasure` | The same in `agri_run_phase{phase="measure"}` | critical |
+| `BrokerDown` | Fog or Cloud exporter down, or `broker_bytes_sent` unchanged for 1 min, for 30 s | critical |
+| `QueueGrowingWithWanUp` | `deriv(sf_queue_length[1m]) > 0` with `sf_link_up == 1`, for 2 min | warning |
+| `NoResultsDuringMeasure` | No increase of `agri_run_results_total` in 60 s, with `measure` active now and 55 s ago | critical |
+| `CpuStealHigh` | `mode="steal"` above 5 % for 1 min | warning |
+| `FieldHeartbeatLost` | `nodewatch_node_up == 0` for 15 s | warning |
+
+- `decision`, `gateway` and `vsensors` targets are normally down on VMs where the placement does not run them, and `cadvisor` outside the `metrics` profile. A separate `info` alert keeps them from reading as faults.
+- The exporters start with the `metrics` profile, so `BrokerDown` also fires when that profile is off.
+- The sfqueue has no WAN metric. `sf_link_up` is 1 when the broker link of that service is up, which is what the queue depends on.
+- `agri_run_phase{phase}` and `agri_run_results_total` are written by the orchestrator through the textfile collector. `nodewatch_node_up{target}` comes from `services/nodewatch`.
+
+`promtool test rules` runs `monitor/prometheus/tests/agri_test.yml`. In CI `REQUIRE_PROMTOOL=1` makes its absence a failure; elsewhere the test is skipped with the reason.
+
+## Field access
+
+The hub joins the WireGuard of the access VM as a client. The panel and Prometheus on Monitoring reach it through the tunnel.
+
+```
+Monitoring 10.20.0.10 -> static route 10.30.0.0/24 via 10.20.0.5 -> access VM, ufw route allow -> wg0 -> hub 10.30.0.2
+```
+
+| Layer | Rule | Where |
+|---|---|---|
+| Hub client | `AllowedIPs` only 10.30.0.0/24 and 10.20.0.0/24, keepalive on, default route not in the tunnel. The hub MQTT uplink uses the public NSX address, outside the tunnel | `infra/access/hub.conf.example` |
+| Monitoring | Persistent route 10.30.0.0/24 via 10.20.0.5 | `infra/netplan/templates/_mgmt.tmpl`, from `add_routes` in the inventory code |
+| Access VM | Forwards from Monitoring to the hub VPN address only: 22, 1883, 9100, 9108, 9110, 9111, 9112, 9234. Everything else stays `deny routed`, including other VPN clients. From the hub address only `ESTABLISHED,RELATED` passes, plus UDP 123 to Monitoring for chrony, so the hub can open no other connection into mgmt-net or to the access VM | `infra/access/forward-hub.sh` |
+| Source address | `setup-access.sh` masquerades only `-s 10.30.0.0/24 -o <mgmt>`. Monitoring to hub leaves through `wg0`, so no rule rewrites it, and replies follow conntrack. `forward-hub.sh` refuses to run when a NAT rule leaves through `wg0` | `infra/access/wg0.conf.example` |
+| Hub ufw | Those ports only from the Monitoring address on `wg0` | `infra/firewall-role.sh hub` |
+| Hub Docker | Published ports bypass ufw. DOCKER-USER drops the VPN-address ports unless they come in on `wg0` from Monitoring, and 1883, 8883 on the field address unless they come from the field network. Rules match the address before DNAT, because 1883 exists on both | `infra/firewall-role.sh hub` |
+| Hub broker | Host port 1883 on the VPN address is container listener 1884, with its own password and ACL files: only user `monitor`, read only | `broker/hub/mosquitto.conf` |
+| Prometheus | Targets `10.30.0.2:<port>`, labels `vm="hub"`, `role="hub"`, from `field_hub` in `infra/inventory.yml` | `infra/prometheus/targets/` |
+
+Panel settings: `HUB_MQTT_HOST=10.30.0.2`, `HUB_MQTT_PORT=1883`, `HUB_MQTT_USER=monitor`, `HUB_MQTT_PASSWORD`, `HUB_MQTT_TLS=off`.
+
+The hub is off most of the time, so `TargetDown` fires for its `node`, `mosquitto-exporter` and `nodewatch` targets while it is off. To silence them, set `field_hub.vpn_ip` to null and run `infra/prometheus/gen-targets.sh`. The virtual orchestrator ignores series with `vm="hub"`.
+
+### Non-interference in field runs
+
+The field orchestrator runs on Monitoring and reaches the hub over SSH through the tunnel. The panel reads `current.json` on the same VM, so the state file works as in the virtual campaign.
+
+| Step | How |
+|---|---|
+| Closing | The orchestrator writes `current.json` to `paths.monitoring_state_dir` on Monitoring, atomically, at every phase change |
+| Check | Before warm-up ends it runs `curl` against `127.0.0.1:8081/api/internal/broker-state`. `hub` must be in the answer and false. Any open connection, an unreachable panel or an answer without `hub` makes the run `invalid`. An empty `panel_internal_url` records `skipped` |
+| No live file | `live.json` is not written, and `updated_at` changes only at a phase change, so a long phase shows as stale on the live page. Stale keeps the connections closed |
+| Other campaign | A field campaign refuses to start when `current.json` shows a run that is not in its plan, because the two would overwrite the state file |
+
+If the tunnel is down when a run starts, the commands on the hub fail, so the run is `failed`.
+
+The rule covers F2 as well as F1: the panel closes on any phase that is not `idle`.

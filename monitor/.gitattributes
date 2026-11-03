@@ -1,0 +1,3 @@
+nginx/* text eol=lf
+Dockerfile.dockerignore text eol=lf
+.env.example text eol=lf

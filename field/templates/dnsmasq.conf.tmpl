@@ -1,0 +1,10 @@
+interface=@WIFI_IF@
+bind-dynamic
+port=0
+no-resolv
+no-hosts
+dhcp-authoritative
+dhcp-range=@RANGE_START@,@RANGE_END@,255.255.255.0,12h
+dhcp-option=option:router
+dhcp-option=option:dns-server
+dhcp-option=option:ntp-server,@HUB_IP@

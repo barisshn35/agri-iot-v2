@@ -1,0 +1,13 @@
+*
+!monitor/Dockerfile
+!monitor/requirements.txt
+!monitor/adduser.py
+!monitor/app/
+!monitor/locales/
+!monitor/frontend/
+!services/common/requirements.txt
+!services/common/agri_common/
+**/__pycache__
+**/.venv
+monitor/app/static
+monitor/frontend/node_modules

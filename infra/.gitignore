@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+out/
+secrets/
+.venv/
+__pycache__/
+.pytest_cache/
+compose/placement.env
+compose/*/placement.env

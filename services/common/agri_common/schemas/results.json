@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "agri-iot/results.json",
+  "title": "results",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "msg_id",
+    "arch",
+    "profile",
+    "devices",
+    "t_sensor",
+    "t_decision",
+    "t_actuator"
+  ],
+  "properties": {
+    "msg_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "arch": {
+      "type": "string",
+      "enum": [
+        "edge",
+        "fog",
+        "cloud"
+      ]
+    },
+    "profile": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "devices": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "t_sensor": {
+      "type": "number",
+      "minimum": 1000000000,
+      "maximum": 10000000000
+    },
+    "t_decision": {
+      "type": "number",
+      "minimum": 1000000000,
+      "maximum": 10000000000
+    },
+    "t_actuator": {
+      "type": "number",
+      "minimum": 1000000000,
+      "maximum": 10000000000
+    }
+  }
+}

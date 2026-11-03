@@ -1,0 +1,114 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "panel_summary",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "rq", "charts"],
+  "definitions": {
+    "text": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["en", "tr"],
+      "properties": {
+        "en": {"type": "string", "minLength": 1, "maxLength": 200},
+        "tr": {"type": "string", "minLength": 1, "maxLength": 200}
+      }
+    },
+    "x": {"type": ["number", "string"]},
+    "axis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label"],
+      "properties": {
+        "label": {"$ref": "#/definitions/text"},
+        "unit": {"type": "string", "maxLength": 32},
+        "scale": {"enum": ["linear", "log", "category"]}
+      }
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": {"$ref": "#/definitions/x"},
+        "y": {"type": ["number", "null"]},
+        "low": {"type": ["number", "null"]},
+        "high": {"type": ["number", "null"]}
+      }
+    },
+    "series": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "points"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"},
+        "label": {"$ref": "#/definitions/text"},
+        "points": {"type": "array", "items": {"$ref": "#/definitions/point"}}
+      }
+    },
+    "marker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["axis", "value", "label"],
+      "properties": {
+        "axis": {"enum": ["x", "y"]},
+        "value": {"$ref": "#/definitions/x"},
+        "series": {"type": "string"},
+        "limit": {"type": "string", "pattern": "^[a-z0-9_]{1,24}$"},
+        "label": {"$ref": "#/definitions/text"}
+      }
+    },
+    "shaded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "label"],
+      "properties": {
+        "from": {"$ref": "#/definitions/x"},
+        "to": {"$ref": "#/definitions/x"},
+        "label": {"$ref": "#/definitions/text"}
+      }
+    },
+    "column": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "label"],
+      "properties": {
+        "key": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$"},
+        "label": {"$ref": "#/definitions/text"}
+      }
+    }
+  },
+  "properties": {
+    "format": {"const": 1},
+    "rq": {"enum": ["rq1_performance", "rq2_resilience", "rq3_cost_security"]},
+    "charts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "title", "source_csv"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9_]{1,64}$"},
+          "kind": {"enum": ["bar", "line", "table"]},
+          "title": {"$ref": "#/definitions/text"},
+          "note": {"$ref": "#/definitions/text"},
+          "source_csv": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,128}\\.csv$"},
+          "estimated": {"type": "boolean"},
+          "x_axis": {"$ref": "#/definitions/axis"},
+          "y_axis": {"$ref": "#/definitions/axis"},
+          "series": {"type": "array", "items": {"$ref": "#/definitions/series"}},
+          "markers": {"type": "array", "items": {"$ref": "#/definitions/marker"}},
+          "shaded": {"type": "array", "items": {"$ref": "#/definitions/shaded"}},
+          "columns": {"type": "array", "items": {"$ref": "#/definitions/column"}},
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {"type": ["string", "number", "boolean", "null"]}
+            }
+          }
+        }
+      }
+    }
+  }
+}

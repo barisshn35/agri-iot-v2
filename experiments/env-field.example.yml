@@ -1,0 +1,21 @@
+inventory: ../infra/inventory.yml
+data_dir: data
+wifi_if: wlp2s0
+panel_internal_url: http://127.0.0.1:8081/api/internal/broker-state
+ssh:
+  user: agri
+  identity_file: ~/.ssh/agri_field_ed25519
+  connect_timeout_s: 10
+  options: ["-o", "StrictHostKeyChecking=accept-new"]
+paths:
+  repo_dir: ~/agri-iot-v2
+  hub_repo_dir: ~/agri-iot-v2
+  monitoring_state_dir: ~/agri-iot-v2/experiments/state
+brokers:
+  hub:
+    user: monitor
+    password_file: ~/.agri-exp/hub-monitor.pass
+  cloud:
+    user: orchestrator
+    password_file: ~/.agri-exp/cloud-orchestrator.pass
+    ca_file: ~/.agri-exp/ca.crt

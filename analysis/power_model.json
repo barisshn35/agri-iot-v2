@@ -1,0 +1,9 @@
+{
+  "description": "Server power estimate, not a measurement: P_vm = vcpus * (idle_w_per_vcpu + (max_w_per_vcpu - idle_w_per_vcpu) * cpu_utilisation)",
+  "source": "Assumed values with the linear CPU power model of Fan, Weber and Barroso 2007; vCPU counts from docs/testbed.md",
+  "idle_w_per_vcpu": 3.0,
+  "max_w_per_vcpu": 9.0,
+  "vm_vcpus": {"edge": 1, "fog": 2, "cloud": 4, "router": 1, "monitoring": 2},
+  "roles_included": ["edge", "fog", "cloud"],
+  "roles_separate": ["router", "monitoring"]
+}

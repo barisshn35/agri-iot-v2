@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "agri-iot/cmd.json",
+  "title": "cmd",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "action",
+    "ts",
+    "msg_id"
+  ],
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "open",
+        "close"
+      ]
+    },
+    "ts": {
+      "type": "number",
+      "minimum": 1000000000,
+      "maximum": 10000000000
+    },
+    "msg_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    }
+  }
+}

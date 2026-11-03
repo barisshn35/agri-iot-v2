@@ -1,0 +1,13 @@
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.conf text eol=lf
+*.acl text eol=lf
+*.tmpl text eol=lf
+*.example text eol=lf
+Dockerfile text eol=lf
+Makefile text eol=lf
+*.png binary
+*.svg text eol=lf

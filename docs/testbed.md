@@ -1,0 +1,67 @@
+# Virtual testbed (vCloud Director vApp "agri-iot")
+
+| VM | vCPU / RAM / disk | mgmt-net | Experiment network | Routes |
+|---|---|---|---|---|
+| access | 1 / 1 GB / 20 GB | 10.20.0.5 | – | – |
+| monitoring | 2 / 4 GB / 40 GB | 10.20.0.10 | – | 10.30.0.0/24 via 10.20.0.5, to reach the field hub |
+| cloud | 4 / 8 GB / 40 GB | 10.20.0.11 | wan-b 10.10.3.1 | 10.10.2.0/24 and 10.10.1.0/24 via 10.10.3.254 |
+| fog | 2 / 4 GB / 30 GB | 10.20.0.12 | field-net 10.10.1.1, wan-a 10.10.2.1 | 10.10.3.0/24 via 10.10.2.254 |
+| router | 1 / 1 GB / 20 GB | 10.20.0.13 | wan-a 10.10.2.254, wan-b 10.10.3.254 | ip_forward=1 |
+| edge*k* | 1 / 1 GB / 20 GB | 10.20.0.(20+k) | field-net 10.10.1.(10+k) | – |
+
+Two Edge VMs at the start. `infra/inventory.yml` and `infra/edge-new.sh` add more; no code assumes a fixed number. Total quota for N Edge VMs, access VM included: vCPU 10+N, RAM 18+N GB, disk 150+20N GB.
+
+## Networks
+
+mgmt-net is 10.20.0.0/24 with gateway 10.20.0.1 (NSX-T Edge Gateway). SSH, NTP, Prometheus and updates use it. Experiment networks have no gateway, only persistent netplan routes. Fog does not forward IP. Edge VMs reach the cloud only through the Fog broker. Interface names are not fixed in code (typical: ens192 mgmt, ens224, ens256).
+
+## Common VM setup
+
+Ubuntu Server 24.04 LTS from one template, with Docker and the compose plugin, chrony client (server 10.20.0.10), node_exporter with the textfile collector, ufw, and key-only SSH. Monitoring is the chrony server (`allow 10.20.0.0/24`), target offset below 1 ms. The decision container on an Edge VM is limited to 0.25 CPU and 256 MB.
+
+## SSH access
+
+SSH is allowed only from the access VM and the Monitoring VM. The access VM is the entry point for people, through WireGuard. The Monitoring VM runs the orchestrator, which manages the other VMs over SSH during a campaign. A rule that allowed only the access VM would stop the orchestrator from working, and a jump through the access VM would make a management VM part of every experiment step. `infra/firewall-role.sh` reads both addresses from `infra/inventory.yml`.
+
+## NSX-T, managed by hand
+
+| Rule | Target | Note |
+|---|---|---|
+| SNAT | mgmt-net | outbound updates |
+| DNAT 443 | monitoring | panel |
+| DNAT 8883 | 10.20.0.11:8883 | no source restriction because the hub address can change; protected by TLS, user and password, ACL, connection limit |
+| DNAT UDP 51820 | access | WireGuard |
+
+NSX-T has no SSL VPN here, so management access uses WireGuard on the access VM (VPN 10.30.0.0/24, clients NATed into mgmt-net). Only management traffic uses it; the hub MQTT traffic does not. The setup script does not depend on the role, so it can run on Monitoring when the quota is short (`access_host` in `inventory.yml`). Keys are generated on each client; the server receives public keys only.
+
+## Network profiles
+
+| Profile | Delay | Jitter | Loss | Rate |
+|---|---|---|---|---|
+| `good` | 10 ms | ±2 ms | – | – |
+| `rural` | 60 ms | ±15 ms normal | 1 % | 2 Mbit/s |
+| `poor` (alias `bad`) | 150 ms | ±40 ms normal | 5 % | 512 kbit/s |
+| `clear` | – | – | – | – |
+
+netem is applied on both router exits, so RTT is about twice the one-way delay. Outages act on wan-b for 30 s, 2 min or 10 min, publish `agri/status/router`, and the link is always restored on signals.
+
+## Threat model: the field hub on the VPN
+
+The hub stands in a field and joins the WireGuard of the access VM, so it is treated as the VPN peer most likely to be taken over. Monitoring must be able to read its broker and exporters and to drive it during a field campaign, and the hub must not become a way into mgmt-net.
+
+| Threat | Control | Where |
+|---|---|---|
+| Hub opens connections into mgmt-net | On the access VM, traffic from the hub VPN address passes only with conntrack `ESTABLISHED,RELATED`, everything else is dropped. The rules come ahead of the rule that lets VPN clients into mgmt-net. The one exception is UDP 123 to Monitoring, for chrony | `infra/access/forward-hub.sh`, `ufw-before-forward` |
+| Hub opens connections to the access VM | The same rules on traffic to the host itself, without the exception | `ufw-before-input` |
+| Hub reaches other VPN clients | `deny routed`, no rule from `wg0` to `wg0` | `infra/access/forward-hub.sh` |
+| Other hosts reach the hub through the tunnel | Only Monitoring, only 22, 1883, 9100 and the exporter ports. Checked again on the hub by ufw and DOCKER-USER | `infra/access/forward-hub.sh`, `infra/firewall-role.sh hub` |
+| Panel writes to the field | The hub listener for the tunnel has its own password and ACL files, with only the read-only `monitor` user | `broker/hub/mosquitto.conf` |
+| Stolen SSH key on the hub | The hub holds no SSH key for Cloud or Monitoring. The orchestrator key stays on Monitoring, and every SSH session to the hub starts there | `docs/field-system.md` |
+| False time from the hub to Monitoring | The hub is a client of Monitoring and Monitoring takes nothing from it | `field/prepare-hub.sh` |
+
+What remains:
+
+- A taken-over hub can send UDP to port 123 of Monitoring, which is a chrony exposure limited to that port.
+- A taken-over Monitoring VM controls the hub through SSH and `sudo -n` for the listed field scripts. Monitoring already manages every other VM, so this adds no new kind of risk, but it does bring the field system into its reach.
+- The hub reaches Cloud at the public NSX address on 8883, protected by TLS, user and password, ACL and connection limit. A taken-over hub can read and publish what its `hub` role allows.
+- These rules were tested only with `--dry-run` and fake tools, not on a real iptables.

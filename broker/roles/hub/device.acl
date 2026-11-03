@@ -1,0 +1,5 @@
+topic write raw/agri/sensors/@USER@
+topic write raw/agri/actuator/@USER@
+topic write raw/agri/power/@USER@
+topic write raw/agri/status/@USER@
+topic read raw/agri/cmd/@USER@

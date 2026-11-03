@@ -1,0 +1,210 @@
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+from .analytics import Window, mark_gaps, rate_interval
+
+_NET_FILTER = 'job="node",device!~"lo|veth.*|docker.*|br-.*|virbr.*"'
+
+QUERIES: dict[str, str] = {
+    "up": 'up{job="node"}',
+    "cpu": '100 * (1 - avg by (vm, instance) (rate(node_cpu_seconds_total{job="node",mode="idle"}[{w}s])))',
+    "ram": '100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})',
+    "net_tx": "sum by (vm, instance) (rate(node_network_transmit_bytes_total{" + _NET_FILTER + "}[{w}s]))",
+    "net_rx": "sum by (vm, instance) (rate(node_network_receive_bytes_total{" + _NET_FILTER + "}[{w}s]))",
+}
+_FS_FILTER = 'job="node",fstype!~"tmpfs|devtmpfs|overlay|squashfs|ramfs|nsfs"'
+QUERIES["offset_ms"] = '1000 * max by (vm, instance) (node_timex_offset_seconds{job="node"})'
+QUERIES["disk"] = ("100 * max by (vm, instance) (1 - node_filesystem_avail_bytes{" + _FS_FILTER
+                   + "} / node_filesystem_size_bytes{" + _FS_FILTER + "})")
+QUERIES["steal"] = '100 * avg by (vm, instance) (rate(node_cpu_seconds_total{job="node",mode="steal"}[{w}s]))'
+SERIES_METRICS = ("cpu", "ram", "net_tx", "net_rx", "offset_ms", "disk", "steal")
+NODES_UP = 'up{job=~"node|nodewatch"}'
+CONTAINER_QUERIES = {
+    "cpu_cores": 'sum by (vm, name) (rate(container_cpu_usage_seconds_total{job="cadvisor",name!=""}[{w}s]))',
+    "memory_bytes": 'sum by (vm, name) (container_memory_working_set_bytes{job="cadvisor",name!=""})',
+}
+BROKER_QUERIES = {
+    "messages_in": 'sum by (vm) (rate(broker_messages_received{job="mosquitto-exporter"}[{w}s]))',
+    "messages_out": 'sum by (vm) (rate(broker_messages_sent{job="mosquitto-exporter"}[{w}s]))',
+    "bytes_in": 'sum by (vm) (rate(broker_bytes_received{job="mosquitto-exporter"}[{w}s]))',
+    "bytes_out": 'sum by (vm) (rate(broker_bytes_sent{job="mosquitto-exporter"}[{w}s]))',
+    "clients": 'sum by (vm) (broker_clients_connected{job="mosquitto-exporter"})',
+}
+ALERT_LIMIT = 200
+JOBS_UP = "sum by (job) (up)"
+JOBS_TOTAL = "count by (job) (up)"
+
+
+class PromError(RuntimeError):
+    pass
+
+
+def build_query(key: str, rate_window_s: int) -> str:
+    template = QUERIES[key]
+    return template.replace("{w}", str(int(rate_window_s)))
+
+
+def _vm_name(labels: dict[str, str]) -> str:
+    name = labels.get("vm") or labels.get("instance") or "unknown"
+    return name[:64]
+
+
+class PromClient:
+    def __init__(self, base_url: str, scrape_s: int, timeout_s: float = 5.0,
+                 transport: httpx.BaseTransport | None = None):
+        self.base_url = base_url
+        self.scrape_s = scrape_s
+        self._client = httpx.Client(base_url=base_url, timeout=timeout_s, transport=transport)
+
+    def close(self) -> None:
+        self._client.close()
+
+    def _get(self, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        try:
+            resp = self._client.get(path, params=params)
+            resp.raise_for_status()
+            body = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise PromError("prometheus_unavailable") from exc
+        if body.get("status") != "success":
+            raise PromError("prometheus_error")
+        return body.get("data", {}).get("result", [])
+
+    def instant(self, key: str, rate_window_s: int, at: float | None = None) -> dict[str, float]:
+        params: dict[str, Any] = {"query": build_query(key, rate_window_s)}
+        if at is not None:
+            params["time"] = at
+        out: dict[str, float] = {}
+        for item in self._get("/api/v1/query", params):
+            try:
+                out[_vm_name(item.get("metric", {}))] = float(item["value"][1])
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+        return out
+
+    def vm_status(self, now: float) -> list[dict[str, Any]]:
+        win = rate_interval(self.scrape_s, self.scrape_s)
+        up = self.instant("up", win, now)
+        values = {k: self.instant(k, win, now) for k in SERIES_METRICS}
+        rows = []
+        for vm in sorted(up):
+            rows.append({
+                "vm": vm,
+                "up": up[vm] >= 1,
+                **{k: _finite(values[k].get(vm)) for k in SERIES_METRICS},
+            })
+        return rows
+
+    def _job_values(self, query: str, at: float) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for item in self._get("/api/v1/query", {"query": query, "time": at}):
+            try:
+                out[item["metric"]["job"][:64]] = int(float(item["value"][1]))
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+        return out
+
+    def job_health(self, now: float) -> list[dict[str, Any]]:
+        up = self._job_values(JOBS_UP, now)
+        total = self._job_values(JOBS_TOTAL, now)
+        return [{"job": job, "up": up.get(job, 0), "total": total[job]} for job in sorted(total)]
+
+    def nodes(self, now: float) -> list[dict[str, Any]]:
+        found: dict[str, dict[str, Any]] = {}
+        for item in self._get("/api/v1/query", {"query": NODES_UP, "time": now}):
+            labels = item.get("metric", {})
+            try:
+                value = float(item["value"][1])
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+            name = _vm_name(labels)
+            entry = found.setdefault(name, {"vm": name, "role": labels.get("role", "")[:32], "up": False})
+            entry["up"] = entry["up"] or value >= 1
+        return [found[name] for name in sorted(found)]
+
+    def _grouped(self, queries: dict[str, str], keys: tuple[str, ...], at: float) -> list[dict[str, Any]]:
+        window = str(rate_interval(self.scrape_s, self.scrape_s))
+        rows: dict[tuple[str, ...], dict[str, Any]] = {}
+        for metric, template in queries.items():
+            query = template.replace("{w}", window)
+            for item in self._get("/api/v1/query", {"query": query, "time": at}):
+                labels = item.get("metric", {})
+                key = tuple(str(labels.get(name, ""))[:64] for name in keys)
+                row = rows.setdefault(key, {**dict(zip(keys, key)), **{m: None for m in queries}})
+                try:
+                    row[metric] = _finite(item["value"][1])
+                except (KeyError, IndexError):
+                    continue
+        return [rows[key] for key in sorted(rows)]
+
+    def containers(self, now: float) -> list[dict[str, Any]]:
+        return self._grouped(CONTAINER_QUERIES, ("vm", "name"), now)
+
+    def brokers(self, now: float) -> list[dict[str, Any]]:
+        return self._grouped(BROKER_QUERIES, ("vm",), now)
+
+    def alerts(self) -> list[dict[str, Any]]:
+        try:
+            resp = self._client.get("/api/v1/alerts")
+            resp.raise_for_status()
+            body = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise PromError("prometheus_unavailable") from exc
+        if body.get("status") != "success":
+            raise PromError("prometheus_error")
+        out = []
+        for alert in (body.get("data", {}).get("alerts") or [])[:ALERT_LIMIT]:
+            labels = alert.get("labels", {})
+            if alert.get("state") not in ("firing", "pending"):
+                continue
+            out.append({
+                "name": str(labels.get("alertname", ""))[:64],
+                "severity": str(labels.get("severity", ""))[:16],
+                "state": alert["state"],
+                "active_at": str(alert.get("activeAt", ""))[:40],
+                "subject": _alert_subject(labels),
+            })
+        rank = {"critical": 0, "warning": 1}
+        out.sort(key=lambda a: (a["state"] != "firing", rank.get(a["severity"], 2), a["name"], a["subject"]))
+        return out
+
+    def range_series(self, key: str, window: Window) -> list[dict[str, Any]]:
+        if key not in SERIES_METRICS:
+            raise KeyError(key)
+        params = {
+            "query": build_query(key, window.rate_window),
+            "start": window.start,
+            "end": window.end,
+            "step": window.step,
+        }
+        series = []
+        for item in self._get("/api/v1/query_range", params):
+            pts: list[tuple[float, float]] = []
+            for t, v in item.get("values", []):
+                fv = _finite(v)
+                if fv is not None:
+                    pts.append((float(t), fv))
+            series.append({"name": _vm_name(item.get("metric", {})),
+                           "points": mark_gaps(pts, window.step, floor_s=4 * self.scrape_s)})
+        series.sort(key=lambda s: s["name"])
+        return series
+
+
+def _alert_subject(labels: dict[str, str]) -> str:
+    parts = [labels[key] for key in ("target", "vm", "name", "mountpoint") if labels.get(key)]
+    if not parts and labels.get("instance"):
+        parts.append(labels["instance"])
+    return " ".join(parts)[:128]
+
+
+def _finite(v: Any) -> float | None:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if f != f or f in (float("inf"), float("-inf")):
+        return None
+    return round(f, 4)

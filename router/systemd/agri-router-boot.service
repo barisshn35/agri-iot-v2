@@ -1,0 +1,16 @@
+[Unit]
+Description=agri-iot router: profile clear, guard and counters at boot
+Wants=network-online.target
+After=network-online.target docker.service ufw.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/agri-router/boot.sh
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

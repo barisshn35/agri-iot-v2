@@ -1,0 +1,740 @@
+from __future__ import annotations
+
+import base64
+import csv
+import json
+import os
+import shutil
+import traceback
+from pathlib import Path
+from typing import Any, Callable
+
+from . import __version__, collect
+from .capture import Capture
+from .field_collect import (
+    FAULT_COLUMNS,
+    FIELD_TOPICS,
+    INDEX_COLUMNS,
+    RAW_BROKERS,
+    TRAFFIC_COLUMNS,
+    expected_readings,
+    fault_row,
+    firmware_check,
+    parse_fault_stdout,
+    parse_wan_row,
+    parse_wifi,
+    read_field_messages,
+    traffic_row,
+    write_f1_files,
+    write_f2_files,
+)
+from .field_env import CLOUD, HUB, MONITORING, FieldEnv
+from .field_matrix import FIELD_DEVICES, FIELD_PROFILE, FieldCondition, FieldMatrix
+from .orchestrator import PANEL_CHECK_ATTEMPTS, PANEL_CHECK_WAIT_S, CampaignAbort, CampaignReport, Clock, RunFailed
+from .remote import TIMEOUT_RC, CommandError, Executor, RemoteCmd, Result, SshExecutor
+from .state import FAILED, INCOMPLETE, INTERRUPTED, INVALID, OK, RUNNING, StateFile
+
+FIELD_PHASES = (
+    "versions",
+    "firmware",
+    "reset",
+    "services",
+    "capture",
+    "warmup",
+    "measure",
+    "outage",
+    "recovery",
+    "drain",
+    "capture_stop",
+    "teardown",
+    "collect",
+)
+IDLE = "idle"
+META_FORMAT = 1
+FAULT_GRACE_S = 300.0
+FAULT_STOP_WAIT_S = 200.0
+FAULT_DURATION_TOLERANCE_S = 5.0
+FAULT_NOT_RESTORED = 4
+FAULT_TARGETS = {"wan": "hub", "hub": "hub", "node": "n2"}
+FAULT_ACTIVE = 3
+RESTORED_SIGNAL_CODES = (129, 130, 131, 143)
+Operator = Callable[[str], Any]
+
+
+class FieldCommands:
+    def __init__(self, env: FieldEnv):
+        self.env = env
+        self.local = env.hub_repo_dir.rstrip("/")
+        self.cloud_compose = env.repo_dir.rstrip("/") + "/infra/compose"
+        self.state_dir = env.monitoring_state_dir.rstrip("/")
+
+    def hub_reset(self, arch: str) -> RemoteCmd:
+        return RemoteCmd(HUB, ("bash", "field/switch-mode.sh", arch, "--reset-state", "--no-up"), f"reset hub, {arch}", cwd=self.local, timeout_s=300)
+
+    def hub_up(self, arch: str, tls: bool, settings: dict[str, str]) -> RemoteCmd:
+        arguments = ["bash", "field/switch-mode.sh", arch, "--tls", "on" if tls else "off", "--metrics"]
+        for key, value in settings.items():
+            arguments += ["--set", f"{key}={value}"]
+        arguments.append("--wait")
+        return RemoteCmd(HUB, tuple(arguments), f"start hub, {arch}", cwd=self.local, timeout_s=300)
+
+    def hub_stop(self) -> RemoteCmd:
+        return RemoteCmd(HUB, ("bash", "infra/compose/compose.sh", "--vm", "hub", "stop"), "stop hub", cwd=self.local, env=(("AGRI_ALL_PROFILES", "1"),), timeout_s=300, check=False)
+
+    def cloud_reset(self, arch: str) -> RemoteCmd:
+        return RemoteCmd(CLOUD, ("bash", "switch-placement.sh", arch, "--vm", "cloud", "--reset-state", "--no-up"), f"reset cloud, {arch}", cwd=self.cloud_compose, timeout_s=300)
+
+    def cloud_up(self, arch: str, settings: dict[str, str]) -> RemoteCmd:
+        arguments = ["bash", "switch-placement.sh", arch, "--vm", "cloud", "--metrics", "--no-fleet", "--net-profile", FIELD_PROFILE, "--gateway-publisher", "sf_queue", "--store-and-forward", "on"]
+        for key, value in settings.items():
+            arguments += ["--set", f"{key}={value}"]
+        arguments.append("--wait")
+        return RemoteCmd(CLOUD, tuple(arguments), f"start cloud, {arch}", cwd=self.cloud_compose, timeout_s=300)
+
+    def cloud_stop(self) -> RemoteCmd:
+        return RemoteCmd(CLOUD, ("bash", "compose.sh", "--vm", "cloud", "stop"), "stop cloud", cwd=self.cloud_compose, env=(("AGRI_ALL_PROFILES", "1"),), timeout_s=300, check=False)
+
+    def wan_start(self, run_id: str) -> RemoteCmd:
+        return RemoteCmd(HUB, (f"{self.local}/field/wan-counter.sh", "start", run_id, "--force"), "start WAN counter", sudo=True, timeout_s=60)
+
+    def wan_stop(self, run_id: str) -> RemoteCmd:
+        return RemoteCmd(HUB, (f"{self.local}/field/wan-counter.sh", "stop", run_id), "stop WAN counter", sudo=True, timeout_s=60, check=False)
+
+    def fault(self, kind: str, seconds: int) -> RemoteCmd:
+        return RemoteCmd(HUB, (f"{self.local}/field/fault.sh", kind, str(seconds)), f"fault {kind} {seconds} s", sudo=True, timeout_s=seconds + FAULT_GRACE_S, check=False)
+
+    def fault_stop(self) -> RemoteCmd:
+        return RemoteCmd(HUB, ("pkill", "-TERM", "-x", "fault.sh"), "stop fault", sudo=True, timeout_s=30, check=False)
+
+    def wifi_counters(self) -> RemoteCmd:
+        base = f"/sys/class/net/{self.env.wifi_if}/statistics"
+        return RemoteCmd(HUB, ("cat", f"{base}/tx_bytes", f"{base}/rx_bytes"), "Wi-Fi counters", timeout_s=30, check=False)
+
+    def chrony(self, vm: str) -> RemoteCmd:
+        return RemoteCmd(vm, ("chronyc", "-c", "tracking"), "clock offset", timeout_s=30, check=False)
+
+    def git_head(self, vm: str) -> RemoteCmd:
+        directory = self.local if vm == HUB else self.env.repo_dir
+        return RemoteCmd(vm, ("git", "-C", directory, "log", "-1", "--format=%H %cI"), "git version", timeout_s=30, check=False)
+
+    def images(self, vm: str) -> RemoteCmd:
+        return RemoteCmd(vm, ("docker", "ps", "--filter", f"label=com.docker.compose.project=agri-{vm}", "--format", "{{.Names}} {{.Image}}"), "container images", timeout_s=30, check=False)
+
+    def state_write(self, data: dict[str, Any]) -> RemoteCmd:
+        encoded = base64.b64encode(json.dumps(data, separators=(",", ":")).encode()).decode()
+        script = 'printf %s "$1" | base64 -d > "$2.tmp" && chmod 0644 "$2.tmp" && mv "$2.tmp" "$2"'
+        return RemoteCmd(MONITORING, ("sh", "-c", script, "field-state", encoded, f"{self.state_dir}/current.json"), "panel state", timeout_s=30, check=False)
+
+    def state_read(self) -> RemoteCmd:
+        return RemoteCmd(MONITORING, ("cat", f"{self.state_dir}/current.json"), "read panel state", timeout_s=30, check=False)
+
+    def panel_state(self) -> RemoteCmd:
+        return RemoteCmd(MONITORING, ("curl", "-fsS", "--max-time", "5", self.env.panel_internal_url), "panel broker state", timeout_s=30, check=False)
+
+
+class FieldOrchestrator:
+    def __init__(
+        self,
+        env: FieldEnv,
+        matrix: FieldMatrix,
+        executor: Executor,
+        capture: Capture,
+        *,
+        campaign_dir: Path,
+        state: StateFile | None,
+        clock: Clock | None = None,
+        out: Callable[[str], None] = print,
+        operator: Operator = input,
+        max_consecutive_failures: int = 3,
+    ):
+        self.env = env
+        self.matrix = matrix
+        self.executor = executor
+        self.capture = capture
+        self.commands = FieldCommands(env)
+        self.campaign_dir = Path(campaign_dir)
+        self.state = state
+        self.clock = clock or Clock()
+        self.out = out
+        self.operator = operator
+        self.max_consecutive_failures = max_consecutive_failures
+        self.dry = executor.dry_run
+        self._capture_active = False
+        self._capture_status: dict[str, Any] = {}
+        self._fault_handle = None
+        self._counter_run: str | None = None
+        self._current_meta: dict[str, Any] | None = None
+        self._versions: dict[str, Any] | None = None
+        self._finished: set[str] = set()
+        self._remaining: list[FieldCondition] = []
+        self._run_started = 0.0
+        self._wan_state: str | None = None
+        self._flashed = self._stored_firmware()
+        self.state_failures = 0
+
+    def _stored_firmware(self) -> tuple[str, bool] | None:
+        stored = self.state.data.get("firmware") if self.state else None
+        return (stored["arch"], stored["tls"]) if stored else None
+
+    def _say(self, text: str) -> None:
+        if self.dry:
+            self.out(f"    [operator] {text}")
+            return
+        try:
+            self.operator(text)
+        except EOFError as error:
+            raise CampaignAbort(f"no operator to answer: {text}") from error
+
+    def publish_idle(self) -> None:
+        self._push_state(
+            {
+                "phase": IDLE,
+                "run_id": None,
+                "family": None,
+                "condition": None,
+                "round": None,
+                "phase_started_at": self.clock.now(),
+                "phase_ends_at": None,
+                "done": self._done_count(),
+                "total": len(self.matrix.conditions),
+                "eta_s": None,
+                "placement": None,
+                "profile": None,
+                "wan_state": self._wan_state,
+                "updated_at": self.clock.now(),
+            }
+        )
+
+    def _push_state(self, data: dict[str, Any]) -> bool:
+        try:
+            result = self.executor.run(self.commands.state_write(data))
+        except KeyboardInterrupt:
+            raise
+        except Exception as error:
+            result = Result(1, "", str(error))
+        if result.rc != 0:
+            self.state_failures += 1
+            self.out(f"  warning: panel state not written on Monitoring: {result.stderr.strip()[:200]}")
+            return False
+        return True
+
+    def _done_count(self) -> int:
+        if self.state:
+            return sum(1 for run_id in self.state.plan if self.state.status(run_id) in (OK, INVALID, INCOMPLETE, FAILED))
+        return len(self._finished)
+
+    def _publish_phase(self, condition: FieldCondition, phase: str, moment: float, duration_s: float | None) -> None:
+        elapsed = max(0.0, moment - self._run_started)
+        eta = max(0.0, condition.estimate_s() - elapsed) + sum(item.estimate_s() for item in self._remaining)
+        self._push_state(
+            {
+                "phase": phase,
+                "run_id": condition.run_id,
+                "family": condition.experiment,
+                "condition": {
+                    "arch": condition.arch,
+                    "profile": FIELD_PROFILE,
+                    "devices": FIELD_DEVICES,
+                    "outage_s": condition.fault_s,
+                    "store_forward": True,
+                },
+                "round": condition.rep + 1,
+                "phase_started_at": moment,
+                "phase_ends_at": None if duration_s is None else moment + duration_s,
+                "done": self._done_count(),
+                "total": len(self.matrix.conditions),
+                "eta_s": round(eta, 1),
+                "placement": condition.arch,
+                "profile": FIELD_PROFILE,
+                "wan_state": self._wan_state,
+                "updated_at": moment,
+            }
+        )
+
+    def run(self, run_ids: list[str]) -> CampaignReport:
+        self.publish_idle()
+        report = CampaignReport()
+        conditions = self.matrix.by_run_id()
+        consecutive = 0
+        self._remaining = [conditions[run_id] for run_id in run_ids]
+        try:
+            for number, run_id in enumerate(run_ids, 1):
+                self.out(f"=== [{number}/{len(run_ids)}] {run_id}")
+                self._remaining = self._remaining[1:]
+                try:
+                    status = self.run_one(conditions[run_id], number)
+                except KeyboardInterrupt:
+                    report.statuses[run_id] = INTERRUPTED
+                    report.interrupted = run_id
+                    return report
+                except CampaignAbort as error:
+                    report.statuses[run_id] = FAILED
+                    report.aborted = str(error)
+                    self.out(f"campaign stopped: {error}")
+                    return report
+                report.statuses[run_id] = status
+                consecutive = consecutive + 1 if status == FAILED else 0
+                if consecutive >= self.max_consecutive_failures:
+                    report.aborted = f"{consecutive} runs failed in a row"
+                    self.out(f"campaign stopped: {report.aborted}")
+                    self.reset_testbed()
+                    return report
+            if run_ids and not self.dry:
+                self.reset_testbed()
+            return report
+        finally:
+            self.publish_idle()
+
+    def run_one(self, condition: FieldCondition, plan_index: int = 0) -> str:
+        run_dir = self.campaign_dir / condition.run_id
+        attempt = self.state.attempts(condition.run_id) + 1 if self.state else 1
+        if not self.dry:
+            self._retire_old_attempt(condition, run_dir, attempt)
+            run_dir.mkdir(parents=True)
+        meta = self._new_meta(condition, plan_index, attempt)
+        self._current_meta = meta
+        self._run_started = self.clock.now()
+        if self.state:
+            self.state.mark(condition.run_id, RUNNING, self.clock.now())
+        try:
+            self._lifecycle(condition, run_dir, meta)
+            status = self._classify(meta)
+        except KeyboardInterrupt:
+            meta["error"] = "stopped by the operator"
+            self.out("stopping: restoring the fault and stopping services")
+            self.reset_testbed()
+            self._finish(condition, run_dir, meta, INTERRUPTED)
+            raise
+        except CampaignAbort as error:
+            meta["error"] = str(error)
+            self.reset_testbed()
+            self._finish(condition, run_dir, meta, FAILED)
+            raise
+        except Exception as error:
+            meta["error"] = f"{type(error).__name__}: {error}"
+            meta["traceback"] = traceback.format_exc(limit=5)
+            self.out(f"run failed: {meta['error']}")
+            self.reset_testbed()
+            self._finish(condition, run_dir, meta, FAILED)
+            return FAILED
+        self._finish(condition, run_dir, meta, status)
+        return status
+
+    def _retire_old_attempt(self, condition: FieldCondition, run_dir: Path, attempt: int) -> None:
+        if not run_dir.exists():
+            return
+        attempts_dir = self.campaign_dir / "_attempts"
+        attempts_dir.mkdir(parents=True, exist_ok=True)
+        target = attempts_dir / f"{condition.run_id}.{attempt - 1}"
+        suffix = 0
+        while target.exists():
+            suffix += 1
+            target = attempts_dir / f"{condition.run_id}.{attempt - 1}.{suffix}"
+        shutil.move(str(run_dir), str(target))
+
+    def _new_meta(self, condition: FieldCondition, plan_index: int, attempt: int) -> dict[str, Any]:
+        return {
+            "format": META_FORMAT,
+            "target": "field",
+            "run_id": condition.run_id,
+            "status": RUNNING,
+            "error": None,
+            "seed": condition.seed,
+            "attempt": attempt,
+            "plan_index": plan_index,
+            "matrix": {"name": self.matrix.name, "sha256": self.matrix.sha256, "seed": self.matrix.seed},
+            "condition": condition.factors(),
+            "timing": condition.timing_dict(),
+            "phases": {},
+            "window": None,
+            "fault": None,
+            "firmware": None,
+            "firmware_check": None,
+            "panel_check": None,
+            "panel_state_failures": 0,
+            "gaps": [],
+            "warnings": [],
+            "brokers": {},
+            "messages": None,
+            "wan": None,
+            "wifi": None,
+            "expected_readings": None,
+            "clock_offset": {"start": {}, "end": {}, "max_abs_offset_ms": None},
+            "versions": {},
+        }
+
+    def _phase(self, condition: FieldCondition, meta: dict[str, Any], phase: str, duration_s: float | None = None) -> None:
+        moment = self.clock.now()
+        meta["phases"][phase] = moment
+        self.out(f"  phase {phase}")
+        self._publish_phase(condition, phase, moment, duration_s)
+        if self.state:
+            self.state.mark_phase(condition.run_id, phase, moment)
+
+    def _settings(self, condition: FieldCondition) -> dict[str, str]:
+        return {"EXPERIMENT_DEVICES": str(FIELD_DEVICES), "RUN_ID": condition.run_id, "SEED": str(condition.seed)}
+
+    def _firmware_gate(self, condition: FieldCondition, meta: dict[str, Any]) -> None:
+        wanted = (condition.arch, condition.tls)
+        meta["firmware"] = {"arch": condition.arch, "tls": condition.tls, "reflash_asked": self._flashed != wanted}
+        if self._flashed == wanted:
+            return
+        tls = "on" if condition.tls else "off"
+        self._say(
+            f"Reflash both nodes, then press Enter. cd firmware; "
+            f"AGRI_MODE={condition.arch} pio run -e field-tls-{tls} -t upload --upload-port <N1 port>; "
+            f"AGRI_MODE={condition.arch} pio run -e climate-tls-{tls} -t upload --upload-port <N2 port>"
+        )
+        self._flashed = wanted
+        if self.state:
+            self.state.data["firmware"] = {"arch": condition.arch, "tls": condition.tls}
+            self.state.save()
+
+    def _lifecycle(self, condition: FieldCondition, run_dir: Path, meta: dict[str, Any]) -> None:
+        timing = condition.timing
+        self._wan_state = "up"
+
+        self._phase(condition, meta, "versions")
+        meta["versions"] = self._read_versions()
+        meta["clock_offset"]["start"] = self._read_clocks()
+
+        self._phase(condition, meta, "firmware")
+        self._firmware_gate(condition, meta)
+
+        self._phase(condition, meta, "reset")
+        self.executor.run(self.commands.hub_reset(condition.arch))
+        self.executor.run(self.commands.cloud_reset(condition.arch))
+
+        self._phase(condition, meta, "services")
+        settings = self._settings(condition)
+        self.executor.run(self.commands.cloud_up(condition.arch, {**settings, "DEVICE_FILTER": "n1"}))
+        self.executor.run(self.commands.hub_up(condition.arch, condition.tls, settings))
+        meta["versions"]["images"] = {vm: self.executor.run(self.commands.images(vm)).stdout.splitlines() for vm in (HUB, CLOUD)}
+
+        self._phase(condition, meta, "capture")
+        self.capture.start(run_dir, FIELD_TOPICS)
+        self._capture_active = True
+
+        self._phase(condition, meta, "warmup", timing.warmup_s)
+        self._warmup_with_panel_check(meta, timing.warmup_s)
+
+        self._phase(condition, meta, "measure", timing.outage_at_s if condition.has_fault else timing.measure_s)
+        counted = not condition.has_fault
+        if counted:
+            self.executor.run(self.commands.wan_start(condition.run_id))
+            self._counter_run = condition.run_id
+        window_start = self.clock.now()
+        wifi_start = self._read_wifi("start", meta) if counted else None
+        if condition.has_fault:
+            self.clock.sleep(timing.outage_at_s)
+            self._wan_state = "down" if condition.fault == "wan" else "up"
+            self._phase(condition, meta, "outage", condition.fault_s)
+            self._run_fault(condition, run_dir, meta)
+            self._phase(condition, meta, "recovery", timing.recovery_s)
+            self.clock.sleep(timing.recovery_s)
+        else:
+            self.clock.sleep(timing.measure_s)
+        window_end = self.clock.now()
+        meta["window"] = {"start": window_start, "end": window_end, "seconds": round(window_end - window_start, 3)}
+        if counted:
+            wifi_end = self._read_wifi("end", meta)
+            self._write_traffic(condition, run_dir, meta, wifi_start, wifi_end)
+
+        self._phase(condition, meta, "drain", timing.drain_s)
+        self.clock.sleep(timing.drain_s)
+
+        self._phase(condition, meta, "capture_stop")
+        self._capture_status = dict(self.capture.stop())
+        self._capture_active = False
+
+        self._phase(condition, meta, "teardown")
+        self._stop_stacks()
+        self.clock.sleep(timing.cooldown_s)
+
+        self._phase(condition, meta, "collect")
+        if not self.dry:
+            self._collect(condition, run_dir, meta)
+
+    def _warmup_with_panel_check(self, meta: dict[str, Any], warmup_s: float) -> None:
+        budget = PANEL_CHECK_ATTEMPTS * PANEL_CHECK_WAIT_S
+        started = self.clock.now()
+        self.clock.sleep(max(0.0, warmup_s - budget))
+        meta["panel_check"] = self._check_panel()
+        self.clock.sleep(max(0.0, warmup_s - (self.clock.now() - started)))
+
+    def _check_panel(self) -> dict[str, Any]:
+        url = self.env.panel_internal_url
+        record: dict[str, Any] = {"status": "skipped", "url": url, "checked_at": self.clock.now(), "attempts": 0, "brokers": None, "detail": "", "via": MONITORING}
+        if not url:
+            record["detail"] = "panel_internal_url is empty, no panel deployed"
+            return record
+        if self.dry:
+            self.executor.run(self.commands.panel_state())
+            return record
+        for attempt in range(1, PANEL_CHECK_ATTEMPTS + 1):
+            record["attempts"] = attempt
+            record["checked_at"] = self.clock.now()
+            answer = self.executor.run(self.commands.panel_state())
+            try:
+                if answer.rc != 0:
+                    raise OSError(f"curl exit {answer.rc}: {answer.stderr.strip()[:200]}")
+                data = json.loads(answer.stdout)
+                brokers = data.get("brokers") or {}
+                if "hub" not in brokers:
+                    raise KeyError("the answer has no hub broker")
+                connected = data["connected"] is True or any(value is True for value in brokers.values())
+            except (OSError, ValueError, KeyError, AttributeError) as error:
+                record.update(status="unreachable", brokers=None, detail=f"{type(error).__name__}: {error}")
+            else:
+                record.update(status="connected" if connected else "clear", brokers=brokers, detail="")
+                if not connected:
+                    return record
+            if attempt < PANEL_CHECK_ATTEMPTS:
+                self.clock.sleep(PANEL_CHECK_WAIT_S)
+        return record
+
+    def _run_fault(self, condition: FieldCondition, run_dir: Path, meta: dict[str, Any]) -> None:
+        if condition.fault == "node":
+            self._say(f"Cut the power of N2 and press Enter at the same moment. It stays off for {condition.fault_s} s")
+        command = self.commands.fault(condition.fault, condition.fault_s)
+        record: dict[str, Any] = {
+            "fault": condition.fault,
+            "requested_s": condition.fault_s,
+            "down_ts": None,
+            "up_ts": None,
+            "duration_s": None,
+            "exit_code": None,
+            "operator_restore_ts": None,
+            "target": FAULT_TARGETS[condition.fault],
+            "source": "fault.sh stdout",
+        }
+        meta["fault"] = record
+        self._fault_handle = self.executor.start(command)
+        result = self._fault_handle.wait(command.timeout_s)
+        self._fault_handle = None
+        self._wan_state = "down" if result.rc == FAULT_NOT_RESTORED and condition.fault == "wan" else "up"
+        if condition.fault == "node" and result.rc == 0:
+            self._say("Restore the power of N2 now and press Enter")
+            record["operator_restore_ts"] = self.clock.now()
+        self._record_fault(condition, run_dir, record, result, meta)
+        if result.rc == 0:
+            return
+        if result.rc == FAULT_NOT_RESTORED:
+            raise CampaignAbort(f"fault.sh could not restore the {condition.fault} fault, exit 4")
+        if result.rc in RESTORED_SIGNAL_CODES:
+            raise RunFailed(f"fault.sh got a signal, exit {result.rc}, restored, fault cut short")
+        if result.rc == FAULT_ACTIVE:
+            raise RunFailed("fault.sh: a fault is already active")
+        if result.rc == TIMEOUT_RC:
+            self._soft(self.commands.fault_stop())
+            raise RunFailed("fault.sh did not end in time, sent TERM")
+        raise RunFailed(f"fault.sh failed with exit {result.rc}: {result.stderr.strip()[:200]}")
+
+    def _record_fault(self, condition: FieldCondition, run_dir: Path, record: dict[str, Any], result: Result, meta: dict[str, Any]) -> None:
+        if self.dry:
+            return
+        record.update(parse_fault_stdout(result.stdout))
+        record["exit_code"] = result.rc
+        down_ts, up_ts = record["down_ts"], record["up_ts"]
+        if down_ts is not None and up_ts is not None:
+            record["duration_s"] = round(up_ts - down_ts, 3)
+            if result.rc == 0 and abs(record["duration_s"] - condition.fault_s) > FAULT_DURATION_TOLERANCE_S:
+                meta["warnings"].append(f"fault lasted {record['duration_s']} s, requested {condition.fault_s} s")
+        elif result.rc == 0:
+            self._gap(meta, "fault_times", "fault.sh ended with 0 but stdout has no down and up times")
+        collect.write_csv(run_dir / "fault.csv", FAULT_COLUMNS, [fault_row(condition.run_id, record)])
+
+    def _stop_fault(self) -> None:
+        handle, self._fault_handle = self._fault_handle, None
+        if handle is None:
+            return
+        self._soft(self.commands.fault_stop())
+        try:
+            result = handle.wait(FAULT_STOP_WAIT_S)
+        except (Exception, KeyboardInterrupt) as error:
+            self.out(f"  warning: fault process did not end: {error}")
+            return
+        meta = self._current_meta
+        if meta is not None and meta.get("fault") is not None:
+            meta["fault"].update(parse_fault_stdout(result.stdout))
+            meta["fault"]["exit_code"] = result.rc
+        if result.rc == FAULT_NOT_RESTORED:
+            self.out("  warning: fault.sh could not restore, exit 4")
+
+    def _write_traffic(self, condition: FieldCondition, run_dir: Path, meta: dict[str, Any], wifi_start: dict[str, int] | None, wifi_end: dict[str, int] | None) -> None:
+        result = self.executor.run(self.commands.wan_stop(condition.run_id))
+        self._counter_run = None
+        if self.dry:
+            return
+        wan = parse_wan_row(result.stdout) if result.rc == 0 else None
+        if wan is None:
+            self._gap(meta, "wan_counter", f"wan-counter.sh stop gave no row, exit {result.rc}")
+        else:
+            meta["wan"] = {key: wan[key] for key in ("cloud_tx_bytes", "cloud_rx_bytes", "messages", "mgmt_bytes")}
+        if wifi_start and wifi_end:
+            meta["wifi"] = {key: wifi_end[key] - wifi_start[key] for key in ("tx_bytes", "rx_bytes")}
+        if wan is not None and meta["wifi"] is not None:
+            collect.write_csv(run_dir / "traffic.csv", TRAFFIC_COLUMNS, [traffic_row(condition.run_id, meta["window"], wan, meta["wifi"])])
+
+    def _read_wifi(self, phase: str, meta: dict[str, Any]) -> dict[str, int] | None:
+        result = self.executor.run(self.commands.wifi_counters())
+        if self.dry:
+            return None
+        values = parse_wifi(result.stdout) if result.rc == 0 else None
+        if values is None:
+            self._gap(meta, "wifi_counters", f"Wi-Fi counters unreadable at {phase}, exit {result.rc}")
+        return values
+
+    def _gap(self, meta: dict[str, Any], kind: str, detail: str) -> None:
+        meta["gaps"].append({"kind": kind, "detail": detail})
+
+    def _soft(self, command: RemoteCmd) -> Result:
+        try:
+            return self.executor.run(command)
+        except CommandError as error:
+            self.out(f"  warning: {error}")
+            return error.result
+        except KeyboardInterrupt:
+            return Result(130)
+
+    def _stop_stacks(self) -> None:
+        self._soft(self.commands.hub_stop())
+        self._soft(self.commands.cloud_stop())
+
+    def reset_testbed(self) -> None:
+        self._stop_fault()
+        if self._counter_run:
+            self._soft(self.commands.wan_stop(self._counter_run))
+            self._counter_run = None
+        if self._capture_active:
+            try:
+                self._capture_status = dict(self.capture.stop())
+            except KeyboardInterrupt:
+                pass
+            except Exception as error:
+                self.out(f"  warning: capture did not stop cleanly: {error}")
+            self._capture_active = False
+        self._stop_stacks()
+
+    def _read_versions(self) -> dict[str, Any]:
+        if self._versions is None:
+            vms = {vm: collect.parse_git_head(self.executor.run(self.commands.git_head(vm)).stdout) for vm in (HUB, CLOUD)}
+            self._versions = {"orchestrator": {"package": __version__, **vms[HUB]}, "vms": vms}
+        return dict(self._versions)
+
+    def _read_clocks(self) -> dict[str, Any]:
+        return {vm: collect.parse_chrony(self.executor.run(self.commands.chrony(vm)).stdout) for vm in (HUB, CLOUD)}
+
+    def _collect(self, condition: FieldCondition, run_dir: Path, meta: dict[str, Any]) -> None:
+        self._collect_brokers(condition, meta)
+        messages = read_field_messages(run_dir, condition.run_id, condition.arch)
+        meta["messages"] = messages.info()
+        meta["firmware_check"] = firmware_check(messages, condition.arch, condition.tls)
+        if condition.has_fault:
+            write_f2_files(run_dir, condition.run_id, messages, meta["fault"])
+            meta["expected_readings"] = expected_readings(messages, condition.arch, meta["window"]["start"], meta["window"]["end"])
+        else:
+            write_f1_files(run_dir, messages)
+        if meta["firmware_check"]["status"] == "missing":
+            self._gap(meta, "node_missing", meta["firmware_check"]["detail"])
+        if meta["messages"]["results"]["rows"] == 0:
+            meta["warnings"].append("no result records in this run, the rule made no decision or none was confirmed")
+        collect.compress_raw(run_dir, RAW_BROKERS)
+        meta["clock_offset"]["end"] = self._read_clocks()
+        self._check_clocks(condition, meta)
+        meta["panel_state_failures"] = self.state_failures
+
+    def _collect_brokers(self, condition: FieldCondition, meta: dict[str, Any]) -> None:
+        meta["brokers"] = self._capture_status
+        needed = {HUB, CLOUD} if condition.arch == "cloud" else {HUB}
+        for name in RAW_BROKERS:
+            status = self._capture_status.get(name)
+            problem = None
+            if status is None or not status["ever_connected"]:
+                problem = f"{name}: never connected"
+            elif not status["connected_at_stop"]:
+                problem = f"{name}: not connected at the end of the run"
+            if problem and name in needed:
+                self._gap(meta, "broker", problem)
+            elif problem:
+                meta["warnings"].append(f"broker {problem}, not used in {condition.arch}")
+            elif status["disconnects"]:
+                meta["warnings"].append(f"broker {name}: {status['disconnects']} disconnects, the session is persistent")
+
+    def _check_clocks(self, condition: FieldCondition, meta: dict[str, Any]) -> None:
+        offsets = []
+        for moment in ("start", "end"):
+            for vm, value in meta["clock_offset"][moment].items():
+                if value is None:
+                    if vm == HUB or condition.arch == "cloud":
+                        self._gap(meta, "clock_offset", f"{vm}: chronyc unreadable at {moment}")
+                    continue
+                offsets.append(abs(value["offset_ms"]))
+                if not value["ok"]:
+                    meta["warnings"].append(f"clock: {vm} at {moment} offset {value['offset_ms']:.3f} ms, stratum {value['stratum']}, leap {value['leap']}")
+        meta["clock_offset"]["max_abs_offset_ms"] = round(max(offsets), 4) if offsets else None
+
+    def _classify(self, meta: dict[str, Any]) -> str:
+        if self.dry:
+            return OK
+        reasons = []
+        check = meta["firmware_check"]
+        if check["status"] == "fail":
+            reasons.append("firmware not as planned: " + check["detail"])
+        panel = meta["panel_check"]
+        if panel["status"] == "connected":
+            reasons.append(f"panel holds a broker connection during the run: {panel['brokers']}")
+        elif panel["status"] == "unreachable":
+            reasons.append(f"panel state unreachable, non-interference cannot be shown: {panel['detail']}")
+        if reasons:
+            meta["error"] = " | ".join(reasons)
+            return INVALID
+        return INCOMPLETE if meta["gaps"] else OK
+
+    def _finish(self, condition: FieldCondition, run_dir: Path, meta: dict[str, Any], status: str) -> None:
+        meta["status"] = status
+        meta["phases"]["finished"] = self.clock.now()
+        self._current_meta = None
+        self._finished.add(condition.run_id)
+        if self.dry:
+            return
+        collect.write_json(run_dir / "meta.json", meta)
+        window = meta["window"] or {}
+        messages = meta["messages"] or {}
+        self._update_index(
+            {
+                "run_id": condition.run_id,
+                "experiment": condition.experiment,
+                "rep": condition.rep,
+                "seed": condition.seed,
+                "arch": condition.arch,
+                "tls": str(condition.tls).lower(),
+                "fault": condition.fault or "",
+                "fault_s": condition.fault_s,
+                "status": status,
+                "window_start": window.get("start", ""),
+                "window_end": window.get("end", ""),
+                "results": (messages.get("results") or {}).get("rows", ""),
+                "gaps": len(meta["gaps"]),
+                "warnings": len(meta["warnings"]),
+            }
+        )
+        for warning in meta["warnings"]:
+            self.out(f"  warning: {warning}")
+        for gap in meta["gaps"]:
+            self.out(f"  gap {gap['kind']}: {gap['detail']}")
+        self.out(f"  status {status}")
+        if self.state:
+            extra = {"error": meta["error"]} if meta["error"] else {}
+            self.state.mark(condition.run_id, status, self.clock.now(), **extra)
+
+    def _update_index(self, row: dict[str, Any]) -> None:
+        path = self.campaign_dir / "index.csv"
+        rows: list[dict[str, Any]] = []
+        if path.exists():
+            with path.open(encoding="utf-8", newline="") as stream:
+                rows = [existing for existing in csv.DictReader(stream) if existing["run_id"] != row["run_id"]]
+        rows.append(row)
+        temporary = path.with_suffix(".csv.tmp")
+        collect.write_csv(temporary, INDEX_COLUMNS, rows)
+        os.replace(temporary, path)

@@ -1,0 +1,729 @@
+{
+  "charts": [
+    {
+      "id": "rq1_latency_good",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "edge",
+          "label": {
+            "en": "Edge",
+            "tr": "Uç"
+          },
+          "points": [
+            {
+              "high": 25.2,
+              "low": 22.8,
+              "x": "p50",
+              "y": 24.0
+            },
+            {
+              "high": 45.4,
+              "low": 41.0,
+              "x": "p95",
+              "y": 43.2
+            },
+            {
+              "high": 65.5,
+              "low": 59.3,
+              "x": "p99",
+              "y": 62.4
+            }
+          ]
+        },
+        {
+          "id": "fog",
+          "label": {
+            "en": "Fog",
+            "tr": "Sis"
+          },
+          "points": [
+            {
+              "high": 39.1,
+              "low": 35.3,
+              "x": "p50",
+              "y": 37.2
+            },
+            {
+              "high": 70.4,
+              "low": 63.6,
+              "x": "p95",
+              "y": 67.0
+            },
+            {
+              "high": 101.5,
+              "low": 91.9,
+              "x": "p99",
+              "y": 96.7
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "label": {
+            "en": "Cloud",
+            "tr": "Bulut"
+          },
+          "points": [
+            {
+              "high": 119.7,
+              "low": 108.3,
+              "x": "p50",
+              "y": 114.0
+            },
+            {
+              "high": 215.5,
+              "low": 194.9,
+              "x": "p95",
+              "y": 205.2
+            },
+            {
+              "high": 311.2,
+              "low": 281.6,
+              "x": "p99",
+              "y": 296.4
+            }
+          ]
+        }
+      ],
+      "source_csv": "latency_good.csv",
+      "title": {
+        "en": "Latency, profile good",
+        "tr": "Gecikme, profil good"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Percentile",
+          "tr": "Yüzdelik"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Latency",
+          "tr": "Gecikme"
+        },
+        "scale": "linear",
+        "unit": "ms"
+      }
+    },
+    {
+      "id": "rq1_latency_rural",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "edge",
+          "label": {
+            "en": "Edge",
+            "tr": "Uç"
+          },
+          "points": [
+            {
+              "high": 42.0,
+              "low": 38.0,
+              "x": "p50",
+              "y": 40.0
+            },
+            {
+              "high": 75.6,
+              "low": 68.4,
+              "x": "p95",
+              "y": 72.0
+            },
+            {
+              "high": 109.2,
+              "low": 98.8,
+              "x": "p99",
+              "y": 104.0
+            }
+          ]
+        },
+        {
+          "id": "fog",
+          "label": {
+            "en": "Fog",
+            "tr": "Sis"
+          },
+          "points": [
+            {
+              "high": 65.1,
+              "low": 58.9,
+              "x": "p50",
+              "y": 62.0
+            },
+            {
+              "high": 117.2,
+              "low": 106.0,
+              "x": "p95",
+              "y": 111.6
+            },
+            {
+              "high": 169.3,
+              "low": 153.1,
+              "x": "p99",
+              "y": 161.2
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "label": {
+            "en": "Cloud",
+            "tr": "Bulut"
+          },
+          "points": [
+            {
+              "high": 199.5,
+              "low": 180.5,
+              "x": "p50",
+              "y": 190.0
+            },
+            {
+              "high": 359.1,
+              "low": 324.9,
+              "x": "p95",
+              "y": 342.0
+            },
+            {
+              "high": 518.7,
+              "low": 469.3,
+              "x": "p99",
+              "y": 494.0
+            }
+          ]
+        }
+      ],
+      "source_csv": "latency_rural.csv",
+      "title": {
+        "en": "Latency, profile rural",
+        "tr": "Gecikme, profil rural"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Percentile",
+          "tr": "Yüzdelik"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Latency",
+          "tr": "Gecikme"
+        },
+        "scale": "linear",
+        "unit": "ms"
+      }
+    },
+    {
+      "id": "rq1_latency_poor",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "edge",
+          "label": {
+            "en": "Edge",
+            "tr": "Uç"
+          },
+          "points": [
+            {
+              "high": 79.8,
+              "low": 72.2,
+              "x": "p50",
+              "y": 76.0
+            },
+            {
+              "high": 143.6,
+              "low": 130.0,
+              "x": "p95",
+              "y": 136.8
+            },
+            {
+              "high": 207.5,
+              "low": 187.7,
+              "x": "p99",
+              "y": 197.6
+            }
+          ]
+        },
+        {
+          "id": "fog",
+          "label": {
+            "en": "Fog",
+            "tr": "Sis"
+          },
+          "points": [
+            {
+              "high": 123.7,
+              "low": 111.9,
+              "x": "p50",
+              "y": 117.8
+            },
+            {
+              "high": 222.6,
+              "low": 201.4,
+              "x": "p95",
+              "y": 212.0
+            },
+            {
+              "high": 321.6,
+              "low": 291.0,
+              "x": "p99",
+              "y": 306.3
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "label": {
+            "en": "Cloud",
+            "tr": "Bulut"
+          },
+          "points": [
+            {
+              "high": 379.1,
+              "low": 342.9,
+              "x": "p50",
+              "y": 361.0
+            },
+            {
+              "high": 682.3,
+              "low": 617.3,
+              "x": "p95",
+              "y": 649.8
+            },
+            {
+              "high": 985.5,
+              "low": 891.7,
+              "x": "p99",
+              "y": 938.6
+            }
+          ]
+        }
+      ],
+      "source_csv": "latency_poor.csv",
+      "title": {
+        "en": "Latency, profile poor",
+        "tr": "Gecikme, profil poor"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Percentile",
+          "tr": "Yüzdelik"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Latency",
+          "tr": "Gecikme"
+        },
+        "scale": "linear",
+        "unit": "ms"
+      }
+    },
+    {
+      "id": "rq1_scaling_p95",
+      "kind": "line",
+      "markers": [
+        {
+          "axis": "x",
+          "label": {
+            "en": "Scalability limit, cloud",
+            "tr": "Ölçeklenebilirlik sınırı, bulut"
+          },
+          "limit": "primary",
+          "series": "cloud",
+          "value": 500
+        },
+        {
+          "axis": "y",
+          "label": {
+            "en": "sensitivity: threshold 1000 ms",
+            "tr": "duyarlılık: eşik 1000 ms"
+          },
+          "limit": "sensitivity",
+          "value": 1000
+        }
+      ],
+      "series": [
+        {
+          "id": "edge",
+          "label": {
+            "en": "Edge",
+            "tr": "Uç"
+          },
+          "points": [
+            {
+              "x": 10,
+              "y": 41.3
+            },
+            {
+              "x": 50,
+              "y": 46.7
+            },
+            {
+              "x": 100,
+              "y": 53.3
+            },
+            {
+              "x": 500,
+              "y": 106.7
+            },
+            {
+              "x": 1000,
+              "y": 173.3
+            }
+          ]
+        },
+        {
+          "id": "fog",
+          "label": {
+            "en": "Fog",
+            "tr": "Sis"
+          },
+          "points": [
+            {
+              "x": 10,
+              "y": 64.1
+            },
+            {
+              "x": 50,
+              "y": 72.3
+            },
+            {
+              "x": 100,
+              "y": 82.7
+            },
+            {
+              "x": 500,
+              "y": 165.3
+            },
+            {
+              "x": 1000,
+              "y": 268.7
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "label": {
+            "en": "Cloud",
+            "tr": "Bulut"
+          },
+          "points": [
+            {
+              "x": 10,
+              "y": 196.3
+            },
+            {
+              "x": 50,
+              "y": 221.7
+            },
+            {
+              "x": 100,
+              "y": 253.3
+            },
+            {
+              "x": 500,
+              "y": 506.7
+            },
+            {
+              "x": 1000,
+              "y": 823.3
+            }
+          ]
+        }
+      ],
+      "source_csv": "scaling.csv",
+      "title": {
+        "en": "p95 latency by device count",
+        "tr": "Cihaz sayısına göre p95 gecikme"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Devices",
+          "tr": "Cihaz sayısı"
+        },
+        "scale": "log"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Latency",
+          "tr": "Gecikme"
+        },
+        "scale": "linear",
+        "unit": "ms"
+      }
+    },
+    {
+      "id": "rq1_scaling_loss",
+      "kind": "line",
+      "series": [
+        {
+          "id": "edge",
+          "label": {
+            "en": "Edge",
+            "tr": "Uç"
+          },
+          "points": [
+            {
+              "x": 10,
+              "y": 0.013
+            },
+            {
+              "x": 50,
+              "y": 0.067
+            },
+            {
+              "x": 100,
+              "y": 0.133
+            },
+            {
+              "x": 500,
+              "y": 0.667
+            },
+            {
+              "x": 1000,
+              "y": 1.333
+            }
+          ]
+        },
+        {
+          "id": "fog",
+          "label": {
+            "en": "Fog",
+            "tr": "Sis"
+          },
+          "points": [
+            {
+              "x": 10,
+              "y": 0.021
+            },
+            {
+              "x": 50,
+              "y": 0.103
+            },
+            {
+              "x": 100,
+              "y": 0.207
+            },
+            {
+              "x": 500,
+              "y": 1.033
+            },
+            {
+              "x": 1000,
+              "y": 2.067
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "label": {
+            "en": "Cloud",
+            "tr": "Bulut"
+          },
+          "points": [
+            {
+              "x": 10,
+              "y": 0.063
+            },
+            {
+              "x": 50,
+              "y": 0.317
+            },
+            {
+              "x": 100,
+              "y": 0.633
+            },
+            {
+              "x": 500,
+              "y": 3.167
+            },
+            {
+              "x": 1000,
+              "y": 6.333
+            }
+          ]
+        }
+      ],
+      "source_csv": "scaling.csv",
+      "title": {
+        "en": "Loss by device count",
+        "tr": "Cihaz sayısına göre kayıp"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Devices",
+          "tr": "Cihaz sayısı"
+        },
+        "scale": "log"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Loss",
+          "tr": "Kayıp"
+        },
+        "unit": "%"
+      }
+    },
+    {
+      "columns": [
+        {
+          "key": "arch",
+          "label": {
+            "en": "Architecture",
+            "tr": "Mimari"
+          }
+        },
+        {
+          "key": "limit_devices_primary",
+          "label": {
+            "en": "Limit, primary (500 ms, 1 %)",
+            "tr": "Sınır, birincil (500 ms, 1 %)"
+          }
+        },
+        {
+          "key": "limit_devices_sensitivity",
+          "label": {
+            "en": "Limit, sensitivity (1000 ms, 1 %)",
+            "tr": "Sınır, duyarlılık (1000 ms, 1 %)"
+          }
+        }
+      ],
+      "id": "rq1_scaling_limits_table",
+      "kind": "table",
+      "rows": [
+        {
+          "arch": "cloud",
+          "limit_devices_primary": 100,
+          "limit_devices_sensitivity": 500
+        },
+        {
+          "arch": "fog",
+          "limit_devices_primary": null,
+          "limit_devices_sensitivity": null
+        }
+      ],
+      "source_csv": "scaling_limits.csv",
+      "title": {
+        "en": "Scalability limit under each threshold",
+        "tr": "Her eşikte ölçeklenebilirlik sınırı"
+      }
+    },
+    {
+      "columns": [
+        {
+          "key": "profile",
+          "label": {
+            "en": "Profile",
+            "tr": "Profil"
+          }
+        },
+        {
+          "key": "devices",
+          "label": {
+            "en": "Devices",
+            "tr": "Cihaz"
+          }
+        },
+        {
+          "key": "h",
+          "label": {
+            "en": "H",
+            "tr": "H"
+          }
+        },
+        {
+          "key": "p_asymptotic",
+          "label": {
+            "en": "p (asymptotic)",
+            "tr": "p (asimptotik)"
+          }
+        },
+        {
+          "key": "p_exact",
+          "label": {
+            "en": "p (exact)",
+            "tr": "p (kesin)"
+          }
+        },
+        {
+          "key": "epsilon2",
+          "label": {
+            "en": "ε²",
+            "tr": "ε²"
+          }
+        }
+      ],
+      "id": "rq1_kruskal_table",
+      "kind": "table",
+      "rows": [
+        {
+          "devices": 100,
+          "epsilon2": 0.9,
+          "h": 7.2,
+          "p_asymptotic": 0.027,
+          "p_exact": 0.004,
+          "profile": "rural"
+        }
+      ],
+      "source_csv": "kruskal.csv",
+      "title": {
+        "en": "Kruskal-Wallis and effect size",
+        "tr": "Kruskal-Wallis ve etki büyüklüğü"
+      }
+    },
+    {
+      "columns": [
+        {
+          "key": "pair",
+          "label": {
+            "en": "Pair",
+            "tr": "Çift"
+          }
+        },
+        {
+          "key": "z",
+          "label": {
+            "en": "z",
+            "tr": "z"
+          }
+        },
+        {
+          "key": "p_holm",
+          "label": {
+            "en": "p (Holm)",
+            "tr": "p (Holm)"
+          }
+        }
+      ],
+      "id": "rq1_dunn_table",
+      "kind": "table",
+      "rows": [
+        {
+          "p_holm": 0.022,
+          "pair": "edge-cloud",
+          "z": 2.68
+        },
+        {
+          "p_holm": 0.18,
+          "pair": "edge-fog",
+          "z": 1.34
+        },
+        {
+          "p_holm": 0.18,
+          "pair": "fog-cloud",
+          "z": 1.34
+        }
+      ],
+      "source_csv": "dunn.csv",
+      "title": {
+        "en": "Dunn pairs with Holm correction",
+        "tr": "Dunn çiftleri ve Holm düzeltmesi"
+      }
+    }
+  ],
+  "format": 1,
+  "rq": "rq1_performance"
+}

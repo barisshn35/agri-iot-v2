@@ -1,0 +1,7 @@
+[Interface]
+Address = @SERVER_ADDRESS@
+ListenPort = @PORT@
+SaveConfig = false
+PostUp = wg set %i private-key @WG_DIR@/server.key
+PostUp = iptables -t nat -A POSTROUTING -s @VPN_CIDR@ -o @MGMT_IF@ -j MASQUERADE
+PostDown = iptables -t nat -D POSTROUTING -s @VPN_CIDR@ -o @MGMT_IF@ -j MASQUERADE

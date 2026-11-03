@@ -1,0 +1,38 @@
+[
+  {
+    "targets": [
+      "10.20.0.12:9110"
+    ],
+    "labels": {
+      "vm": "fog",
+      "role": "fog"
+    }
+  },
+  {
+    "targets": [
+      "10.20.0.21:9110"
+    ],
+    "labels": {
+      "vm": "edge1",
+      "role": "edge"
+    }
+  },
+  {
+    "targets": [
+      "10.20.0.22:9110"
+    ],
+    "labels": {
+      "vm": "edge2",
+      "role": "edge"
+    }
+  },
+  {
+    "targets": [
+      "10.30.0.2:9110"
+    ],
+    "labels": {
+      "vm": "hub",
+      "role": "hub"
+    }
+  }
+]

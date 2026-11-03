@@ -1,0 +1,13 @@
+arch,role,cpu_cores,memory_mb
+edge,edge,0.21,180.0
+edge,fog,0.08,24.0
+edge,cloud,0.08,24.0
+edge,load_generator,0.08,132.0
+fog,edge,0.0,0.0
+fog,fog,0.34,210.0
+fog,cloud,0.08,24.0
+fog,load_generator,0.08,132.0
+cloud,edge,0.0,0.0
+cloud,fog,0.2,90.0
+cloud,cloud,0.48,240.0
+cloud,load_generator,0.08,132.0

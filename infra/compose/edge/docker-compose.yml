@@ -1,0 +1,175 @@
+name: agri-edge
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: "${LOG_MAX_FILE:-3}"
+
+x-app: &app
+  user: "10001:10001"
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  networks: [agri]
+  logging: *logging
+
+services:
+  vsensors:
+    <<: *app
+    profiles: [vsensors]
+    image: agri-iot/vsensors:${AGRI_VERSION:-0.1.0}
+    build:
+      context: ../../../services
+      dockerfile: vsensors/Dockerfile
+    restart: on-failure:3
+    stop_grace_period: 30s
+    mem_limit: ${VSENSORS_MEM_LIMIT:-256m}
+    ports:
+      - "${MGMT_IP:-127.0.0.1}:9109:9109"
+    environment:
+      PLACEMENT: ${PLACEMENT:?run switch-placement.sh}
+      EDGE_ID: ${EDGE_ID:?run infra/edge-new.sh}
+      MQTT_HOST: ${MQTT_HOST:?run infra/edge-new.sh}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USER: ${VSENSORS_MQTT_USER:-${EDGE_ID}}
+      MQTT_PASSWORD: ${VSENSORS_MQTT_PASSWORD:-}
+      DEVICES: ${DEVICES:-10}
+      SENSOR_INTERVAL_S: ${SENSOR_INTERVAL_S:-5}
+      VSENSORS_MODE: ${VSENSORS_MODE:-synthetic}
+      SEED: ${SEED:-42}
+      ANOMALY_RATE: ${ANOMALY_RATE:-0}
+      DURATION_S: ${DURATION_S:-0}
+      RUN_ID: ${RUN_ID:-}
+      TIME_SCALE: ${TIME_SCALE:-}
+      SIM_START_HOUR: ${SIM_START_HOUR:-}
+      JITTER: ${JITTER:-}
+      RATE_SKEW: ${RATE_SKEW:-}
+      SCAN_STATION: ${SCAN_STATION:-}
+      SCAN_START: ${SCAN_START:-}
+      SCAN_END: ${SCAN_END:-}
+      REPLAY_DEVICE: ${REPLAY_DEVICE:-}
+      ACK_DELAY_MS: ${ACK_DELAY_MS:-0}
+      LABELS_PATH: /data/labels.csv
+      METRICS_PORT: "9109"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - ${VSENSORS_DATA_DIR:-/var/lib/agri-iot/vsensors}:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9109/metrics', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  gateway:
+    <<: *app
+    profiles: [gateway]
+    image: agri-iot/gateway:${AGRI_VERSION:-0.1.0}
+    build:
+      context: ../../../services
+      dockerfile: gateway/Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 20s
+    mem_limit: ${GATEWAY_MEM_LIMIT:-256m}
+    ports:
+      - "${MGMT_IP:-127.0.0.1}:9110:9110"
+    environment:
+      PLACEMENT: ${PLACEMENT:?run switch-placement.sh}
+      EDGE_ID: ${EDGE_ID:?run infra/edge-new.sh}
+      NODE_ID: ${NODE_ID:-${EDGE_ID}}
+      MQTT_HOST: ${MQTT_HOST:?run infra/edge-new.sh}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USER: ${GATEWAY_MQTT_USER:-gateway-${EDGE_ID}}
+      MQTT_PASSWORD: ${GATEWAY_MQTT_PASSWORD:-}
+      GATEWAY_PUBLISHER: ${GATEWAY_PUBLISHER:-auto}
+      SF_MAX_MESSAGES: ${SF_MAX_MESSAGES:-660000}
+      METRICS_PORT: "9110"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - gateway-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9110/metrics', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  decision:
+    <<: *app
+    profiles: [decision]
+    image: agri-iot/decision:${AGRI_VERSION:-0.1.0}
+    build:
+      context: ../../../services
+      dockerfile: decision/Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 20s
+    cpus: 0.25
+    mem_limit: 256m
+    ports:
+      - "${MGMT_IP:-127.0.0.1}:9108:9108"
+    environment:
+      PLACEMENT: ${PLACEMENT:?run switch-placement.sh}
+      EDGE_ID: ${EDGE_ID:?run infra/edge-new.sh}
+      NODE_ID: ${NODE_ID:-${EDGE_ID}}
+      MQTT_HOST: ${MQTT_HOST:?run infra/edge-new.sh}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USER: ${DECISION_MQTT_USER:-decision-${EDGE_ID}}
+      MQTT_PASSWORD: ${DECISION_MQTT_PASSWORD:-}
+      NET_PROFILE: ${NET_PROFILE:-clear}
+      EXPERIMENT_DEVICES: ${EXPERIMENT_DEVICES:-0}
+      ACK_TIMEOUT_S: ${ACK_TIMEOUT_S:-30}
+      DECISION_STORE_AND_FORWARD: ${DECISION_STORE_AND_FORWARD:-on}
+      SF_MAX_MESSAGES: ${SF_MAX_MESSAGES:-660000}
+      METRICS_PORT: "9108"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - decision-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9108/metrics', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  cadvisor:
+    profiles: [metrics]
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    restart: unless-stopped
+    command:
+      - --port=8080
+      - --docker_only=true
+      - --housekeeping_interval=10s
+      - --storage_duration=1m0s
+      - --store_container_labels=false
+      - --enable_metrics=cpu,memory
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.1
+    mem_limit: 96m
+    ports:
+      - "${MGMT_IP:-127.0.0.1}:9111:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks: [agri]
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+networks:
+  agri:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.2.0/24
+
+volumes:
+  gateway-data:
+  decision-data:

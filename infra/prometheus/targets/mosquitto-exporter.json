@@ -1,0 +1,29 @@
+[
+  {
+    "targets": [
+      "10.20.0.12:9234"
+    ],
+    "labels": {
+      "vm": "fog",
+      "role": "fog"
+    }
+  },
+  {
+    "targets": [
+      "10.20.0.11:9234"
+    ],
+    "labels": {
+      "vm": "cloud",
+      "role": "cloud"
+    }
+  },
+  {
+    "targets": [
+      "10.30.0.2:9234"
+    ],
+    "labels": {
+      "vm": "hub",
+      "role": "hub"
+    }
+  }
+]

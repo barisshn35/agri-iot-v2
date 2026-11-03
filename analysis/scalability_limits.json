@@ -1,0 +1,8 @@
+{
+  "description": "Scalability thresholds. A condition is over a limit when the mean run p95 exceeds p95_ms or the loss exceeds loss_pct",
+  "source": "Assumed values to review; primary is the main criterion and sensitivity tests how far the result depends on the latency threshold",
+  "limits": [
+    {"name": "primary", "label": {"en": "primary", "tr": "birincil"}, "p95_ms": 500.0, "loss_pct": 1.0},
+    {"name": "sensitivity", "label": {"en": "sensitivity", "tr": "duyarlılık"}, "p95_ms": 1000.0, "loss_pct": 1.0}
+  ]
+}

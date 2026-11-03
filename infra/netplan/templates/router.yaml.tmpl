@@ -1,0 +1,17 @@
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    ${WAN_A_IF}:
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      addresses: [${WAN_A_ADDR}]
+    ${WAN_B_IF}:
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      addresses: [${WAN_B_ADDR}]
+${MGMT_BLOCK}

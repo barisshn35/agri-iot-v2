@@ -1,0 +1,9 @@
+**/.venv
+**/tests
+**/__pycache__
+**/.pytest_cache
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/.env
+**/README.md

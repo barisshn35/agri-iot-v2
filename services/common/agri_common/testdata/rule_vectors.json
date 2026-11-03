@@ -1,0 +1,261 @@
+{
+  "parameters": {
+    "open_below": 30.0,
+    "close_above": 45.0,
+    "min_open_s": 60.0,
+    "min_closed_s": 60.0,
+    "initial_state": "closed"
+  },
+  "cases": [
+    {
+      "name": "first_reading_above_open_threshold_does_nothing",
+      "steps": [
+        {
+          "t": 0,
+          "soil": 35.0,
+          "expect": null
+        },
+        {
+          "t": 10,
+          "soil": 31.0,
+          "expect": null
+        }
+      ]
+    },
+    {
+      "name": "first_reading_below_threshold_opens_immediately",
+      "steps": [
+        {
+          "t": 0,
+          "soil": 29.9,
+          "expect": "open"
+        }
+      ]
+    },
+    {
+      "name": "exactly_open_threshold_does_not_open",
+      "steps": [
+        {
+          "t": 0,
+          "soil": 30.0,
+          "expect": null
+        },
+        {
+          "t": 5,
+          "soil": 30.0,
+          "expect": null
+        },
+        {
+          "t": 10,
+          "soil": 29.99,
+          "expect": "open"
+        }
+      ]
+    },
+    {
+      "name": "band_between_thresholds_keeps_closed",
+      "steps": [
+        {
+          "t": 0,
+          "soil": 35.0,
+          "expect": null
+        },
+        {
+          "t": 100,
+          "soil": 44.9,
+          "expect": null
+        },
+        {
+          "t": 200,
+          "soil": 45.0,
+          "expect": null
+        }
+      ]
+    },
+    {
+      "name": "band_between_thresholds_keeps_open",
+      "steps": [
+        {
+          "t": 0,
+          "soil": 20.0,
+          "expect": "open"
+        },
+        {
+          "t": 61,
+          "soil": 30.0,
+          "expect": null
+        },
+        {
+          "t": 120,
+          "soil": 40.0,
+          "expect": null
+        },
+        {
+          "t": 180,
+          "soil": 45.0,
+          "expect": null
+        }
+      ]
+    },
+    {
+      "name": "exactly_close_threshold_does_not_close",
+      "steps": [
+        {
+          "t": 0,
+          "soil": 20.0,
+          "expect": "open"
+        },
+        {
+          "t": 100,
+          "soil": 45.0,
+          "expect": null
+        },
+        {
+          "t": 101,
+          "soil": 45.01,
+          "expect": "close"
+        }
+      ]
+    },
+    {
+      "name": "close_waits_for_minimum_open_time",
+      "steps": [
+        {
+          "t": 0,
+          "soil": 20.0,
+          "expect": "open"
+        },
+        {
+          "t": 30,
+          "soil": 50.0,
+          "expect": null
+        },
+        {
+          "t": 59.999,
+          "soil": 60.0,
+          "expect": null
+        },
+        {
+          "t": 60,
+          "soil": 50.0,
+          "expect": "close"
+        }
+      ]
+    },
+    {
+      "name": "reopen_waits_for_minimum_closed_time",
+      "steps": [
+        {
+          "t": 0,
+          "soil": 20.0,
+          "expect": "open"
+        },
+        {
+          "t": 60,
+          "soil": 50.0,
+          "expect": "close"
+        },
+        {
+          "t": 100,
+          "soil": 10.0,
+          "expect": null
+        },
+        {
+          "t": 119.999,
+          "soil": 10.0,
+          "expect": null
+        },
+        {
+          "t": 120,
+          "soil": 10.0,
+          "expect": "open"
+        }
+      ]
+    },
+    {
+      "name": "same_state_is_never_commanded_twice",
+      "steps": [
+        {
+          "t": 0,
+          "soil": 20.0,
+          "expect": "open"
+        },
+        {
+          "t": 70,
+          "soil": 20.0,
+          "expect": null
+        },
+        {
+          "t": 140,
+          "soil": 20.0,
+          "expect": null
+        },
+        {
+          "t": 210,
+          "soil": 50.0,
+          "expect": "close"
+        },
+        {
+          "t": 280,
+          "soil": 50.0,
+          "expect": null
+        }
+      ]
+    },
+    {
+      "name": "full_cycle",
+      "steps": [
+        {
+          "t": 0,
+          "soil": 40.0,
+          "expect": null
+        },
+        {
+          "t": 60,
+          "soil": 29.0,
+          "expect": "open"
+        },
+        {
+          "t": 120,
+          "soil": 46.0,
+          "expect": "close"
+        },
+        {
+          "t": 180,
+          "soil": 29.0,
+          "expect": "open"
+        },
+        {
+          "t": 239,
+          "soil": 46.0,
+          "expect": null
+        },
+        {
+          "t": 240,
+          "soil": 46.0,
+          "expect": "close"
+        }
+      ]
+    },
+    {
+      "name": "hold_uses_reading_time_not_arrival_time",
+      "steps": [
+        {
+          "t": 1000,
+          "soil": 20.0,
+          "expect": "open"
+        },
+        {
+          "t": 1001,
+          "soil": 50.0,
+          "expect": null
+        },
+        {
+          "t": 1060,
+          "soil": 50.0,
+          "expect": "close"
+        }
+      ]
+    }
+  ]
+}

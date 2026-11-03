@@ -1,0 +1,633 @@
+{
+  "charts": [
+    {
+      "columns": [
+        {
+          "key": "arch",
+          "label": {
+            "en": "Architecture",
+            "tr": "Mimari"
+          }
+        },
+        {
+          "key": "inference_ms",
+          "label": {
+            "en": "Inference (ms)",
+            "tr": "Çıkarım (ms)"
+          }
+        },
+        {
+          "key": "decision_cpu_cores",
+          "label": {
+            "en": "Decision CPU (cores)",
+            "tr": "Karar CPU (çekirdek)"
+          }
+        },
+        {
+          "key": "decision_memory_mb",
+          "label": {
+            "en": "Decision memory (MB)",
+            "tr": "Karar belleği (MB)"
+          }
+        },
+        {
+          "key": "to_cloud_mb_per_h",
+          "label": {
+            "en": "To cloud (MB/h)",
+            "tr": "Buluta (MB/sa)"
+          }
+        }
+      ],
+      "id": "rq3b_compute_traffic_table",
+      "kind": "table",
+      "rows": [
+        {
+          "arch": "edge",
+          "decision_cpu_cores": 0.5,
+          "decision_memory_mb": 400,
+          "inference_ms": 4.2,
+          "to_cloud_mb_per_h": 1.5
+        },
+        {
+          "arch": "fog",
+          "decision_cpu_cores": 0.6,
+          "decision_memory_mb": 420,
+          "inference_ms": 2.1,
+          "to_cloud_mb_per_h": 1.6
+        },
+        {
+          "arch": "cloud",
+          "decision_cpu_cores": 0.7,
+          "decision_memory_mb": 450,
+          "inference_ms": 1.3,
+          "to_cloud_mb_per_h": 30
+        }
+      ],
+      "source_csv": "compute_traffic.csv",
+      "title": {
+        "en": "RQ3b: computation and traffic of anomaly detection by architecture",
+        "tr": "RQ3b: mimariye göre anomali tespitinin hesaplama ve trafik yükü"
+      }
+    },
+    {
+      "id": "rq3b_compute_traffic_chart",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "edge",
+          "label": {
+            "en": "Edge",
+            "tr": "Uç"
+          },
+          "points": [
+            {
+              "x": "Decision CPU / Karar CPU",
+              "y": 71
+            },
+            {
+              "x": "Traffic / Trafik",
+              "y": 5
+            }
+          ]
+        },
+        {
+          "id": "fog",
+          "label": {
+            "en": "Fog",
+            "tr": "Sis"
+          },
+          "points": [
+            {
+              "x": "Decision CPU / Karar CPU",
+              "y": 86
+            },
+            {
+              "x": "Traffic / Trafik",
+              "y": 5.3
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "label": {
+            "en": "Cloud",
+            "tr": "Bulut"
+          },
+          "points": [
+            {
+              "x": "Decision CPU / Karar CPU",
+              "y": 100
+            },
+            {
+              "x": "Traffic / Trafik",
+              "y": 100
+            }
+          ]
+        }
+      ],
+      "source_csv": "compute_traffic.csv",
+      "title": {
+        "en": "RQ3b: computation against traffic by architecture",
+        "tr": "RQ3b: mimariye göre hesaplama ve trafik karşılaştırması"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Metric",
+          "tr": "Ölçüt"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Share of the largest architecture",
+          "tr": "En büyük mimariye oranı"
+        },
+        "scale": "linear",
+        "unit": "%"
+      }
+    },
+    {
+      "id": "rq3_inference_time",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "value",
+          "label": {
+            "en": "Inference time",
+            "tr": "Çıkarım süresi"
+          },
+          "points": [
+            {
+              "high": 8.58,
+              "low": 7.02,
+              "x": "edge",
+              "y": 7.8
+            },
+            {
+              "high": 4.62,
+              "low": 3.78,
+              "x": "fog",
+              "y": 4.2
+            },
+            {
+              "high": 2.31,
+              "low": 1.89,
+              "x": "cloud",
+              "y": 2.1
+            }
+          ]
+        }
+      ],
+      "source_csv": "compute_traffic.csv",
+      "title": {
+        "en": "Inference time",
+        "tr": "Çıkarım süresi"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Tier",
+          "tr": "Katman"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Inference time",
+          "tr": "Çıkarım süresi"
+        },
+        "unit": "ms"
+      }
+    },
+    {
+      "id": "rq3_cloud_bytes_per_hour",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "value",
+          "label": {
+            "en": "Bytes to cloud per hour",
+            "tr": "Saatte buluta giden bayt"
+          },
+          "points": [
+            {
+              "high": 132000.0,
+              "low": 108000.0,
+              "x": "edge",
+              "y": 120000.0
+            },
+            {
+              "high": 198000.0,
+              "low": 162000.0,
+              "x": "fog",
+              "y": 180000.0
+            },
+            {
+              "high": 10120000.0,
+              "low": 8280000.0,
+              "x": "cloud",
+              "y": 9200000.0
+            }
+          ]
+        }
+      ],
+      "source_csv": "traffic.csv",
+      "title": {
+        "en": "Bytes to cloud per hour",
+        "tr": "Saatte buluta giden bayt"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Tier",
+          "tr": "Katman"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Bytes to cloud per hour",
+          "tr": "Saatte buluta giden bayt"
+        },
+        "unit": "B/h"
+      }
+    },
+    {
+      "id": "rq3_cpu",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "edge",
+          "label": {
+            "en": "Edge VM",
+            "tr": "Uç VM"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 0.21
+            },
+            {
+              "x": "fog",
+              "y": 0.0
+            },
+            {
+              "x": "cloud",
+              "y": 0.0
+            }
+          ]
+        },
+        {
+          "id": "fog",
+          "label": {
+            "en": "Fog VM",
+            "tr": "Sis VM"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 0.08
+            },
+            {
+              "x": "fog",
+              "y": 0.34
+            },
+            {
+              "x": "cloud",
+              "y": 0.2
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "label": {
+            "en": "Cloud VM",
+            "tr": "Bulut VM"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 0.08
+            },
+            {
+              "x": "fog",
+              "y": 0.08
+            },
+            {
+              "x": "cloud",
+              "y": 0.48
+            }
+          ]
+        },
+        {
+          "id": "load_generator",
+          "label": {
+            "en": "Load generator (vsensors), in no total",
+            "tr": "Yük üreteci (vsensors), toplamlara dahil değil"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 0.08
+            },
+            {
+              "x": "fog",
+              "y": 0.08
+            },
+            {
+              "x": "cloud",
+              "y": 0.08
+            }
+          ]
+        }
+      ],
+      "source_csv": "resources.csv",
+      "title": {
+        "en": "CPU",
+        "tr": "CPU"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Architecture",
+          "tr": "Mimari"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "CPU",
+          "tr": "CPU"
+        },
+        "unit": "cores"
+      }
+    },
+    {
+      "id": "rq3_memory",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "edge",
+          "label": {
+            "en": "Edge VM",
+            "tr": "Uç VM"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 180.0
+            },
+            {
+              "x": "fog",
+              "y": 0.0
+            },
+            {
+              "x": "cloud",
+              "y": 0.0
+            }
+          ]
+        },
+        {
+          "id": "fog",
+          "label": {
+            "en": "Fog VM",
+            "tr": "Sis VM"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 24.0
+            },
+            {
+              "x": "fog",
+              "y": 210.0
+            },
+            {
+              "x": "cloud",
+              "y": 90.0
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "label": {
+            "en": "Cloud VM",
+            "tr": "Bulut VM"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 24.0
+            },
+            {
+              "x": "fog",
+              "y": 24.0
+            },
+            {
+              "x": "cloud",
+              "y": 240.0
+            }
+          ]
+        },
+        {
+          "id": "load_generator",
+          "label": {
+            "en": "Load generator (vsensors), in no total",
+            "tr": "Yük üreteci (vsensors), toplamlara dahil değil"
+          },
+          "points": [
+            {
+              "x": "edge",
+              "y": 132.0
+            },
+            {
+              "x": "fog",
+              "y": 132.0
+            },
+            {
+              "x": "cloud",
+              "y": 132.0
+            }
+          ]
+        }
+      ],
+      "source_csv": "resources.csv",
+      "title": {
+        "en": "Memory",
+        "tr": "Bellek"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Architecture",
+          "tr": "Mimari"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Memory",
+          "tr": "Bellek"
+        },
+        "unit": "MB"
+      }
+    },
+    {
+      "estimated": true,
+      "id": "rq3_server_energy_estimated",
+      "kind": "bar",
+      "note": {
+        "en": "Estimated from the power model, not measured.",
+        "tr": "Güç modelinden tahmin edilmiştir, ölçülmemiştir."
+      },
+      "series": [
+        {
+          "id": "value",
+          "label": {
+            "en": "Server energy",
+            "tr": "Sunucu enerjisi"
+          },
+          "points": [
+            {
+              "high": 45.1,
+              "low": 36.9,
+              "x": "edge",
+              "y": 41.0
+            },
+            {
+              "high": 57.2,
+              "low": 46.8,
+              "x": "fog",
+              "y": 52.0
+            },
+            {
+              "high": 96.8,
+              "low": 79.2,
+              "x": "cloud",
+              "y": 88.0
+            }
+          ]
+        }
+      ],
+      "source_csv": "energy_tahmini.csv",
+      "title": {
+        "en": "Server energy",
+        "tr": "Sunucu enerjisi"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Tier",
+          "tr": "Katman"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Server energy",
+          "tr": "Sunucu enerjisi"
+        },
+        "unit": "Wh"
+      }
+    },
+    {
+      "columns": [
+        {
+          "key": "arch",
+          "label": {
+            "en": "Tier",
+            "tr": "Katman"
+          }
+        },
+        {
+          "key": "tls",
+          "label": {
+            "en": "TLS",
+            "tr": "TLS"
+          }
+        },
+        {
+          "key": "energy_mwh_per_h",
+          "label": {
+            "en": "mWh per hour",
+            "tr": "Saatte mWh"
+          }
+        },
+        {
+          "key": "bytes_out",
+          "label": {
+            "en": "Bytes out",
+            "tr": "Çıkan bayt"
+          }
+        }
+      ],
+      "id": "rq3_field_f1_table",
+      "kind": "table",
+      "rows": [
+        {
+          "arch": "fog",
+          "bytes_out": 0,
+          "energy_mwh_per_h": 175.0,
+          "tls": true
+        },
+        {
+          "arch": "cloud",
+          "bytes_out": 410000,
+          "energy_mwh_per_h": 182.0,
+          "tls": true
+        }
+      ],
+      "source_csv": "field_f1.csv",
+      "title": {
+        "en": "Field F1, TLS cost and data leaving the field",
+        "tr": "Saha F1, TLS maliyeti ve sahadan çıkan veri"
+      }
+    },
+    {
+      "columns": [
+        {
+          "key": "arch",
+          "label": {
+            "en": "Tier",
+            "tr": "Katman"
+          }
+        },
+        {
+          "key": "point_f1",
+          "label": {
+            "en": "Point F1",
+            "tr": "Nokta F1"
+          }
+        },
+        {
+          "key": "point_f1_chance",
+          "label": {
+            "en": "Point F1 chance",
+            "tr": "Nokta F1 şans"
+          }
+        }
+      ],
+      "id": "rq3_anomaly_validity_table",
+      "kind": "table",
+      "rows": [
+        {
+          "arch": "edge",
+          "point_f1": 0.04,
+          "point_f1_chance": 0.04
+        },
+        {
+          "arch": "fog",
+          "point_f1": 0.04,
+          "point_f1_chance": 0.04
+        },
+        {
+          "arch": "cloud",
+          "point_f1": 0.04,
+          "point_f1_chance": 0.04
+        }
+      ],
+      "source_csv": "anomaly_validity.csv",
+      "title": {
+        "en": "Validity check of anomaly detection, not a result",
+        "tr": "Anomali tespiti geçerlilik kontrolü, sonuç değil"
+      }
+    }
+  ],
+  "format": 1,
+  "rq": "rq3_cost_security"
+}

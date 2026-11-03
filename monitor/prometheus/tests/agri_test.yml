@@ -1,0 +1,243 @@
+rule_files:
+  - ../rules/agri.yml
+
+evaluation_interval: 15s
+
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'up{job="node",instance="10.20.0.12:9100",vm="fog",role="fog"}'
+        values: "1 1 0 0 0 0 0 0"
+      - series: 'up{job="decision",instance="10.20.0.21:9108",vm="edge1",role="edge"}'
+        values: "0 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: TargetDown
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: TargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: node
+              instance: "10.20.0.12:9100"
+              vm: fog
+              role: fog
+      - eval_time: 1m
+        alertname: PlacementServiceDown
+        exp_alerts:
+          - exp_labels:
+              severity: info
+              job: decision
+              instance: "10.20.0.21:9108"
+              vm: edge1
+              role: edge
+
+  - interval: 15s
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node",instance="i:9100",vm="fog",device="/dev/sda1",mountpoint="/",fstype="ext4"}'
+        values: "10x10"
+      - series: 'node_filesystem_size_bytes{job="node",instance="i:9100",vm="fog",device="/dev/sda1",mountpoint="/",fstype="ext4"}'
+        values: "100x10"
+      - series: 'node_filesystem_avail_bytes{job="node",instance="i:9100",vm="cloud",device="/dev/sda1",mountpoint="/",fstype="ext4"}'
+        values: "50x10"
+      - series: 'node_filesystem_size_bytes{job="node",instance="i:9100",vm="cloud",device="/dev/sda1",mountpoint="/",fstype="ext4"}'
+        values: "100x10"
+      - series: 'node_filesystem_avail_bytes{job="node",instance="i:9100",vm="fog",device="tmpfs",mountpoint="/run",fstype="tmpfs"}'
+        values: "1x10"
+      - series: 'node_filesystem_size_bytes{job="node",instance="i:9100",vm="fog",device="tmpfs",mountpoint="/run",fstype="tmpfs"}'
+        values: "100x10"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: DiskAbove85
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: node
+              instance: "i:9100"
+              vm: fog
+              device: /dev/sda1
+              mountpoint: /
+              fstype: ext4
+
+  - interval: 15s
+    input_series:
+      - series: 'node_timex_offset_seconds{job="node",instance="i:9100",vm="fog"}'
+        values: "0.002x20"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ClockOffsetHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: node
+              instance: "i:9100"
+              vm: fog
+      - eval_time: 1m
+        alertname: ClockOffsetHighDuringMeasure
+        exp_alerts: []
+
+  - interval: 15s
+    input_series:
+      - series: 'node_timex_offset_seconds{job="node",instance="i:9100",vm="fog"}'
+        values: "-0.002x20"
+      - series: 'agri_run_phase{job="node",instance="m:9100",vm="monitoring",phase="measure"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ClockOffsetHigh
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: ClockOffsetHighDuringMeasure
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: node
+              instance: "i:9100"
+              vm: fog
+
+  - interval: 15s
+    input_series:
+      - series: 'node_timex_offset_seconds{job="node",instance="i:9100",vm="fog"}'
+        values: "0.0005x20"
+      - series: 'agri_run_phase{job="node",instance="m:9100",vm="monitoring",phase="measure"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ClockOffsetHighDuringMeasure
+        exp_alerts: []
+
+  - interval: 15s
+    input_series:
+      - series: 'up{job="mosquitto-exporter",instance="c:9234",vm="cloud",role="cloud"}'
+        values: "1x20"
+      - series: 'broker_bytes_sent{job="mosquitto-exporter",instance="c:9234",vm="cloud",role="cloud"}'
+        values: "100x20"
+      - series: 'up{job="mosquitto-exporter",instance="f:9234",vm="fog",role="fog"}'
+        values: "0x20"
+      - series: 'up{job="mosquitto-exporter",instance="h:9234",vm="other",role="hub"}'
+        values: "1x20"
+      - series: 'broker_bytes_sent{job="mosquitto-exporter",instance="h:9234",vm="other",role="hub"}'
+        values: "100+10x20"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: BrokerDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: mosquitto-exporter
+              instance: "c:9234"
+              vm: cloud
+              role: cloud
+          - exp_labels:
+              severity: critical
+              job: mosquitto-exporter
+              instance: "f:9234"
+              vm: fog
+              role: fog
+
+  - interval: 15s
+    input_series:
+      - series: 'sf_queue_length{job="gateway",instance="g:9110",vm="fog"}'
+        values: "0+10x20"
+      - series: 'sf_link_up{job="gateway",instance="g:9110",vm="fog"}'
+        values: "1x20"
+      - series: 'sf_queue_length{job="decision",instance="d:9108",vm="cloud"}'
+        values: "0+10x20"
+      - series: 'sf_link_up{job="decision",instance="d:9108",vm="cloud"}'
+        values: "0x20"
+      - series: 'sf_queue_length{job="gateway",instance="e:9110",vm="edge1"}'
+        values: "5x20"
+      - series: 'sf_link_up{job="gateway",instance="e:9110",vm="edge1"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: QueueGrowingWithWanUp
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: QueueGrowingWithWanUp
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: gateway
+              instance: "g:9110"
+              vm: fog
+
+  - interval: 15s
+    input_series:
+      - series: 'agri_run_results_total{job="node",instance="m:9100",vm="monitoring"}'
+        values: "100x20"
+      - series: 'agri_run_phase{job="node",instance="m:9100",vm="monitoring",phase="measure"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NoResultsDuringMeasure
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+
+  - interval: 15s
+    input_series:
+      - series: 'agri_run_results_total{job="node",instance="m:9100",vm="monitoring"}'
+        values: "100+5x20"
+      - series: 'agri_run_phase{job="node",instance="m:9100",vm="monitoring",phase="measure"}'
+        values: "1x20"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NoResultsDuringMeasure
+        exp_alerts: []
+
+  - interval: 15s
+    input_series:
+      - series: 'agri_run_results_total{job="node",instance="m:9100",vm="monitoring"}'
+        values: "100x20"
+      - series: 'agri_run_phase{job="node",instance="m:9100",vm="monitoring",phase="measure"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NoResultsDuringMeasure
+        exp_alerts: []
+
+  - interval: 15s
+    input_series:
+      - series: 'node_cpu_seconds_total{job="node",instance="i:9100",vm="fog",cpu="0",mode="steal"}'
+        values: "0+1.5x40"
+      - series: 'node_cpu_seconds_total{job="node",instance="j:9100",vm="cloud",cpu="0",mode="steal"}'
+        values: "0+0.15x40"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: CpuStealHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: "i:9100"
+              vm: fog
+
+  - interval: 15s
+    input_series:
+      - series: 'nodewatch_node_up{job="nodewatch",instance="h:9112",vm="hub",role="hub",target="n2"}'
+        values: "1 1 0 0 0 0"
+      - series: 'nodewatch_node_up{job="nodewatch",instance="h:9112",vm="hub",role="hub",target="n1"}'
+        values: "1 1 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: FieldHeartbeatLost
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: nodewatch
+              instance: "h:9112"
+              vm: hub
+              role: hub
+              target: n2
+
+  - interval: 15s
+    input_series:
+      - series: 'agri_run_results_total{job="node",instance="m:9100",vm="monitoring"}'
+        values: "100x20"
+      - series: 'agri_run_phase{job="node",instance="m:9100",vm="monitoring",phase="measure"}'
+        values: "_x4 1x15"
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: NoResultsDuringMeasure
+        exp_alerts: []

@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "agri-iot/status.json",
+  "title": "status",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "node",
+    "ts",
+    "wan_state",
+    "queue_len"
+  ],
+  "properties": {
+    "node": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "ts": {
+      "type": "number",
+      "minimum": 1000000000,
+      "maximum": 10000000000
+    },
+    "wan_state": {
+      "type": "string",
+      "enum": [
+        "up",
+        "down"
+      ]
+    },
+    "queue_len": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "uptime_s": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10000000000
+    },
+    "buffer_len": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "wifi_rssi": {
+      "type": "number",
+      "minimum": -127,
+      "maximum": 20
+    },
+    "event": {
+      "type": "string",
+      "enum": [
+        "node_lost",
+        "node_back"
+      ]
+    },
+    "target": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    }
+  }
+}

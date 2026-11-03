@@ -1,0 +1,12 @@
+[Unit]
+Description=agri-iot router: nftables counters to the node_exporter textfile collector
+After=agri-router-boot.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/agri-router/traffic-counters.sh export
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/node_exporter/textfile_collector

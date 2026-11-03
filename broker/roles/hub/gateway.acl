@@ -1,0 +1,10 @@
+topic read raw/agri/sensors/+
+topic read raw/agri/actuator/+
+topic read raw/agri/power/+
+topic read raw/agri/status/+
+topic write raw/agri/cmd/+
+topic write agri/sensors/+
+topic write agri/actuator/+
+topic write agri/power/+
+topic write agri/status/+
+topic read agri/cmd/+

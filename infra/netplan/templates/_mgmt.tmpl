@@ -1,0 +1,10 @@
+    ${MGMT_IF}:
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      addresses: [${MGMT_ADDR}]
+      routes:
+        - to: default
+          via: ${MGMT_GW}${MGMT_EXTRA_ROUTES}
+      nameservers:
+        addresses: [${MGMT_DNS}]
