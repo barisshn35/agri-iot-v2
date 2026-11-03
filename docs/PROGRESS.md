@@ -123,7 +123,7 @@ Corrected in the panel: `monitor/app/campaign.py` read `profile_check.ok`, but t
 
 Choices to review: scalability limits of 500 ms p95 and 1 % loss are assumptions.
 
-Anomaly finding: F1 is at chance level and this is a method mismatch, not a bug. The Isolation Forest scores absolute levels with no temporal context, while `stuck` and `drift` stay inside the normal range. Over 200 device-runs per row:
+Anomaly finding: F1 is close to chance level and this is a method mismatch, not a bug. The Isolation Forest scores absolute levels with no temporal context, while `stuck` and `drift` stay inside the normal range. Over 200 device-runs per row:
 
 | `TIME_SCALE` / interval | Flag rate | Precision | Recall | Point F1 | Episode F1 |
 |---|---|---|---|---|---|
@@ -132,7 +132,7 @@ Anomaly finding: F1 is at chance level and this is a method mismatch, not a bug.
 | 60 / 1 s | 0.522 | 0.028 | 0.692 | 0.054 | 0.059 |
 | 360 / 1 s | 0.506 | 0.022 | 0.524 | 0.042 | 0.068 |
 
-Labels and scaling were ruled out, and training on clean data moved F1 only from 0.040 to 0.044. About 1.85 episodes are scored per 10-device run at 5 s, none in 14 of 100 runs, and none in the pilot at 5 s. The detector is unchanged, because the method is in the specification. Options for the owner: keep it and state the limit, or add temporal features (point F1 about 0.17, the best of 12 variants on the same seeds, so optimistic). The analysis reports F1 beside the chance baseline.
+Labels and scaling were ruled out, and training on clean data moved F1 only from 0.040 to 0.044. About 1.85 episodes are scored per 10-device run at 5 s, none in 14 of 100 runs, and none in the pilot at 5 s. The detector is unchanged, because the method is in the specification. Options for the owner: keep it and state the limit, or add temporal features (point F1 about 0.17, the best of 12 variants on the same seeds, so optimistic). The analysis reports F1 beside the chance baseline, as a validity check since Revision 1.
 
 ## M7 Field system
 
@@ -215,3 +215,13 @@ Done: `humidity`, `soil_moisture` and `temp_c` are optional in `sensor.json`, an
 Changes to review: the N1 model now uses only `soil_moisture` and its change, so it has no temperature input; adding `soil_temp_c` would not affect virtual runs. A failed sensor now publishes the rest of the reading instead of withholding it. If the field set of a device changes, its window and model restart, so it gives no scores until it retrains. `monitor/app/db.py` removes the old `NOT NULL` columns from existing panel databases at startup, because `INSERT OR IGNORE` would otherwise drop N1 and N2 readings silently.
 
 Tests: common 116, decision 71, gateway 50, vsensors 60, integration 62, analysis 66, monitor 394 passed and 1 skipped, experiments 306, firmware pytest 67, `pio test -e native` 41, `pio run` 4 environments. Frontend lint, typecheck and build pass.
+
+### 3. F1 is a validity check
+
+Done: the detector and its parameters are unchanged. RQ3b has a new main table and figure, `rq3b_compute_traffic_table` and `rq3b_compute_traffic_chart`, with inference time, CPU, memory and traffic per architecture. Precision, recall, F1, flag rate, chance baseline and zero-episode counts moved to `rq3_anomaly_validity_table`, and `rq3_anomaly_f1` and `rq3_anomaly_table` are gone. `docs/anomaly-detection.md` states the limit and why F1 is about 0.04.
+
+Corrected while writing it: the investigation's statement that contamination 0.02 caps point F1 at about 0.66 could not be reproduced, so it is not in the document. "Equals chance" became "close to chance", because the measured point F1 is up to 0.013 above the chance value.
+
+Choice to review: RQ3b CPU and memory sum all services on the Edge, Fog and Cloud VMs, like `rq3_cpu`, including `vsensors`. This is labelled in the table, but it dilutes differences between architectures.
+
+Not run: the comparison page in a browser, real campaign data.

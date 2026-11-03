@@ -14,11 +14,15 @@ from .output import Output
 GROUP_TRAFFIC = "rq3_traffic"
 GROUP_RESOURCES = "rq3_resources"
 GROUP_ANOMALY = "rq3_anomaly"
+GROUP_INFERENCE = "rq3_inference"
+GROUP_COMPUTE = "rq3b_compute_traffic"
 CONDITION = ["arch", "profile", "devices", "interval_s"]
 REFERENCE_KEYS = ["profile", "devices", "interval_s"]
 SERVICE_SERIES = {"container_cpu_cores": "cpu_cores", "container_memory_bytes": "memory_bytes"}
 OVERHEAD_SERIES = ("overhead_cadvisor_cpu_cores", "overhead_cadvisor_memory_bytes", "overhead_mosquitto_exporter_cpu_cores", "overhead_mosquitto_exporter_memory_bytes")
 ROLES = ("edge", "fog", "cloud")
+COMPUTE_COLUMNS = ("inference_ms", "cpu_cores", "memory_mb", "to_cloud_mb_per_h", "from_cloud_mb_per_h")
+COMPUTE_BARS = (("inference_ms", "Inference / Çıkarım"), ("cpu_cores", "CPU"), ("memory_mb", "Memory / Bellek"), ("to_cloud_mb_per_h", "Traffic / Trafik"))
 
 
 def _condition(run: Run) -> dict[str, Any]:
@@ -243,7 +247,7 @@ def anomaly_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFr
 def inference_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
     rows = []
     for run in ds.included("latency"):
-        metrics = ds.read(run, "service_metrics.csv", GROUP_ANOMALY)
+        metrics = ds.read(run, "service_metrics.csv", GROUP_INFERENCE)
         total = counter_values(metrics, "end", "decision_inference_seconds_sum") - counter_values(metrics, "start", "decision_inference_seconds_sum")
         count = counter_values(metrics, "end", "decision_inference_seconds_count") - counter_values(metrics, "start", "decision_inference_seconds_count")
         rows.append({"run_id": run.run_id, **_condition(run), "rep": run.rep, "samples": count, "inference_ms": 1000.0 * total / count if count > 0 else np.nan})
@@ -256,6 +260,45 @@ def inference_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.Data
         mean, low, high = stats.bootstrap_mean_ci(part["inference_ms"], seed=params.seed, key=("inference", arch), ci=params.ci, n_boot=params.n_boot)
         tiers.append({"arch": arch, "n_runs": len(part), "samples": float(part["samples"].sum()), "inference_ms": mean, "inference_ms_lo": low, "inference_ms_hi": high})
     return runs, pd.DataFrame(tiers, columns=["arch", "n_runs", "samples", "inference_ms", "inference_ms_lo", "inference_ms_hi"])
+
+
+def compute_traffic_runs(traffic: pd.DataFrame, role_rows: pd.DataFrame, inference_runs: pd.DataFrame) -> pd.DataFrame:
+    selected = role_rows[role_rows["role"].isin(ROLES)]
+    totals = selected.astype({"cpu_cores": float, "memory_mb": float}).groupby("run_id", as_index=False)[["cpu_cores", "memory_mb"]].sum(min_count=1)
+    merged = inference_runs[["run_id", *CONDITION, "rep", "inference_ms"]].merge(totals, on="run_id", how="left")
+    merged = merged.merge(traffic[["run_id", "to_cloud_mb_per_h", "from_cloud_mb_per_h"]], on="run_id", how="left")
+    return sort_frame(merged[["run_id", *CONDITION, "rep", *COMPUTE_COLUMNS]], [*CONDITION, "rep"])
+
+
+def _reference_text(reference: tuple[Any, ...] | None) -> str:
+    return f"{reference[0]}, {condition_text(reference[1], reference[2])}" if reference else "no data"
+
+
+def _compute_table(table: pd.DataFrame, reference: tuple[Any, ...] | None, dropped: str) -> dict[str, Any]:
+    condition = _reference_text(reference)
+    return panel.table_chart(
+        "rq3b_compute_traffic_table", panel.text("RQ3b: computation and traffic of anomaly detection by architecture", "RQ3b: mimariye göre anomali tespitinin hesaplama ve trafik yükü"), "compute_traffic.csv", table,
+        (("arch", "Architecture", "Mimari"), ("n_runs", "Runs", "Koşu"), ("inference_ms", "Inference (ms)", "Çıkarım (ms)"), ("cpu_cores", "CPU (cores)", "CPU (çekirdek)"), ("memory_mb", "Memory (MB)", "Bellek (MB)"),
+         ("to_cloud_mb_per_h", "To cloud (MB/h)", "Buluta (MB/sa)"), ("from_cloud_mb_per_h", "From cloud (MB/h)", "Buluttan (MB/sa)")),
+        note=panel.text(f"{condition}. Run means. CPU and memory: all services on Edge, Fog, Cloud VMs. Dropped scoring, all runs: {dropped}.",
+                        f"{condition}. Koşu ortalamaları. CPU ve bellek: Edge, Fog, Cloud VM'lerinde tüm servisler. Düşürülen skorlama, tüm koşular: {dropped}."))
+
+
+def _compute_chart(table: pd.DataFrame, reference: tuple[Any, ...] | None) -> dict[str, Any]:
+    largest = {column: table[column].max() for column, _ in COMPUTE_BARS}
+
+    def share(value: Any, column: str) -> float | None:
+        return 100.0 * float(value) / float(largest[column]) if np.isfinite(value) and largest[column] > 0 else None
+
+    chart_series = []
+    for _, row in table.iterrows():
+        points = [panel.point(label, share(row[column], column), share(row[f"{column}_lo"], column), share(row[f"{column}_hi"], column)) for column, label in COMPUTE_BARS]
+        chart_series.append(panel.series(row["arch"], panel.arch_label(row["arch"]), points))
+    condition = _reference_text(reference)
+    return panel.plot_chart("rq3b_compute_traffic_chart", "bar", panel.text("RQ3b: computation against traffic by architecture", "RQ3b: mimariye göre hesaplama ve trafik karşılaştırması"), "compute_traffic.csv",
+                            panel.axis("Metric", "Ölçüt", scale="category"), panel.axis("Share of the largest architecture", "En büyük mimariye oranı", "%"), chart_series,
+                            note=panel.text(f"{condition}. Each metric relative to its largest architecture; compare bars within a metric. Traffic is to the cloud.",
+                                            f"{condition}. Her ölçüt en büyük mimariye göre verilir; çubukları ölçüt içinde karşılaştırın. Trafik buluta gidendir."))
 
 
 def _traffic_chart(summary: pd.DataFrame, profile: str, interval: float | None) -> dict[str, Any]:
@@ -276,7 +319,7 @@ def _role_chart(identifier: str, column: str, summary: pd.DataFrame, reference: 
         subset = sort_frame(part[part["role"] == role], ["arch"])
         if not subset.empty:
             chart_series.append(panel.series(role, panel.arch_label(role, " VM"), [panel.point(row["arch"], row[column], row[f"{column}_lo"], row[f"{column}_hi"]) for _, row in subset.iterrows()]))
-    condition = f"{reference[0]}, {condition_text(reference[1], reference[2])}" if reference else "no data"
+    condition = _reference_text(reference)
     return panel.plot_chart(identifier, "bar", title, "resources_roles.csv", panel.axis("Architecture", "Mimari", scale="category"), y_axis, chart_series,
                             note=panel.text(f"{condition}. Services only; cAdvisor and exporter overhead is in resources_overhead.csv.", f"{condition}. Yalnızca servisler; cAdvisor ve exporter yükü resources_overhead.csv dosyasında."))
 
@@ -285,7 +328,7 @@ def _energy_chart(summary: pd.DataFrame, reference: tuple[Any, ...] | None) -> d
     part = sort_frame(select(summary, REFERENCE_KEYS, reference), ["arch"])
     total = panel.series("total", panel.text("Edge + Fog + Cloud total", "Edge + Fog + Cloud toplamı"), [panel.point(row["arch"], row["total_w_tahmini"], row["total_w_lo_tahmini"], row["total_w_hi_tahmini"]) for _, row in part.iterrows()])
     router = panel.series("router", panel.text("Router VM, not in the total", "Router VM, toplama dahil değil"), [panel.point(row["arch"], row["router_w_tahmini"]) for _, row in part.iterrows()])
-    condition = f"{reference[0]}, {condition_text(reference[1], reference[2])}" if reference else "no data"
+    condition = _reference_text(reference)
     return panel.plot_chart("rq3_server_energy_estimated", "bar", panel.text("Server power", "Sunucu gücü"), "server_energy_tahmini.csv", panel.axis("Architecture", "Mimari", scale="category"), panel.axis("Power", "Güç", "W"),
                             [total, router] if not part.empty else [], estimated=True,
                             note=panel.text(f"{condition}. Linear model, 3 W idle, 9 W full per vCPU. An estimate, not a measurement. Monitoring is excluded.", f"{condition}. Doğrusal model, vCPU başına 3 W boşta, 9 W tam yük. Ölçüm değil, tahmindir. Monitoring dahil değil."))
@@ -295,27 +338,14 @@ def _per_tier_text(table: pd.DataFrame, column: str) -> str:
     return ", ".join(f"{row['arch']} {int(row[column])}" for _, row in table.iterrows()) or "none"
 
 
-def _anomaly_chart(table: pd.DataFrame) -> dict[str, Any]:
-    labels = (("point_f1", "Point F1", "Nokta F1", "point_f1_run"), ("point_f1_chance", "Point F1 at chance", "Şansta nokta F1", ""),
-              ("episode_f1", "Episode F1", "Bölüm F1", "episode_f1_run"), ("episode_f1_chance", "Episode F1 at chance", "Şansta bölüm F1", ""))
-    chart_series = []
-    for column, en, tr, interval in labels:
-        points = [panel.point(row["arch"], row[column], row[f"{interval}_lo"] if interval else None, row[f"{interval}_hi"] if interval else None) for _, row in table.iterrows()]
-        chart_series.append(panel.series(column, panel.text(en, tr), points))
-    zero = _per_tier_text(table, "runs_zero_scored_episodes")
-    dropped = _per_tier_text(table, "decision_anomaly_dropped_total")
-    return panel.plot_chart("rq3_anomaly_f1", "bar", panel.text("Anomaly detection by tier against chance", "Katman başına anomali tespiti ve şans düzeyi"), "anomaly.csv", panel.axis("Tier", "Katman", scale="category"), panel.axis("F1", "F1"), chart_series,
-                            note=panel.text(f"Compare each F1 with its chance bar; near chance is expected. Undefined, zero-episode runs: {zero}. Dropped scoring: {dropped}.",
-                                            f"Her F1'i şans çubuğuyla karşılaştırın; şansa yakınlık beklenir. Bölümsüz, tanımsız koşular: {zero}. Düşürülen skorlama: {dropped}."))
-
-
-def _anomaly_table(table: pd.DataFrame) -> dict[str, Any]:
+def _anomaly_validity_table(table: pd.DataFrame) -> dict[str, Any]:
     return panel.table_chart(
-        "rq3_anomaly_table", panel.text("Anomaly metrics with flag rate and chance baseline", "Bayrak oranı ve şans düzeyiyle anomali ölçütleri"), "anomaly.csv", table,
+        "rq3_anomaly_validity_table", panel.text("Validity check of anomaly detection, not a result", "Anomali tespiti geçerlilik kontrolü, sonuç değil"), "anomaly_validity.csv", table,
         (("arch", "Tier", "Katman"), ("scored", "Scored", "Skorlanan"), ("flag_rate", "Flag rate", "Bayrak oranı"), ("prevalence", "Labelled share", "Etiketli oran"), ("point_precision", "Point P", "Nokta K"), ("point_recall", "Point R", "Nokta D"),
          ("point_f1", "Point F1", "Nokta F1"), ("point_f1_chance", "Point F1 chance", "Nokta F1 şans"), ("episodes_scored", "Episodes", "Bölüm"), ("episode_precision", "Episode P", "Bölüm K"), ("episode_recall", "Episode R", "Bölüm D"),
          ("episode_f1", "Episode F1", "Bölüm F1"), ("episode_f1_chance", "Episode F1 chance", "Bölüm F1 şans"), ("runs_zero_scored_episodes", "Zero-episode runs", "Bölümsüz koşu"), ("decision_anomaly_dropped_total", "Dropped scoring", "Düşürülen skorlama")),
-        note=panel.text("Pooled over labelled runs. Zero-episode runs are undefined at run level and never count as F1 0. Low counts: read with care.", "Etiketli koşular üzerinden toplu. Bölümsüz koşular koşu düzeyinde tanımsızdır, F1 0 sayılmaz. Sayılar düşük: dikkatle okunmalı."))
+        note=panel.text("Checks the setup, does not compare architectures; near chance is expected, see docs/anomaly-detection.md. Pooled over labelled runs. Zero-episode runs never count as F1 0.",
+                        "Düzeneği sınar, mimarileri karşılaştırmaz; şansa yakınlık beklenir, bkz. docs/anomaly-detection.md. Etiketli koşular üzerinden toplu. Bölümsüz koşular F1 0 sayılmaz."))
 
 
 def _inference_chart(table: pd.DataFrame) -> dict[str, Any]:
@@ -335,7 +365,16 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
     energy_table = energy_summary(energy_runs, model, params)
     anomaly_runs, anomaly_table = anomaly_tables(ds, params)
     inference_runs, inference_table = inference_tables(ds, params)
+    ds.reads[GROUP_COMPUTE] = set().union(*(ds.reads.get(group, set()) for group in (GROUP_TRAFFIC, GROUP_RESOURCES, GROUP_INFERENCE)))
+    compute_runs = compute_traffic_runs(traffic, role_rows, inference_runs)
+    compute_conditions = _mean_table(compute_runs, CONDITION, COMPUTE_COLUMNS, params, "compute_traffic")
+    wanted = [params.ref_profile, params.ref_devices, params.ref_interval_s]
+    compute_reference = pick_reference(compute_conditions, REFERENCE_KEYS, wanted, "n_runs")
+    compute_table = sort_frame(select(compute_conditions, REFERENCE_KEYS, compute_reference), ["arch"])
     for name, frame, group, description in (
+        ("compute_traffic", compute_table, GROUP_COMPUTE, "RQ3b main table: inference time, CPU, memory and traffic per architecture at the reference condition"),
+        ("compute_traffic_conditions", compute_conditions, GROUP_COMPUTE, "RQ3b: inference time, CPU, memory and traffic by condition"),
+        ("compute_traffic_runs", compute_runs, GROUP_COMPUTE, "RQ3b, per run: inference time, service CPU and memory on Edge, Fog and Cloud VMs, traffic"),
         ("cloud_bytes_runs", traffic, GROUP_TRAFFIC, "Per run: bytes to and from the cloud over the window, router counters"),
         ("cloud_bytes", traffic_summary, GROUP_TRAFFIC, "Traffic to and from the cloud per hour by condition"),
         ("resources_roles", roles, GROUP_RESOURCES, "CPU cores and memory of the Compose services by VM role, overhead rows excluded"),
@@ -343,31 +382,31 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
         ("resources_vm", machine_table, GROUP_RESOURCES, "VM level CPU, memory and network means"),
         ("server_energy_runs_tahmini", energy_runs, GROUP_RESOURCES, "Estimated server power per run from power_model.json"),
         ("server_energy_tahmini", energy_table, GROUP_RESOURCES, "Estimated server power by condition; router and monitoring are separate and not in the total"),
-        ("anomaly_runs", anomaly_runs, GROUP_ANOMALY, "Per run: confusion counts against labels and dropped scoring"),
-        ("anomaly", anomaly_table, GROUP_ANOMALY, "Point and episode precision, recall, F1 per tier, flag rate, chance baseline, zero-episode runs, decision_anomaly_dropped_total"),
-        ("inference_runs", inference_runs, GROUP_ANOMALY, "Mean inference time per run from the decision histogram"),
-        ("inference", inference_table, GROUP_ANOMALY, "Mean inference time per tier"),
+        ("anomaly_validity_runs", anomaly_runs, GROUP_ANOMALY, "Validity check, not a result. Per run: confusion counts against labels and dropped scoring"),
+        ("anomaly_validity", anomaly_table, GROUP_ANOMALY, "Validity check, not a result. Point and episode precision, recall, F1 per tier, flag rate, chance baseline, zero-episode runs, decision_anomaly_dropped_total"),
+        ("inference_runs", inference_runs, GROUP_INFERENCE, "Mean inference time per run from the decision histogram"),
+        ("inference", inference_table, GROUP_INFERENCE, "Mean inference time per tier"),
     ):
         out.table(RQ3, name, frame, group=group, description=description)
     profile = params.ref_profile if (traffic_summary["profile"] == params.ref_profile).any() or traffic_summary.empty else str(traffic_summary["profile"].iloc[0])
     interval = None
     if not traffic_summary.empty:
         interval = params.ref_interval_s if (traffic_summary["interval_s"] == params.ref_interval_s).any() else float(traffic_summary["interval_s"].min())
-    wanted = [params.ref_profile, params.ref_devices, params.ref_interval_s]
     role_reference = pick_reference(roles, REFERENCE_KEYS, wanted, "n_runs")
     energy_reference = pick_reference(energy_table, REFERENCE_KEYS, wanted, "n_runs")
     charts = [
+        _compute_table(compute_table, compute_reference, _per_tier_text(anomaly_table, "decision_anomaly_dropped_total")),
+        _compute_chart(compute_table, compute_reference),
+        _inference_chart(inference_table),
         _traffic_chart(traffic_summary, profile, interval),
         _role_chart("rq3_cpu", "cpu_cores", roles, role_reference, panel.text("CPU of the services by VM role", "VM rolüne göre servis CPU'su"), panel.axis("CPU", "CPU", "cores")),
         _role_chart("rq3_memory", "memory_mb", roles, role_reference, panel.text("Memory of the services by VM role", "VM rolüne göre servis belleği"), panel.axis("Working set", "Çalışma kümesi", "MB")),
         _energy_chart(energy_table, energy_reference),
-        _anomaly_chart(anomaly_table),
-        _anomaly_table(anomaly_table),
-        _inference_chart(inference_table),
     ]
     f1_runs, f1_table = field.f1_tables(ds, params)
     out.table(RQ3, "field_f1_runs", f1_runs, group=field.GROUP_F1, description="Field F1, per run: node energy, latency, traffic")
     out.table(RQ3, "field_f1", f1_table, group=field.GROUP_F1, description="Field F1: architecture by TLS, physical system only")
-    out.table(RQ3, "field_sensors", field.sensor_summary(ds), group=field.GROUP_SENSORS, description="Field sensor values, placeholders and copied fields left out")
+    out.table(RQ3, "field_sensors", field.sensor_summary(ds), group=field.GROUP_SENSORS, description="Field sensor values, unmeasured fields stay empty")
     charts.append(field.f1_chart(f1_table))
+    charts.append(_anomaly_validity_table(anomaly_table))
     return charts

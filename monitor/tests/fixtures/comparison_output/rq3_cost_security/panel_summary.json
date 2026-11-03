@@ -1,6 +1,204 @@
 {
   "charts": [
     {
+      "columns": [
+        {
+          "key": "arch",
+          "label": {
+            "en": "Architecture",
+            "tr": "Mimari"
+          }
+        },
+        {
+          "key": "inference_ms",
+          "label": {
+            "en": "Inference (ms)",
+            "tr": "Çıkarım (ms)"
+          }
+        },
+        {
+          "key": "cpu_cores",
+          "label": {
+            "en": "CPU (cores)",
+            "tr": "CPU (çekirdek)"
+          }
+        },
+        {
+          "key": "memory_mb",
+          "label": {
+            "en": "Memory (MB)",
+            "tr": "Bellek (MB)"
+          }
+        },
+        {
+          "key": "to_cloud_mb_per_h",
+          "label": {
+            "en": "To cloud (MB/h)",
+            "tr": "Buluta (MB/sa)"
+          }
+        }
+      ],
+      "id": "rq3b_compute_traffic_table",
+      "kind": "table",
+      "rows": [
+        {
+          "arch": "edge",
+          "cpu_cores": 0.5,
+          "inference_ms": 4.2,
+          "memory_mb": 400,
+          "to_cloud_mb_per_h": 1.5
+        },
+        {
+          "arch": "fog",
+          "cpu_cores": 0.6,
+          "inference_ms": 2.1,
+          "memory_mb": 420,
+          "to_cloud_mb_per_h": 1.6
+        },
+        {
+          "arch": "cloud",
+          "cpu_cores": 0.7,
+          "inference_ms": 1.3,
+          "memory_mb": 450,
+          "to_cloud_mb_per_h": 30
+        }
+      ],
+      "source_csv": "compute_traffic.csv",
+      "title": {
+        "en": "RQ3b: computation and traffic of anomaly detection by architecture",
+        "tr": "RQ3b: mimariye göre anomali tespitinin hesaplama ve trafik yükü"
+      }
+    },
+    {
+      "id": "rq3b_compute_traffic_chart",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "edge",
+          "label": {
+            "en": "Edge",
+            "tr": "Uç"
+          },
+          "points": [
+            {
+              "x": "CPU",
+              "y": 71
+            },
+            {
+              "x": "Traffic / Trafik",
+              "y": 5
+            }
+          ]
+        },
+        {
+          "id": "fog",
+          "label": {
+            "en": "Fog",
+            "tr": "Sis"
+          },
+          "points": [
+            {
+              "x": "CPU",
+              "y": 86
+            },
+            {
+              "x": "Traffic / Trafik",
+              "y": 5.3
+            }
+          ]
+        },
+        {
+          "id": "cloud",
+          "label": {
+            "en": "Cloud",
+            "tr": "Bulut"
+          },
+          "points": [
+            {
+              "x": "CPU",
+              "y": 100
+            },
+            {
+              "x": "Traffic / Trafik",
+              "y": 100
+            }
+          ]
+        }
+      ],
+      "source_csv": "compute_traffic.csv",
+      "title": {
+        "en": "RQ3b: computation against traffic by architecture",
+        "tr": "RQ3b: mimariye göre hesaplama ve trafik karşılaştırması"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Metric",
+          "tr": "Ölçüt"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Share of the largest architecture",
+          "tr": "En büyük mimariye oranı"
+        },
+        "scale": "linear",
+        "unit": "%"
+      }
+    },
+    {
+      "id": "rq3_inference_time",
+      "kind": "bar",
+      "series": [
+        {
+          "id": "value",
+          "label": {
+            "en": "Inference time",
+            "tr": "Çıkarım süresi"
+          },
+          "points": [
+            {
+              "high": 8.58,
+              "low": 7.02,
+              "x": "edge",
+              "y": 7.8
+            },
+            {
+              "high": 4.62,
+              "low": 3.78,
+              "x": "fog",
+              "y": 4.2
+            },
+            {
+              "high": 2.31,
+              "low": 1.89,
+              "x": "cloud",
+              "y": 2.1
+            }
+          ]
+        }
+      ],
+      "source_csv": "compute_traffic.csv",
+      "title": {
+        "en": "Inference time",
+        "tr": "Çıkarım süresi"
+      },
+      "x_axis": {
+        "label": {
+          "en": "Tier",
+          "tr": "Katman"
+        },
+        "scale": "category"
+      },
+      "y_axis": {
+        "label": {
+          "en": "Inference time",
+          "tr": "Çıkarım süresi"
+        },
+        "unit": "ms"
+      }
+    },
+    {
       "id": "rq3_cloud_bytes_per_hour",
       "kind": "bar",
       "series": [
@@ -214,110 +412,6 @@
       }
     },
     {
-      "id": "rq3_anomaly_f1",
-      "kind": "bar",
-      "series": [
-        {
-          "id": "value",
-          "label": {
-            "en": "Anomaly F1 by tier",
-            "tr": "Katman başına anomali F1"
-          },
-          "points": [
-            {
-              "high": 0.891,
-              "low": 0.729,
-              "x": "edge",
-              "y": 0.81
-            },
-            {
-              "high": 0.913,
-              "low": 0.747,
-              "x": "fog",
-              "y": 0.83
-            },
-            {
-              "high": 0.924,
-              "low": 0.756,
-              "x": "cloud",
-              "y": 0.84
-            }
-          ]
-        }
-      ],
-      "source_csv": "anomaly.csv",
-      "title": {
-        "en": "Anomaly F1 by tier",
-        "tr": "Katman başına anomali F1"
-      },
-      "x_axis": {
-        "label": {
-          "en": "Tier",
-          "tr": "Katman"
-        },
-        "scale": "category"
-      },
-      "y_axis": {
-        "label": {
-          "en": "Anomaly F1 by tier",
-          "tr": "Katman başına anomali F1"
-        },
-        "unit": ""
-      }
-    },
-    {
-      "id": "rq3_inference_time",
-      "kind": "bar",
-      "series": [
-        {
-          "id": "value",
-          "label": {
-            "en": "Inference time",
-            "tr": "Çıkarım süresi"
-          },
-          "points": [
-            {
-              "high": 8.58,
-              "low": 7.02,
-              "x": "edge",
-              "y": 7.8
-            },
-            {
-              "high": 4.62,
-              "low": 3.78,
-              "x": "fog",
-              "y": 4.2
-            },
-            {
-              "high": 2.31,
-              "low": 1.89,
-              "x": "cloud",
-              "y": 2.1
-            }
-          ]
-        }
-      ],
-      "source_csv": "anomaly.csv",
-      "title": {
-        "en": "Inference time",
-        "tr": "Çıkarım süresi"
-      },
-      "x_axis": {
-        "label": {
-          "en": "Tier",
-          "tr": "Katman"
-        },
-        "scale": "category"
-      },
-      "y_axis": {
-        "label": {
-          "en": "Inference time",
-          "tr": "Çıkarım süresi"
-        },
-        "unit": "ms"
-      }
-    },
-    {
       "columns": [
         {
           "key": "arch",
@@ -368,6 +462,55 @@
       "title": {
         "en": "Field F1, TLS cost and data leaving the field",
         "tr": "Saha F1, TLS maliyeti ve sahadan çıkan veri"
+      }
+    },
+    {
+      "columns": [
+        {
+          "key": "arch",
+          "label": {
+            "en": "Tier",
+            "tr": "Katman"
+          }
+        },
+        {
+          "key": "point_f1",
+          "label": {
+            "en": "Point F1",
+            "tr": "Nokta F1"
+          }
+        },
+        {
+          "key": "point_f1_chance",
+          "label": {
+            "en": "Point F1 chance",
+            "tr": "Nokta F1 şans"
+          }
+        }
+      ],
+      "id": "rq3_anomaly_validity_table",
+      "kind": "table",
+      "rows": [
+        {
+          "arch": "edge",
+          "point_f1": 0.04,
+          "point_f1_chance": 0.04
+        },
+        {
+          "arch": "fog",
+          "point_f1": 0.04,
+          "point_f1_chance": 0.04
+        },
+        {
+          "arch": "cloud",
+          "point_f1": 0.04,
+          "point_f1_chance": 0.04
+        }
+      ],
+      "source_csv": "anomaly_validity.csv",
+      "title": {
+        "en": "Validity check of anomaly detection, not a result",
+        "tr": "Anomali tespiti geçerlilik kontrolü, sonuç değil"
       }
     }
   ],

@@ -23,9 +23,9 @@ REQUIRED_CHARTS: dict[str, tuple[str, ...]] = {
         "rq2_field_f2_table",
     ),
     "rq3_cost_security": (
+        "rq3b_compute_traffic_table", "rq3b_compute_traffic_chart", "rq3_inference_time",
         "rq3_cloud_bytes_per_hour", "rq3_cpu", "rq3_memory", "rq3_server_energy_estimated",
-        "rq3_anomaly_f1", "rq3_inference_time",
-        "rq3_field_f1_table",
+        "rq3_field_f1_table", "rq3_anomaly_validity_table",
     ),
 }
 _SAFE_NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")

@@ -19,15 +19,16 @@ CHART_GROUPS = {
     "rq1_": rq1.GROUP,
     "rq2_field": "field_f2",
     "rq2_": rq2.GROUP,
+    "rq3b_": rq3.GROUP_COMPUTE,
     "rq3_cloud": rq3.GROUP_TRAFFIC,
     "rq3_cpu": rq3.GROUP_RESOURCES,
     "rq3_memory": rq3.GROUP_RESOURCES,
     "rq3_server": rq3.GROUP_RESOURCES,
     "rq3_anomaly": rq3.GROUP_ANOMALY,
-    "rq3_inference": rq3.GROUP_ANOMALY,
+    "rq3_inference": rq3.GROUP_INFERENCE,
     "rq3_field": "field_f1",
 }
-SUMMARY_GROUPS = {RQ1: (rq1.GROUP,), RQ2: (rq2.GROUP, "field_f2"), RQ3: (rq3.GROUP_TRAFFIC, rq3.GROUP_RESOURCES, rq3.GROUP_ANOMALY, "field_f1")}
+SUMMARY_GROUPS = {RQ1: (rq1.GROUP,), RQ2: (rq2.GROUP, "field_f2"), RQ3: (rq3.GROUP_TRAFFIC, rq3.GROUP_RESOURCES, rq3.GROUP_ANOMALY, rq3.GROUP_INFERENCE, "field_f1")}
 PACKAGES = ("numpy", "pandas", "scipy", "matplotlib")
 
 

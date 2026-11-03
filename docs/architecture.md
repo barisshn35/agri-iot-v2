@@ -22,7 +22,9 @@ flowchart LR
 |---|---|
 | `rq1_performance` | Decision latency (p50, p95, p99) and scalability under rural network conditions and growing device counts |
 | `rq2_resilience` | Decision continuity and data loss when cloud, fog or a sensor node fails; effect of store-and-forward |
-| `rq3_cost_security` | Traffic, resource and energy use; anomaly trade-off; data leaving the field, attack surface, TLS cost |
+| `rq3_cost_security` | Traffic, resource and energy use; RQ3b, the trade-off between computation and traffic in anomaly detection; data leaving the field, attack surface, TLS cost |
+
+Anomaly F1 is a validity check of the setup and not a measure of the architectures. See [anomaly-detection.md](anomaly-detection.md).
 
 ## Names
 
@@ -58,6 +60,7 @@ This table is the single definition of names not fixed elsewhere. Use them uncha
 | Router variables | `MQTT_PUBLISH_TIMEOUT_S` |
 | Orchestrator metrics | `agri_run_phase{phase}`, `agri_run_results_total`; textfile `agri_orchestrator.prom` |
 | Orchestrator settings | `state_dir`, `textfile_dir`, `panel_internal_url` |
+| RQ3b and validity chart ids | `rq3b_compute_traffic_table`, `rq3b_compute_traffic_chart`, `rq3_anomaly_validity_table` |
 | Run status | `ok`, `invalid`, `incomplete`, `failed`, `interrupted` |
 | Status node names | `router`, `fieldfog`, `hub`, `n1`, `n2`, `nodewatch`, `gateway-<NODE_ID>`, `decision-<NODE_ID>` |
 

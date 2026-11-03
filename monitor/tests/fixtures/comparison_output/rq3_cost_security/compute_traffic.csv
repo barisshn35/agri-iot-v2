@@ -1,0 +1,4 @@
+arch,inference_ms,cpu_cores,memory_mb,to_cloud_mb_per_h
+edge,4.2,0.5,400,1.5
+fog,2.1,0.6,420,1.6
+cloud,1.3,0.7,450,30

@@ -33,6 +33,7 @@ flowchart LR
 - [Field system](docs/field-system.md)
 - [Monitoring panel](docs/monitoring.md)
 - [Analysis](analysis/README.md)
+- [Anomaly detection: limit of the method](docs/anomaly-detection.md)
 - [Progress](docs/PROGRESS.md)
 
 ## Quick start

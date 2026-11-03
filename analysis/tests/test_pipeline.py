@@ -13,7 +13,7 @@ RQS = ("rq1_performance", "rq2_resilience", "rq3_cost_security")
 REQUIRED = {
     "rq1_performance": {"rq1_latency_good", "rq1_latency_rural", "rq1_latency_poor", "rq1_scaling_p95", "rq1_scaling_loss", "rq1_kruskal_table", "rq1_dunn_table"},
     "rq2_resilience": {"rq2_decisions_during_outage", "rq2_lost_messages", "rq2_recovery_time", "rq2_field_f2_table"},
-    "rq3_cost_security": {"rq3_cloud_bytes_per_hour", "rq3_cpu", "rq3_memory", "rq3_server_energy_estimated", "rq3_anomaly_f1", "rq3_inference_time", "rq3_field_f1_table"},
+    "rq3_cost_security": {"rq3b_compute_traffic_table", "rq3b_compute_traffic_chart", "rq3_cloud_bytes_per_hour", "rq3_cpu", "rq3_memory", "rq3_server_energy_estimated", "rq3_inference_time", "rq3_field_f1_table", "rq3_anomaly_validity_table"},
 }
 EXCLUDED_REASONS = {"status_invalid", "status_incomplete", "status_failed", "status_interrupted"}
 SCHEMA = json.loads((ROOT / "monitor" / "app" / "panel_summary.schema.json").read_text(encoding="utf-8"))
@@ -208,39 +208,103 @@ def test_outage_shows_the_architecture_difference(out_dir):
 
 
 def test_dropped_scoring_is_reported_per_tier(out_dir):
-    anomaly = table(out_dir, "rq3_cost_security", "anomaly").set_index("arch")
+    anomaly = table(out_dir, "rq3_cost_security", "anomaly_validity").set_index("arch")
     assert anomaly.loc["edge", "decision_anomaly_dropped_total"] == 74
     assert anomaly.loc["edge", "runs_with_dropped_scoring"] == 2
     assert anomaly.loc["fog", "decision_anomaly_dropped_total"] == 0
-    assert "edge 74" in chart(out_dir, "rq3_cost_security", "rq3_anomaly_f1")["note"]["en"]
+    rows = chart(out_dir, "rq3_cost_security", "rq3_anomaly_validity_table")["rows"]
+    assert {row["arch"]: row["decision_anomaly_dropped_total"] for row in rows}["edge"] == 74
+    assert "edge 74" in chart(out_dir, "rq3_cost_security", "rq3b_compute_traffic_table")["note"]["en"]
     report = pd.read_csv(out_dir / "load_report.csv", keep_default_na=False)
     assert (report["code"] == "anomaly_scoring_dropped").sum() == 2
 
 
-def test_anomaly_table_has_point_episode_flag_rate_and_chance(out_dir):
-    anomaly = table(out_dir, "rq3_cost_security", "anomaly").set_index("arch")
+def test_validity_table_has_point_episode_flag_rate_and_chance(out_dir):
+    anomaly = table(out_dir, "rq3_cost_security", "anomaly_validity").set_index("arch")
     for column in ("flag_rate", "prevalence", "point_precision", "point_recall", "point_f1", "point_f1_chance", "episode_precision", "episode_recall", "episode_f1", "episode_f1_chance"):
         assert anomaly[column].notna().all(), column
     assert (anomaly["point_f1"] > anomaly["point_f1_chance"]).all()
     assert (anomaly["episode_f1"] > anomaly["episode_f1_chance"]).all()
-    item = chart(out_dir, "rq3_cost_security", "rq3_anomaly_f1")
-    assert {"point_f1", "point_f1_chance", "episode_f1", "episode_f1_chance"} == {entry["id"] for entry in item["series"]}
-    assert "chance" in item["note"]["en"]
-    assert chart(out_dir, "rq3_cost_security", "rq3_anomaly_table")["kind"] == "table"
+    item = chart(out_dir, "rq3_cost_security", "rq3_anomaly_validity_table")
+    assert item["kind"] == "table"
+    assert "validity check" in item["title"]["en"].lower() and "not a result" in item["title"]["en"]
+    assert "geçerlilik kontrolü" in item["title"]["tr"].lower() and "sonuç değil" in item["title"]["tr"]
+    assert {"flag_rate", "point_precision", "point_recall", "point_f1", "point_f1_chance", "episode_precision", "episode_recall", "episode_f1", "episode_f1_chance", "runs_zero_scored_episodes"} <= {column["key"] for column in item["columns"]}
+    assert (out_dir / "rq3_cost_security" / "tables" / "anomaly_validity.md").read_text(encoding="utf-8").startswith("Validity check, not a result")
+
+
+def test_no_f1_chart_remains_in_the_main_presentation(out_dir):
+    charts = summary(out_dir, "rq3_cost_security")["charts"]
+    ids = [item["id"] for item in charts]
+    assert "rq3_anomaly_f1" not in ids and "rq3_anomaly_table" not in ids
+    assert ids[0] == "rq3b_compute_traffic_table" and ids[-1] == "rq3_anomaly_validity_table"
+    assert not list((out_dir / "rq3_cost_security" / "figures").glob("rq3_anomaly*"))
+    assert not (out_dir / "rq3_cost_security" / "anomaly.csv").exists()
+
+
+def test_rq3b_main_table_holds_compute_and_traffic_per_architecture(out_dir):
+    main = table(out_dir, "rq3_cost_security", "compute_traffic")
+    assert list(main["arch"]) == ["edge", "fog", "cloud"]
+    assert set(main["profile"]) == {"rural"} and set(main["devices"]) == {100} and set(main["interval_s"]) == {5}
+    assert not [column for column in main.columns if "f1" in column or "precision" in column or "recall" in column or "flag" in column]
+    roles = table(out_dir, "rq3_cost_security", "resources_roles")
+    runs = table(out_dir, "rq3_cost_security", "compute_traffic_runs")
+    part = runs[(runs["arch"] == "cloud") & (runs["profile"] == "rural") & (runs["devices"] == 100) & (runs["interval_s"] == 5)]
+    cloud = main.set_index("arch").loc["cloud"]
+    assert cloud["n_runs"] == len(part) and cloud["inference_ms"] == pytest.approx(part["inference_ms"].mean(), rel=1e-6)
+    assert cloud["to_cloud_mb_per_h"] == pytest.approx(part["to_cloud_mb_per_h"].mean(), rel=1e-6)
+    same = roles[(roles["arch"] == "cloud") & (roles["profile"] == "rural") & (roles["devices"] == 100) & (roles["interval_s"] == 5)]
+    assert cloud["cpu_cores"] == pytest.approx(same["cpu_cores"].sum(), rel=1e-6)
+    assert cloud["memory_mb"] == pytest.approx(same["memory_mb"].sum(), rel=1e-6)
+    traffic = table(out_dir, "rq3_cost_security", "cloud_bytes")
+    same_traffic = traffic[(traffic["arch"] == "cloud") & (traffic["profile"] == "rural") & (traffic["devices"] == 100) & (traffic["interval_s"] == 5)].iloc[0]
+    assert cloud["from_cloud_mb_per_h"] == pytest.approx(same_traffic["from_cloud_mb_per_h"], rel=1e-6)
+    conditions = table(out_dir, "rq3_cost_security", "compute_traffic_conditions")
+    assert len(conditions) > len(main)
+
+
+def test_rq3b_panel_entries_and_figure(out_dir):
+    item = chart(out_dir, "rq3_cost_security", "rq3b_compute_traffic_table")
+    assert item["kind"] == "table" and item["source_csv"] == "compute_traffic.csv" and "f1" not in str(item["columns"]).lower()
+    assert [row["arch"] for row in item["rows"]] == ["edge", "fog", "cloud"]
+    assert {"inference_ms", "cpu_cores", "memory_mb", "to_cloud_mb_per_h", "from_cloud_mb_per_h"} <= {column["key"] for column in item["columns"]}
+    bars = chart(out_dir, "rq3_cost_security", "rq3b_compute_traffic_chart")
+    assert [entry["id"] for entry in bars["series"]] == ["edge", "fog", "cloud"]
+    by_metric = {}
+    for entry in bars["series"]:
+        for point in entry["points"]:
+            by_metric.setdefault(point["x"], []).append(point["y"])
+    assert len(by_metric) == 4 and all(max(values) == 100 for values in by_metric.values())
+    assert (out_dir / "rq3_cost_security" / "figures" / "rq3b_compute_traffic_chart_en.svg").is_file()
+
+
+def test_rq3b_inputs_leave_labels_out(manifest):
+    inputs = manifest["input_groups"]["rq3b_compute_traffic"]
+    names = {name.rsplit("/", 1)[-1] for name in inputs}
+    assert {"router_counters.csv", "resources.csv", "service_metrics.csv"} <= names
+    assert not {"labels.csv", "anomaly.csv"} & names
+
+
+def test_anomaly_document_is_written_and_linked():
+    document = (ROOT / "docs" / "anomaly-detection.md").read_text(encoding="utf-8")
+    for fragment in ("validity check", "0.718", "88.6", "289/289", "`stuck`", "`drift`", "120"):
+        assert fragment in document, fragment
+    assert "docs/anomaly-detection.md" in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "anomaly-detection.md" in (ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
 
 
 def test_zero_episode_runs_are_counted_and_undefined(out_dir):
-    runs = table(out_dir, "rq3_cost_security", "anomaly_runs")
+    runs = table(out_dir, "rq3_cost_security", "anomaly_validity_runs")
     empty = runs[(runs["labels_file"] == "labels.csv") & (runs["episodes_scored"] == 0)]
     assert len(empty) == 2
     assert empty[["episode_f1", "episode_recall", "episode_precision", "point_f1"]].isna().all().all()
-    anomaly = table(out_dir, "rq3_cost_security", "anomaly").set_index("arch")
+    anomaly = table(out_dir, "rq3_cost_security", "anomaly_validity").set_index("arch")
     assert anomaly["runs_zero_scored_episodes"].sum() == 2
     assert anomaly.loc["fog", "episode_f1_runs_defined"] == anomaly.loc["fog", "n_runs_labelled"] - anomaly.loc["fog", "runs_zero_scored_episodes"]
 
 
 def test_partial_labels_give_no_accuracy(out_dir):
-    runs = table(out_dir, "rq3_cost_security", "anomaly_runs")
+    runs = table(out_dir, "rq3_cost_security", "anomaly_validity_runs")
     partial = runs[runs["labels_file"] == "partial-labels.csv"]
     assert len(partial) == 1
     assert partial[["tp", "f1" if "f1" in partial else "point_f1"]].isna().all().all()

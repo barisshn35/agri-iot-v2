@@ -41,10 +41,12 @@ rq3_cost_security/  same
 | `rq3_cost_security` | `cloud_bytes_runs`, `cloud_bytes` | Router counters |
 | | `resources_roles`, `resources_overhead`, `resources_vm` | Services, tools, VMs |
 | | `server_energy_runs_tahmini`, `server_energy_tahmini` | Power estimate |
-| | `anomaly_runs`, `anomaly`, `inference_runs`, `inference` | Anomaly metrics and inference time |
+| | `compute_traffic`, `compute_traffic_conditions`, `compute_traffic_runs` | RQ3b: inference time, CPU, memory, traffic. The first is the main table, per architecture at the reference condition |
+| | `inference_runs`, `inference` | Inference time |
+| | `anomaly_validity_runs`, `anomaly_validity` | Validity check of the setup, not a result: precision, recall, F1, flag rate, chance baseline |
 | | `field_f1_runs`, `field_f1`, `field_sensors` | Field F1 and sensor values |
 
-`panel_summary.json` follows `docs/monitoring.md` and `monitor/app/panel_summary.schema.json`. `rq3_anomaly_table` is one chart beyond the required ids. Charts with values get figures. A chart without values is still present, so the panel can say so, and it has no figure.
+`panel_summary.json` follows `docs/monitoring.md` and `monitor/app/panel_summary.schema.json`. Charts with values get figures. A chart without values is still present, so the panel can say so, and it has no figure.
 
 ### Manifest
 
@@ -102,7 +104,13 @@ Traffic to the cloud is `tx_bytes` of `wan-b`, from the cloud is `tx_bytes` of `
 
 `power_model.json`: `P_vm = vCPU × (3 W + 6 W × u)` per VM, with `u` the mean `vm_cpu_pct` of the window (Fan, Weber and Barroso 2007). The old file listed the router in `roles_included`, which was wrong. The total covers Edge, Fog and Cloud. `router_w_tahmini` and `monitoring_w_tahmini` are separate columns outside the total, and the access VM is not reported. Measure columns end in `_tahmini`. VM CPU includes the monitoring tools running there.
 
-### Anomaly
+### RQ3b: computation and traffic
+
+`rq3b_compute_traffic_table` is the main table of RQ3b and `rq3b_compute_traffic_chart` its figure. Each row is one architecture at the reference condition, with means over runs and bootstrap CI: `inference_ms`, `cpu_cores` and `memory_mb` summed over the services of the Edge, Fog and Cloud VMs with overhead left out, as in `rq3_cpu`, and `to_cloud_mb_per_h`, `from_cloud_mb_per_h`. The services include `vsensors`. The figure shows each metric as a share of its largest architecture, since the units differ. `rq3_inference_time` pools all conditions, so its values differ from the table.
+
+### Anomaly validity check
+
+Precision, recall and F1 check the setup and do not compare the architectures. They are in `rq3_anomaly_validity_table` only, and no figure shows them. `docs/anomaly-detection.md` gives the limit of the method and why F1 is about 0.04.
 
 The join is on `msg_id`. `labels.csv` has no such column, so the id is built as `<run_id>.<device_id>.<seq>`, the rule of `experiments/README.md`. `anomaly.ts` is the scoring time, so it is never used for the join, only for the window. A file `partial-labels.csv` is not ground truth: such a run gets no precision, recall or F1.
 
@@ -118,7 +126,7 @@ The join is on `msg_id`. `labels.csv` has no such column, so the id is built as 
 
 Precision, recall and F1 are undefined, not 0, when there are no labelled positives. A run with no scored episode has undefined episode metrics, is counted in `runs_zero_scored_episodes` and is left out of the run means. Its false alarms still count in the pooled tier values. A run that missed its episodes has F1 0.
 
-Tier tables pool counts over labelled runs. `f1_run` columns are means over runs where defined, with bootstrap CI. Expect near-chance values and low counts: `experiments/README.md` measured near-chance F1 offline, and a 10-device, 5 s run scores about two episodes. `decision_anomaly_dropped_total` and `runs_with_dropped_scoring` show readings left unscored, which matters most on the 0.25 CPU edge.
+Tier tables pool counts over labelled runs. `f1_run` columns are means over runs where defined, with bootstrap CI. Expect near-chance values and low counts. `decision_anomaly_dropped_total` and `runs_with_dropped_scoring` show readings left unscored, which matters most on the 0.25 CPU edge.
 
 Inference time is `decision_inference_seconds_sum / count`, end minus start of the window, per run. The counters give a mean only.
 
@@ -168,7 +176,7 @@ M7 writes this format. The same rules hold as for virtual runs: CSV with `,`, LF
 
 ### Placeholders
 
-`sensor.json` requires `soil_moisture`, `temp_c` and `humidity` on every reading, so the firmware fills what a node lacks. `field.NOT_MEASURED` keeps these out of every value table: `humidity` of `n1` (always 0), `soil_moisture` of `n2` (always 100), and `temp_c` of `n1`, which is a copy of `soil_temp_c`. `field_sensors.csv` holds only measured values.
+A node sends only what it measures, so `readings.csv` has empty cells for the rest: `temp_c` and `humidity` of `n1`, `soil_moisture`, `soil_moisture_30` and `soil_temp_c` of `n2`. Empty cells are dropped before any statistic and never count as 0. `field_sensors.csv` has a row only for a device and field with at least one value.
 
 ## Synthetic data
 
