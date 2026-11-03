@@ -109,16 +109,15 @@ def test_fallback_copies_the_example_when_secrets_are_missing(firmware):
 
 def test_sensor_field_limits_match_the_schema_file():
     source = (CORE / "measure.cpp").read_text(encoding="utf-8")
-    rows = re.findall(r'\{"(\w+)", (-?\d+), (\d+), (true|false)\}', source)
+    rows = re.findall(r'\{"(\w+)", (-?\d+), (\d+)\}', source)
     sensor = schema.load_schema("sensor")
     assert len(rows) == 8
-    required = {"soil_moisture", "temp_c", "humidity"}
-    assert required <= set(sensor["required"])
-    for name, minimum, maximum, is_required in rows:
+    assert not {name for name, _, _ in rows} & set(sensor["required"])
+    assert {name for name, _, _ in rows} == {entry["required"][0] for entry in sensor["anyOf"]}
+    for name, minimum, maximum in rows:
         field = sensor["properties"][name]
         assert field["minimum"] == int(minimum)
         assert field["maximum"] == int(maximum)
-        assert (name in sensor["required"]) == (is_required == "true")
 
 
 def test_native_tests_read_the_shared_vectors_and_copy_no_values(firmware):

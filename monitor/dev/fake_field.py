@@ -96,14 +96,18 @@ class Field:
             "source": d.source, "msg_id": msg_id,
         }
         if d.device_id == "n1":
+            del reading["temp_c"], reading["humidity"]
             reading["soil_moisture_30"] = round(min(100.0, d.soil + 6), 2)
             reading["soil_temp_c"] = round(17 + 2 * math.sin(t / 7200), 2)
         if d.device_id == "n2":
+            del reading["soil_moisture"]
             reading["pressure_hpa"] = round(1013 + 4 * math.sin(t / 9000), 1)
             reading["lux"] = round(max(0.0, 12000 * math.sin(t / 7200 + 1)), 0)
             reading["rain"] = round(max(0.0, 40 * math.sin(t / 5000)), 1)
         broker = BROKER_OF[d.arch]
         out.append(("sensor", reading, broker))
+        if "soil_moisture" not in reading:
+            return
         score = random.uniform(-0.45, -0.25) if anomaly else random.uniform(-0.1, 0.12)
         out.append(("anomaly", {"device_id": d.device_id, "arch": d.arch, "ts": round(t + 0.05, 3),
                                 "score": round(score, 4), "is_anomaly": anomaly, "msg_id": msg_id}, broker))

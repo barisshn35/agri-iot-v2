@@ -116,25 +116,19 @@ size_t formatMsgId(char* out, size_t capacity, const char* deviceId, uint32_t bo
 
 size_t encodeSensor(char* out, size_t capacity, const char* deviceId, Mode mode, uint64_t epochMs, const Reading& reading, const char* msgId) {
     if (!timestampInRange(epochMs) || !isValidMsgId(msgId) || !reading.publishable()) return 0;
-    for (int i = 0; i < FIELD_COUNT; ++i) {
-        Field field = static_cast<Field>(i);
-        if (fieldSpec(field).required && !fieldInRange(reading, field)) return 0;
-    }
     Writer writer(out, capacity);
     writer.add("{\"device_id\":\"%s\",\"arch\":\"%s\",\"ts\":", deviceId, modeName(mode));
     writer.timestamp(epochMs);
+    int written = 0;
     for (int i = 0; i < FIELD_COUNT; ++i) {
         Field field = static_cast<Field>(i);
-        if (fieldSpec(field).required) writer.add(",\"%s\":%.2f", fieldSpec(field).name, reading.get(field));
-    }
-    writer.add(",\"source\":\"%s\",\"msg_id\":\"%s\"", SOURCE_ESP32, msgId);
-    for (int i = 0; i < FIELD_COUNT; ++i) {
-        Field field = static_cast<Field>(i);
-        if (!fieldSpec(field).required && reading.has(field) && fieldInRange(reading, field)) {
+        if (reading.has(field) && fieldInRange(reading, field)) {
             writer.add(",\"%s\":%.2f", fieldSpec(field).name, reading.get(field));
+            ++written;
         }
     }
-    writer.add("}");
+    if (written == 0) return 0;
+    writer.add(",\"source\":\"%s\",\"msg_id\":\"%s\"}", SOURCE_ESP32, msgId);
     return writer.finish();
 }
 

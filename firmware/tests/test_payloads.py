@@ -47,8 +47,18 @@ def test_device_reason_is_the_contract_value():
     assert len(message["reason"]) <= 64
 
 
-def test_placeholders_never_trigger_the_decision_rule(firmware):
-    source = (firmware / "lib" / "agri_core" / "src" / "measure.h").read_text(encoding="utf-8")
-    assert "CLIMATE_SOIL_PLACEHOLDER = 100.0" in source
-    vectors = json.loads((Path(schema.__file__).parent / "testdata" / "rule_vectors.json").read_text(encoding="utf-8"))
-    assert 100.0 >= vectors["parameters"]["open_below"]
+def test_field_payload_has_no_air_values():
+    message = json.loads((PAYLOADS / "sensor_field.json").read_text())
+    assert not {"temp_c", "humidity"} & set(message)
+    assert {"soil_moisture", "soil_moisture_30", "soil_temp_c"} <= set(message)
+
+
+def test_climate_payload_has_no_soil_values():
+    message = json.loads((PAYLOADS / "sensor_climate.json").read_text())
+    assert not {"soil_moisture", "soil_moisture_30", "soil_temp_c"} & set(message)
+    assert {"temp_c", "humidity", "pressure_hpa", "lux", "rain"} <= set(message)
+
+
+def test_firmware_holds_no_placeholder_values(firmware):
+    for path in [*(firmware / "lib" / "agri_core" / "src").iterdir(), firmware / "src" / "main.cpp"]:
+        assert "PLACEHOLDER" not in path.read_text(encoding="utf-8"), path.name

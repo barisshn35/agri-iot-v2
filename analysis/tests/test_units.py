@@ -132,11 +132,18 @@ def test_recovery_time_is_the_end_of_replay_and_first_live_reading():
     assert math.isnan(rq2.recovery_time(pd.DataFrame({"ts": [90.0], "rx_ts": [90.1]}), 100.0))
 
 
-def test_placeholders_are_not_measurements():
-    frame = pd.DataFrame({"device_id": ["n1", "n1", "n2"], "soil_moisture": [30.0, 31.0, 100.0], "soil_temp_c": [20.0, 21.0, None], "temp_c": [20.0, 21.0, 25.0], "humidity": [0.0, 0.0, 50.0]})
-    rows = {(device, name) for device, name, _ in field.measured_rows(frame)}
+def test_empty_cells_are_not_measurements():
+    frame = pd.DataFrame({"device_id": ["n1", "n1", "n2"], "soil_moisture": [30.0, 31.0, None], "soil_temp_c": [20.0, 21.0, None], "temp_c": [None, None, 25.0], "humidity": [None, None, 50.0]})
+    rows = {(device, name): values for device, name, values in field.measured_rows(frame)}
     assert ("n1", "humidity") not in rows and ("n2", "soil_moisture") not in rows and ("n1", "temp_c") not in rows
-    assert {("n1", "soil_moisture"), ("n1", "soil_temp_c"), ("n2", "humidity"), ("n2", "temp_c")} <= rows
+    assert {("n1", "soil_moisture"), ("n1", "soil_temp_c"), ("n2", "humidity"), ("n2", "temp_c")} <= set(rows)
+    assert rows[("n1", "soil_moisture")].mean() == pytest.approx(30.5)
+
+
+def test_partly_empty_column_is_not_averaged_as_zero():
+    frame = pd.DataFrame({"device_id": ["n1", "n1", "n1"], "soil_moisture": [30.0, None, 40.0]})
+    rows = {(device, name): values for device, name, values in field.measured_rows(frame)}
+    assert rows[("n1", "soil_moisture")].tolist() == [30.0, 40.0]
 
 
 def test_pump_state_during_a_fault():

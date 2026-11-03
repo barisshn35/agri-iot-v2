@@ -14,7 +14,6 @@ GROUP_F1 = "field_f1"
 GROUP_F2 = "field_f2"
 GROUP_SENSORS = "field_sensors"
 MEASURED_FIELDS = ("soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c", "humidity", "pressure_hpa", "lux", "rain")
-NOT_MEASURED = {"n1": {"humidity": "placeholder 0", "temp_c": "copy of soil_temp_c"}, "n2": {"soil_moisture": "placeholder 100"}}
 FAULT_EVENTS = {"wan": ("wan_down", "wan_up"), "hub": ("link_lost", "link_back"), "node": ("node_lost", "node_back")}
 SAFETY_SUFFIXES = (".link_lost", ".max_run", ".no_flow")
 ENERGY_NODE = "n1"
@@ -27,7 +26,7 @@ def measured_rows(frame: pd.DataFrame) -> list[tuple[str, str, np.ndarray]]:
     for device in sorted(frame["device_id"].unique()):
         part = frame[frame["device_id"] == device]
         for name in MEASURED_FIELDS:
-            if name not in part.columns or name in NOT_MEASURED.get(device, {}):
+            if name not in part.columns:
                 continue
             values = stats.clean(pd.to_numeric(part[name], errors="coerce"))
             if values.size:

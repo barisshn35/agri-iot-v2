@@ -49,7 +49,7 @@ def _reject_constant(name: str) -> None:
 
 
 def _reason(exc: fastjsonschema.JsonSchemaValueException) -> str:
-    if exc.rule == "required":
+    if exc.rule in ("required", "anyOf"):
         return "missing_field"
     if exc.rule == "additionalProperties":
         return "unknown_field"

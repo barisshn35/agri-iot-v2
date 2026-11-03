@@ -5,7 +5,7 @@ Decision service: threshold irrigation rule plus Isolation Forest anomaly detect
 ## Flow
 
 1. A valid reading on `agri/sensors/<device_id>` is accepted once per `(device_id, msg_id)`.
-2. The rule runs. A state change publishes `agri/cmd/<device_id>` with the `msg_id` of the reading.
+2. The rule runs, if the reading has `soil_moisture`. A reading without it gives no decision and leaves the valve state as it is. A state change publishes `agri/cmd/<device_id>` with the `msg_id` of the reading.
 3. The confirmation on `agri/actuator/<device_id>` is matched by device, action and `msg_id`. One `agri/results/<PLACEMENT>` record follows.
 4. Without a confirmation in `ACK_TIMEOUT_S`: `decision_ack_timeouts_total` goes up, no result is published, and the valve state returns to what it was, so a later reading can issue the command again. A confirmation arriving after the timeout is ignored.
 5. Each reading is scored by the device's Isolation Forest on a worker thread once a model exists, and `agri/anomaly/<device_id>` carries the score with the `msg_id` of the reading.
@@ -19,6 +19,8 @@ The hold time is measured between reading timestamps. The same readings give the
 ## Anomaly detection
 
 Per device: window 120 samples, first training at 60, retraining every 60 new samples, contamination 0.02, 100 trees, seed 42. There is no output before the first training. `score` is the scikit-learn `decision_function`; `is_anomaly` is `score < 0`. Features: `soil_moisture`, `temp_c`, `humidity` and the soil change since the previous reading.
+
+The model uses only the fields a device sends. Nothing is imputed. N1 has `soil_moisture` and the soil change, N2 has `temp_c` and `humidity`, and a virtual sensor has all four features. A reading with none of the three is not scored and does not touch the window. If the set of the three fields changes on a device, for example when a sensor fails, its window and model start again from that reading, so there is no output until the next first training.
 
 Scoring is slow compared with the rule. When its queue is full the reading is decided but not scored, and `decision_anomaly_dropped_total` counts it. On a 0.25 CPU container this is an expected result under load, not a fault.
 

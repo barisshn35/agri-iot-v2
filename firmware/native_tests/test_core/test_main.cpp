@@ -66,6 +66,17 @@ void assertConforms(const std::string& schemaName, const std::string& json) {
     for (JsonVariant required : schema["required"].as<JsonArray>()) {
         TEST_ASSERT_TRUE_MESSAGE(message[required.as<const char*>()].is<JsonVariant>(), json.c_str());
     }
+    if (!schema["anyOf"].isNull()) {
+        bool satisfied = false;
+        for (JsonObject option : schema["anyOf"].as<JsonArray>()) {
+            bool complete = true;
+            for (JsonVariant required : option["required"].as<JsonArray>()) {
+                if (!message[required.as<const char*>()].is<JsonVariant>()) complete = false;
+            }
+            if (complete) satisfied = true;
+        }
+        TEST_ASSERT_TRUE_MESSAGE(satisfied, json.c_str());
+    }
     for (JsonPair pair : message.as<JsonObject>()) {
         JsonObject property = properties[pair.key().c_str()].as<JsonObject>();
         TEST_ASSERT_FALSE_MESSAGE(property.isNull(), json.c_str());
@@ -168,8 +179,6 @@ Identity identity(Role role, Mode mode) {
 Reading fieldReading(double soil) {
     Reading reading;
     reading.set(Field::Soil, soil);
-    reading.set(Field::Temp, 20.0);
-    reading.set(Field::Humidity, FIELD_HUMIDITY_PLACEHOLDER);
     reading.set(Field::SoilTemp, 20.0);
     return reading;
 }
@@ -266,41 +275,72 @@ void test_rain_uses_digital_output_when_analog_is_at_a_rail() {
     TEST_ASSERT_EQUAL_DOUBLE(50.0, rainPercent((config.rain.dryRaw + config.rain.wetRaw) / 2, false, config.rain));
 }
 
-void test_faulty_soil_probe_gives_no_soil_value_and_no_publishable_reading() {
+void test_field_reading_has_no_air_values() {
     NodeConfig config = defaultNodeConfig();
-    FieldAssembler assembler;
+    FieldInputs inputs;
+    inputs.rawSoil10 = 2000;
+    inputs.rawSoil30 = 2000;
+    inputs.soilTempC = 20.0;
+    Reading reading = buildFieldReading(inputs, config);
+    TEST_ASSERT_TRUE(reading.has(Field::Soil));
+    TEST_ASSERT_TRUE(reading.has(Field::Soil30));
+    TEST_ASSERT_TRUE(reading.has(Field::SoilTemp));
+    TEST_ASSERT_FALSE(reading.has(Field::Temp));
+    TEST_ASSERT_FALSE(reading.has(Field::Humidity));
+    char out[PAYLOAD_CAPACITY];
+    TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, reading, "m"));
+    TEST_ASSERT_NULL(strstr(out, "\"temp_c\""));
+    TEST_ASSERT_NULL(strstr(out, "\"humidity\""));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\"soil_temp_c\""));
+}
+
+void test_faulty_soil_probe_omits_soil_and_keeps_the_other_values() {
+    NodeConfig config = defaultNodeConfig();
     FieldInputs inputs;
     inputs.rawSoil10 = 4095;
     inputs.rawSoil30 = 2000;
     inputs.soilTempC = 20.0;
-    Reading reading = assembler.build(inputs, config);
+    Reading reading = buildFieldReading(inputs, config);
     TEST_ASSERT_FALSE(reading.has(Field::Soil));
     TEST_ASSERT_TRUE(reading.has(Field::Soil30));
-    TEST_ASSERT_FALSE(reading.publishable());
+    TEST_ASSERT_TRUE(reading.publishable());
+    inputs.rawSoil30 = 0;
+    inputs.soilTempC = NAN;
+    TEST_ASSERT_FALSE(buildFieldReading(inputs, config).publishable());
 }
 
-void test_ds18b20_fault_values_are_rejected_and_last_good_temperature_is_kept() {
+void test_reading_without_soil_runs_no_edge_rule() {
+    FakeHost host;
+    NodeCore core(host, identity(Role::Field, Mode::Edge), defaultNodeConfig());
+    core.begin();
+    Reading reading;
+    reading.set(Field::SoilTemp, 20.0);
+    core.onReading(reading, host.nowUs);
+    TEST_ASSERT_FALSE(host.relay);
+    TEST_ASSERT_EQUAL(0, host.count(MessageKind::Actuator));
+    TEST_ASSERT_EQUAL(1, host.count(MessageKind::Sensor));
+    TEST_ASSERT_NULL(strstr(host.last(MessageKind::Sensor).c_str(), "\"soil_moisture\""));
+}
+
+void test_ds18b20_fault_values_are_rejected_and_the_field_is_omitted() {
     TEST_ASSERT_FALSE(ds18b20Valid(-127.0));
     TEST_ASSERT_FALSE(ds18b20Valid(85.0));
     TEST_ASSERT_FALSE(ds18b20Valid(NAN));
     TEST_ASSERT_TRUE(ds18b20Valid(22.5));
     NodeConfig config = defaultNodeConfig();
-    FieldAssembler assembler;
     FieldInputs inputs;
     inputs.rawSoil10 = 2000;
     inputs.rawSoil30 = 2000;
-    inputs.soilTempC = -127.0;
-    TEST_ASSERT_FALSE(assembler.build(inputs, config).publishable());
     inputs.soilTempC = 22.5;
-    assembler.build(inputs, config);
+    TEST_ASSERT_EQUAL_DOUBLE(22.5, buildFieldReading(inputs, config).get(Field::SoilTemp));
     inputs.soilTempC = -127.0;
-    Reading reading = assembler.build(inputs, config);
+    Reading reading = buildFieldReading(inputs, config);
     TEST_ASSERT_TRUE(reading.publishable());
-    TEST_ASSERT_EQUAL_DOUBLE(22.5, reading.get(Field::Temp));
     TEST_ASSERT_FALSE(reading.has(Field::SoilTemp));
+    TEST_ASSERT_FALSE(reading.has(Field::Temp));
 }
 
-void test_climate_reading_needs_the_bme280() {
+void test_climate_reading_omits_what_it_cannot_measure() {
     NodeConfig config = defaultNodeConfig();
     ClimateInputs inputs;
     inputs.bmeOk = false;
@@ -311,7 +351,12 @@ void test_climate_reading_needs_the_bme280() {
     inputs.lux = -1.0;
     inputs.rainRaw = 3000;
     inputs.rainWet = false;
-    TEST_ASSERT_FALSE(buildClimateReading(inputs, config).publishable());
+    Reading withoutBme = buildClimateReading(inputs, config);
+    TEST_ASSERT_TRUE(withoutBme.publishable());
+    TEST_ASSERT_FALSE(withoutBme.has(Field::Temp));
+    TEST_ASSERT_FALSE(withoutBme.has(Field::Humidity));
+    TEST_ASSERT_FALSE(withoutBme.has(Field::Pressure));
+    TEST_ASSERT_TRUE(withoutBme.has(Field::Rain));
     inputs.bmeOk = true;
     inputs.tempC = 18.0;
     inputs.humidity = 60.0;
@@ -319,8 +364,8 @@ void test_climate_reading_needs_the_bme280() {
     Reading reading = buildClimateReading(inputs, config);
     TEST_ASSERT_TRUE(reading.publishable());
     TEST_ASSERT_FALSE(reading.has(Field::Lux));
-    TEST_ASSERT_EQUAL_DOUBLE(CLIMATE_SOIL_PLACEHOLDER, reading.get(Field::Soil));
-    TEST_ASSERT_TRUE(CLIMATE_SOIL_PLACEHOLDER > defaultRuleConfig().closeAbove);
+    TEST_ASSERT_FALSE(reading.has(Field::Soil));
+    TEST_ASSERT_FALSE(reading.has(Field::Soil30));
 }
 
 void test_flow_conversion() {
@@ -346,14 +391,12 @@ void test_bme280_identity() {
 void test_encoders_match_the_golden_payloads() {
     char out[PAYLOAD_CAPACITY];
     Reading field = fieldReading(38.25);
-    field.set(Field::Temp, 21.5);
     field.set(Field::SoilTemp, 21.5);
     field.set(Field::Soil30, 41.0);
     TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, 1760000000123ULL, field, "n1.7.1760000000.1"));
     TEST_ASSERT_EQUAL_STRING(golden("sensor_field").c_str(), out);
 
     Reading climate;
-    climate.set(Field::Soil, CLIMATE_SOIL_PLACEHOLDER);
     climate.set(Field::Temp, 18.4);
     climate.set(Field::Humidity, 62.5);
     climate.set(Field::Pressure, 1013.2);
@@ -398,7 +441,13 @@ void test_encoders_refuse_values_outside_the_schema() {
     TEST_ASSERT_EQUAL(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, reading, "-bad"));
     Reading hot = fieldReading(40.0);
     hot.set(Field::Temp, -127.0);
-    TEST_ASSERT_EQUAL(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, hot, "m"));
+    TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, hot, "m"));
+    TEST_ASSERT_NULL(strstr(out, "\"temp_c\""));
+    Reading onlyBad;
+    onlyBad.set(Field::Temp, -127.0);
+    TEST_ASSERT_EQUAL(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, onlyBad, "m"));
+    Reading empty;
+    TEST_ASSERT_EQUAL(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, empty, "m"));
     Reading bright = fieldReading(40.0);
     bright.set(Field::Lux, -1.0);
     TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, EPOCH_BASE_MS, bright, "m"));
@@ -908,9 +957,11 @@ int main(int, char**) {
     RUN_TEST(test_topics_use_the_raw_prefix);
     RUN_TEST(test_soil_calibration);
     RUN_TEST(test_rain_uses_digital_output_when_analog_is_at_a_rail);
-    RUN_TEST(test_faulty_soil_probe_gives_no_soil_value_and_no_publishable_reading);
-    RUN_TEST(test_ds18b20_fault_values_are_rejected_and_last_good_temperature_is_kept);
-    RUN_TEST(test_climate_reading_needs_the_bme280);
+    RUN_TEST(test_field_reading_has_no_air_values);
+    RUN_TEST(test_faulty_soil_probe_omits_soil_and_keeps_the_other_values);
+    RUN_TEST(test_reading_without_soil_runs_no_edge_rule);
+    RUN_TEST(test_ds18b20_fault_values_are_rejected_and_the_field_is_omitted);
+    RUN_TEST(test_climate_reading_omits_what_it_cannot_measure);
     RUN_TEST(test_flow_conversion);
     RUN_TEST(test_bme280_identity);
     RUN_TEST(test_encoders_match_the_golden_payloads);

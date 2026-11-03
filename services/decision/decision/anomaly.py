@@ -13,8 +13,11 @@ from .config import AnomalyConfig
 FEATURES = ("soil_moisture", "temp_c", "humidity", "d_soil")
 
 
-def feature_row(soil: float, temp: float, humidity: float, previous_soil: Optional[float]) -> list[float]:
-    return [soil, temp, humidity, 0.0 if previous_soil is None else soil - previous_soil]
+def feature_row(soil: Optional[float], temp: Optional[float], humidity: Optional[float], previous_soil: Optional[float]) -> list[float]:
+    row = [value for value in (soil, temp, humidity) if value is not None]
+    if soil is not None:
+        row.append(0.0 if previous_soil is None else soil - previous_soil)
+    return row
 
 
 @dataclass
@@ -27,6 +30,7 @@ class AnomalyResult:
 @dataclass
 class DeviceWindow:
     rows: deque = field(default_factory=deque)
+    fields: tuple[bool, bool, bool] = (True, True, True)
     previous_soil: Optional[float] = None
     since_train: int = 0
     trainings: int = 0
@@ -39,10 +43,13 @@ class AnomalyDetector:
         self.devices: dict[str, DeviceWindow] = {}
         self.on_train = on_train
 
-    def score(self, device_id: str, soil: float, temp: float, humidity: float) -> Optional[AnomalyResult]:
+    def score(self, device_id: str, soil: Optional[float], temp: Optional[float], humidity: Optional[float]) -> Optional[AnomalyResult]:
+        fields = (soil is not None, temp is not None, humidity is not None)
+        if not any(fields):
+            return None
         window = self.devices.get(device_id)
-        if window is None:
-            window = self.devices[device_id] = DeviceWindow(rows=deque(maxlen=self.config.window))
+        if window is None or window.fields != fields:
+            window = self.devices[device_id] = DeviceWindow(rows=deque(maxlen=self.config.window), fields=fields)
         row = feature_row(soil, temp, humidity, window.previous_soil)
         window.previous_soil = soil
         result = None

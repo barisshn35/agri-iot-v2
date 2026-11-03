@@ -54,6 +54,27 @@ def test_payload_is_forwarded_unchanged_with_optional_fields(make_harness):
 
 
 @pytest.mark.parametrize(
+    "device, fields",
+    [
+        ("n1", {"soil_moisture": 38.25, "soil_moisture_30": 41.0, "soil_temp_c": 21.5}),
+        ("n2", {"temp_c": 18.4, "humidity": 62.5, "pressure_hpa": 1013.2, "lux": 12000.0, "rain": 5.5}),
+    ],
+)
+def test_field_readings_pass_through_without_added_fields(make_harness, device, fields):
+    h = make_harness(RAW_PREFIX="raw/agri")
+    message = {"device_id": device, "arch": "fog", "ts": 1_760_000_000.0, "source": "esp32", "msg_id": f"{device}.1.1.1", **fields}
+    raw = json.dumps(message)
+    h.send(f"raw/agri/sensors/{device}", raw)
+    assert [m.payload for m in h.fog.messages(f"agri/sensors/{device}")] == [raw.encode()]
+
+
+def test_reading_without_a_measurement_is_rejected(make_harness):
+    h = make_harness(RAW_PREFIX="raw/agri")
+    h.send("raw/agri/sensors/n1", {"device_id": "n1", "arch": "fog", "ts": 1_760_000_000.0, "source": "esp32", "msg_id": "m"})
+    assert h.fog.messages("agri/sensors/n1") == []
+
+
+@pytest.mark.parametrize(
     "segment, kind, key, message",
     [
         ("actuator", "actuator", "vs-edge1-0001", {"device_id": "vs-edge1-0001", "arch": "fog", "ts": 1_760_000_000.0, "action": "open", "reason": "threshold", "decision_ms": 1.0, "msg_id": "m"}),

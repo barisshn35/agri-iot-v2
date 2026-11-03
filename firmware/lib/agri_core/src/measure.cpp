@@ -6,14 +6,14 @@ namespace agri {
 
 namespace {
 const FieldSpec SPECS[FIELD_COUNT] = {
-    {"soil_moisture", 0, 100, true},
-    {"temp_c", -50, 100, true},
-    {"humidity", 0, 100, true},
-    {"soil_moisture_30", 0, 100, false},
-    {"soil_temp_c", -50, 100, false},
-    {"pressure_hpa", 300, 1200, false},
-    {"lux", 0, 200000, false},
-    {"rain", 0, 100, false},
+    {"soil_moisture", 0, 100},
+    {"temp_c", -50, 100},
+    {"humidity", 0, 100},
+    {"soil_moisture_30", 0, 100},
+    {"soil_temp_c", -50, 100},
+    {"pressure_hpa", 300, 1200},
+    {"lux", 0, 200000},
+    {"rain", 0, 100},
 };
 }
 
@@ -45,9 +45,9 @@ double Reading::get(Field field) const {
 
 bool Reading::publishable() const {
     for (int i = 0; i < FIELD_COUNT; ++i) {
-        if (SPECS[i].required && !present[i]) return false;
+        if (present[i]) return true;
     }
-    return true;
+    return false;
 }
 
 bool rawIsFault(int raw, const SoilCalibration& calibration) {
@@ -74,25 +74,16 @@ double rainPercent(int aoRaw, bool doWet, const SoilCalibration& calibration) {
     return percentFromRaw(aoRaw, calibration);
 }
 
-FieldAssembler::FieldAssembler() : haveTemp_(false), lastTemp_(0.0) {}
-
-Reading FieldAssembler::build(const FieldInputs& inputs, const NodeConfig& config) {
+Reading buildFieldReading(const FieldInputs& inputs, const NodeConfig& config) {
     Reading reading;
     if (!rawIsFault(inputs.rawSoil10, config.soil10)) reading.set(Field::Soil, percentFromRaw(inputs.rawSoil10, config.soil10));
     if (!rawIsFault(inputs.rawSoil30, config.soil30)) reading.set(Field::Soil30, percentFromRaw(inputs.rawSoil30, config.soil30));
-    if (ds18b20Valid(inputs.soilTempC)) {
-        haveTemp_ = true;
-        lastTemp_ = inputs.soilTempC;
-        reading.set(Field::SoilTemp, inputs.soilTempC);
-    }
-    if (haveTemp_) reading.set(Field::Temp, lastTemp_);
-    reading.set(Field::Humidity, FIELD_HUMIDITY_PLACEHOLDER);
+    if (ds18b20Valid(inputs.soilTempC)) reading.set(Field::SoilTemp, inputs.soilTempC);
     return reading;
 }
 
 Reading buildClimateReading(const ClimateInputs& inputs, const NodeConfig& config) {
     Reading reading;
-    reading.set(Field::Soil, CLIMATE_SOIL_PLACEHOLDER);
     if (inputs.bmeOk) {
         reading.set(Field::Temp, inputs.tempC);
         reading.set(Field::Humidity, inputs.humidity);
@@ -121,8 +112,8 @@ BmeKind classifyBmeChip(uint8_t chipId) {
 const char* bmeKindMessage(BmeKind kind) {
     switch (kind) {
         case BmeKind::Bme280: return "BME280 found";
-        case BmeKind::Bmp280: return "warning: chip id 0x58 is a BMP280, it has no humidity sensor, climate readings are withheld";
-        default: return "error: unknown chip id at the BME280 address, climate readings are withheld";
+        case BmeKind::Bmp280: return "warning: chip id 0x58 is a BMP280, it has no humidity sensor, temperature, humidity and pressure are omitted";
+        default: return "error: unknown chip id at the BME280 address, temperature, humidity and pressure are omitted";
     }
 }
 

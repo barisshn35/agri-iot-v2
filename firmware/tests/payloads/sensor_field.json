@@ -1,1 +1,1 @@
-{"device_id":"n1","arch":"fog","ts":1760000000.123,"soil_moisture":38.25,"temp_c":21.50,"humidity":0.00,"source":"esp32","msg_id":"n1.7.1760000000.1","soil_moisture_30":41.00,"soil_temp_c":21.50}
+{"device_id":"n1","arch":"fog","ts":1760000000.123,"soil_moisture":38.25,"soil_moisture_30":41.00,"soil_temp_c":21.50,"source":"esp32","msg_id":"n1.7.1760000000.1"}

@@ -13,7 +13,6 @@ struct FieldSpec {
     const char* name;
     double minimum;
     double maximum;
-    bool required;
 };
 
 const FieldSpec& fieldSpec(Field field);
@@ -27,9 +26,6 @@ struct Reading {
     double get(Field field) const;
     bool publishable() const;
 };
-
-const double FIELD_HUMIDITY_PLACEHOLDER = 0.0;
-const double CLIMATE_SOIL_PLACEHOLDER = 100.0;
 
 bool rawIsFault(int raw, const SoilCalibration& calibration);
 double percentFromRaw(int raw, const SoilCalibration& calibration);
@@ -53,16 +49,7 @@ struct ClimateInputs {
     bool rainWet;
 };
 
-class FieldAssembler {
-public:
-    FieldAssembler();
-    Reading build(const FieldInputs& inputs, const NodeConfig& config);
-
-private:
-    bool haveTemp_;
-    double lastTemp_;
-};
-
+Reading buildFieldReading(const FieldInputs& inputs, const NodeConfig& config);
 Reading buildClimateReading(const ClimateInputs& inputs, const NodeConfig& config);
 
 double litresFromPulses(uint32_t pulses, double pulsesPerLitre);

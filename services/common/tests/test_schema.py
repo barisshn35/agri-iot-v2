@@ -28,7 +28,7 @@ VALID = {
 }
 
 CONTRACT_REQUIRED = {
-    "sensor": {"device_id", "arch", "ts", "soil_moisture", "temp_c", "humidity", "source", "msg_id"},
+    "sensor": {"device_id", "arch", "ts", "source", "msg_id"},
     "actuator": {"device_id", "arch", "ts", "action", "reason", "decision_ms", "msg_id"},
     "anomaly": {"device_id", "arch", "ts", "score", "is_anomaly", "msg_id"},
     "power": {"device_id", "ts", "arch", "tls", "current_ma", "voltage_v", "power_mw", "msg_id"},
@@ -52,6 +52,56 @@ def test_required_fields_match_the_contract(kind):
         with pytest.raises(InvalidMessage) as err:
             schema.validate(kind, message)
         assert err.value.reason == "missing_field"
+
+
+MEASUREMENTS = ("soil_moisture", "temp_c", "humidity", "soil_moisture_30", "soil_temp_c", "pressure_hpa", "lux", "rain")
+
+
+def bare_sensor(**fields):
+    return {"device_id": "n1", "arch": "fog", "ts": TS, "source": "esp32", "msg_id": "n1.1.1.1", **fields}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"soil_moisture": 31.5, "soil_moisture_30": 33.0, "soil_temp_c": 18.0},
+        {"temp_c": 21.0, "humidity": 60.0, "pressure_hpa": 1000.0, "lux": 10.0, "rain": 1.0},
+    ],
+)
+def test_device_shaped_readings_are_valid(fields):
+    assert schema.validate("sensor", bare_sensor(**fields)) == bare_sensor(**fields)
+
+
+@pytest.mark.parametrize("name", ["soil_moisture", "temp_c", "humidity"])
+def test_each_of_the_three_may_be_absent(name):
+    message = sensor()
+    del message[name]
+    assert schema.validate("sensor", message) == message
+
+
+@pytest.mark.parametrize("name", MEASUREMENTS)
+def test_any_single_measurement_is_enough(name):
+    message = bare_sensor(**{name: 500.0 if name == "pressure_hpa" else 10.0})
+    assert schema.validate("sensor", message) == message
+
+
+def test_reading_without_a_measurement_is_rejected():
+    with pytest.raises(InvalidMessage) as err:
+        schema.validate("sensor", bare_sensor())
+    assert err.value.reason == "missing_field"
+
+
+def test_every_measurement_counts_for_the_any_of_rule():
+    sensor_schema = schema.load_schema("sensor")
+    assert {entry["required"][0] for entry in sensor_schema["anyOf"]} == set(MEASUREMENTS)
+    assert set(MEASUREMENTS) <= set(sensor_schema["properties"])
+
+
+@pytest.mark.parametrize("name", ["soil_moisture", "temp_c", "humidity"])
+def test_null_is_not_a_missing_value(name):
+    with pytest.raises(InvalidMessage) as err:
+        schema.validate("sensor", sensor(**{name: None}))
+    assert err.value.reason == "bad_field"
 
 
 def test_status_event_fields():
@@ -88,6 +138,9 @@ def test_bad_values_rejected(changes):
 def test_unknown_field_rejected():
     with pytest.raises(InvalidMessage) as err:
         schema.validate("sensor", sensor(stale=True))
+    assert err.value.reason == "unknown_field"
+    with pytest.raises(InvalidMessage) as err:
+        schema.validate("sensor", bare_sensor(soil_moisture=30.0, stale=True))
     assert err.value.reason == "unknown_field"
 
 

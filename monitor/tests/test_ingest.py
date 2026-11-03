@@ -1,10 +1,11 @@
 import json
+import sqlite3
 
 import pytest
 from agri_common import schema
 from agri_common.schema import TOPIC_SEGMENT
 
-from app.db import COLUMNS, TABLES
+from app.db import COLUMNS, TABLES, Database
 from app.ingest import topic_class
 from app.mqtt_client import TOPICS
 
@@ -102,6 +103,44 @@ def test_optional_sensor_fields_are_stored(app):
     row = rows(app, "sensor_readings")[0]
     assert (row["soil_moisture_30"], row["soil_temp_c"], row["pressure_hpa"], row["lux"], row["rain"]) == \
         (33.0, 18.5, 1012.5, 500.0, 3.0)
+
+
+def test_absent_sensor_fields_are_stored_as_null(app):
+    n1 = {"device_id": "n1", "arch": "fog", "ts": NOW - 9, "soil_moisture": 38.0, "soil_temp_c": 18.0, "source": "esp32", "msg_id": "n1.1.1.1"}
+    n2 = {"device_id": "n2", "arch": "fog", "ts": NOW - 9, "temp_c": 19.0, "humidity": 60.0, "source": "esp32", "msg_id": "n2.1.1.1"}
+    assert feed(app, "sensor", n1) == "ok"
+    assert feed(app, "sensor", n2) == "ok"
+    stored = {row["device_id"]: row for row in rows(app, "sensor_readings")}
+    assert (stored["n1"]["soil_moisture"], stored["n1"]["temp_c"], stored["n1"]["humidity"]) == (38.0, None, None)
+    assert (stored["n2"]["soil_moisture"], stored["n2"]["temp_c"], stored["n2"]["humidity"]) == (None, 19.0, 60.0)
+
+
+def test_reading_without_a_measurement_is_rejected_and_not_stored(app):
+    message = {"device_id": "n1", "arch": "fog", "ts": NOW - 9, "source": "esp32", "msg_id": "n1.1.1.1"}
+    assert handle(app, "agri/sensors/n1", message) == "missing_field"
+    assert rows(app, "sensor_readings") == []
+
+
+def test_database_with_required_columns_is_migrated(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript(
+        "CREATE TABLE sensor_readings (msg_id TEXT NOT NULL, device_id TEXT NOT NULL, arch TEXT NOT NULL, ts REAL NOT NULL,"
+        " soil_moisture REAL NOT NULL, temp_c REAL NOT NULL, humidity REAL NOT NULL, source TEXT NOT NULL, soil_moisture_30 REAL,"
+        " soil_temp_c REAL, pressure_hpa REAL, lux REAL, rain REAL, broker TEXT NOT NULL, UNIQUE (device_id, msg_id));"
+        "CREATE INDEX ix_sensor_ts ON sensor_readings(ts);"
+        "INSERT INTO sensor_readings VALUES ('m', 'vs-1', 'fog', 5.0, 40.0, 20.0, 60.0, 'virtual', NULL, NULL, NULL, NULL, NULL, 'fog');"
+    )
+    old.close()
+    db = Database(path)
+    db = Database(path)
+    assert [dict(row)["soil_moisture"] for row in db.query("SELECT * FROM sensor_readings")] == [40.0]
+    row = {"msg_id": "n", "device_id": "n1", "arch": "fog", "ts": 6.0, "soil_moisture": None, "temp_c": None, "humidity": None, "source": "esp32",
+           "soil_moisture_30": None, "soil_temp_c": 18.0, "pressure_hpa": None, "lux": None, "rain": None}
+    assert db.insert("sensor", row, "fog") is True
+    indexes = {r["name"] for r in db.query("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    assert {"ix_sensor_device_ts", "ix_sensor_ts"} <= indexes
+    assert not db.query("SELECT name FROM sqlite_master WHERE name = 'sensor_readings_required'")
 
 
 def test_power_arch_and_tls_are_stored(app):

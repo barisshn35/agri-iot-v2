@@ -121,7 +121,6 @@ DallasTemperature soilThermometer(&oneWire);
 Adafruit_INA219 ina219(I2C_INA219);
 Adafruit_BME280 bme;
 BH1750 lightMeter(I2C_BH1750);
-FieldAssembler fieldAssembler;
 bool ina219Ok = false;
 bool bmeOk = false;
 bool luxOk = false;
@@ -269,7 +268,7 @@ void sampleField(uint64_t sampledUs) {
     inputs.rawSoil10 = readAdcAverage(PIN_SOIL_10CM);
     inputs.rawSoil30 = readAdcAverage(PIN_SOIL_30CM);
     inputs.soilTempC = soilTemp;
-    core->onReading(fieldAssembler.build(inputs, config), sampledUs);
+    core->onReading(buildFieldReading(inputs, config), sampledUs);
 }
 
 void sampleClimate(uint64_t sampledUs) {

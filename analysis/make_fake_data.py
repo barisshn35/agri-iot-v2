@@ -416,9 +416,9 @@ def field_readings(run_id: str, start: float, end: float, rng: np.random.Generat
             if device == "n1":
                 soil = round(float(rng.normal(38, 1.5)), 2)
                 temp = round(float(rng.normal(21, 0.3)), 2)
-                values = [soil, round(float(rng.normal(41, 1.5)), 2), temp, temp, 0, "", "", ""]
+                values = [soil, round(float(rng.normal(41, 1.5)), 2), temp, "", "", "", "", ""]
             else:
-                values = [100, "", "", round(float(rng.normal(24, 0.5)), 2), round(float(rng.normal(55, 2)), 2), round(float(rng.normal(1008, 1)), 2), round(float(rng.normal(900, 40)), 1), round(float(rng.uniform(0, 5)), 2)]
+                values = ["", "", "", round(float(rng.normal(24, 0.5)), 2), round(float(rng.normal(55, 2)), 2), round(float(rng.normal(1008, 1)), 2), round(float(rng.normal(900, 40)), 1), round(float(rng.uniform(0, 5)), 2)]
             rows.append([run_id, f"{run_id}.{device}.{seq}", device, ms(moment), *values, ms(moment + 0.02)])
     return rows
 

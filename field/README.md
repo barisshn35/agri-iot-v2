@@ -60,7 +60,7 @@ Calls `switch-placement.sh <mode> --vm hub --net-profile clear --set DEVICE_FILT
 | `fog` | mosquitto, gateway, decision, nodewatch |
 | `cloud` | mosquitto, gateway, nodewatch. Needs `UPSTREAM_MQTT_HOST` in `infra/compose/hub/.env` |
 
-`DEVICE_FILTER=n1` limits only the decision service. N2 has no soil sensor, and its `soil_moisture` is a placeholder, so no decision or anomaly score may be made from it. The gateway does not take the variable, so N2 readings, power and heartbeats still flow.
+`DEVICE_FILTER=n1` limits only the decision service. N2 has no soil sensor and sends no `soil_moisture`, so it never gets a rule decision, and it gets no anomaly score either. The gateway does not take the variable, so N2 readings, power and heartbeats still flow.
 
 `MODE` is a firmware build flag. A mode change is not finished until both nodes are reflashed, so the script prints the `pio` commands. `--tls` only selects the printed environment.
 

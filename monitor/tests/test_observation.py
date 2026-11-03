@@ -310,6 +310,30 @@ def test_field_page_data(auth_client, app):
     assert events == [{"node": "nodewatch", "ts": NOW - 2, "event": "node_lost", "target": "n2"}]
 
 
+def test_field_page_shows_absent_values_as_null_and_never_zero(auth_client, app):
+    n1 = {"device_id": "n1", "arch": "fog", "ts": NOW - 9, "soil_moisture": 38.0, "soil_temp_c": 18.0, "source": "esp32", "msg_id": "n1.1.1.1"}
+    n2 = {"device_id": "n2", "arch": "fog", "ts": NOW - 9, "temp_c": 19.0, "humidity": 60.0, "source": "esp32", "msg_id": "n2.1.1.1"}
+    feed(app, "sensor", n1)
+    feed(app, "sensor", n2)
+    devices = auth_client.get("/api/field/nodes").json()["devices"]
+    assert devices["n1"]["reading"]["humidity"] is None and devices["n1"]["reading"]["temp_c"] is None
+    assert devices["n2"]["reading"]["soil_moisture"] is None
+    assert devices["n2"]["reading"]["humidity"] == 60.0
+    empty = auth_client.get("/api/field/sensors?metric=humidity&range=5m&device=n1").json()
+    assert empty["series"] == []
+    soil = auth_client.get("/api/field/sensors?metric=soil&range=5m&device=n2").json()
+    assert soil["series"] == []
+    assert auth_client.get("/api/field/sensors?metric=humidity&range=5m&device=n2").json()["series"][0]["name"] == "n2"
+
+
+def test_sensor_export_leaves_absent_values_empty(auth_client, app):
+    feed(app, "sensor", {"device_id": "n1", "arch": "fog", "ts": NOW - 9, "soil_moisture": 38.0, "source": "esp32", "msg_id": "n1.1.1.1"})
+    lines = auth_client.get("/api/export/sensors.csv?range=5m&lang=en").text.lstrip("\ufeff").splitlines()
+    cells = next(csv.DictReader(lines))
+    assert cells["soil_moisture_pct"] == "38.0"
+    assert cells["temp_c"] == "" and cells["humidity_pct"] == ""
+
+
 def test_internal_route_is_absent_from_the_public_app(app, auth_client, client):
     assert not [r.path for r in app.routes if "internal" in getattr(r, "path", "")]
     assert auth_client.get("/api/internal/broker-state").status_code == 404

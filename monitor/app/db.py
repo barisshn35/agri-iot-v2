@@ -6,6 +6,29 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
+SENSOR_TABLE = """
+CREATE TABLE IF NOT EXISTS sensor_readings (
+    msg_id           TEXT NOT NULL,
+    device_id        TEXT NOT NULL,
+    arch             TEXT NOT NULL,
+    ts               REAL NOT NULL,
+    soil_moisture    REAL,
+    temp_c           REAL,
+    humidity         REAL,
+    source           TEXT NOT NULL,
+    soil_moisture_30 REAL,
+    soil_temp_c      REAL,
+    pressure_hpa     REAL,
+    lux              REAL,
+    rain             REAL,
+    broker           TEXT NOT NULL,
+    UNIQUE (device_id, msg_id)
+);
+"""
+SENSOR_TABLE_COLUMNS = ("msg_id, device_id, arch, ts, soil_moisture, temp_c, humidity, source, "
+                        "soil_moisture_30, soil_temp_c, pressure_hpa, lux, rain, broker")
+OPTIONAL_READING_COLUMNS = ("soil_moisture", "temp_c", "humidity")
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     username   TEXT PRIMARY KEY,
@@ -28,23 +51,7 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS ix_messages_arch_ts ON messages(arch, ts);
 CREATE INDEX IF NOT EXISTS ix_messages_ts ON messages(ts);
 
-CREATE TABLE IF NOT EXISTS sensor_readings (
-    msg_id           TEXT NOT NULL,
-    device_id        TEXT NOT NULL,
-    arch             TEXT NOT NULL,
-    ts               REAL NOT NULL,
-    soil_moisture    REAL NOT NULL,
-    temp_c           REAL NOT NULL,
-    humidity         REAL NOT NULL,
-    source           TEXT NOT NULL,
-    soil_moisture_30 REAL,
-    soil_temp_c      REAL,
-    pressure_hpa     REAL,
-    lux              REAL,
-    rain             REAL,
-    broker           TEXT NOT NULL,
-    UNIQUE (device_id, msg_id)
-);
+""" + SENSOR_TABLE + """
 CREATE INDEX IF NOT EXISTS ix_sensor_device_ts ON sensor_readings(device_id, ts);
 CREATE INDEX IF NOT EXISTS ix_sensor_ts ON sensor_readings(ts);
 
@@ -158,8 +165,25 @@ class Database:
         self._write_lock = threading.Lock()
         with self._write_lock:
             conn = self.conn()
+            self._allow_absent_readings(conn)
             conn.executescript(SCHEMA)
             conn.commit()
+
+    @staticmethod
+    def _allow_absent_readings(conn: sqlite3.Connection) -> None:
+        columns = conn.execute("PRAGMA table_info(sensor_readings)").fetchall()
+        if not any(c["name"] in OPTIONAL_READING_COLUMNS and c["notnull"] for c in columns):
+            return
+        conn.executescript(
+            "BEGIN IMMEDIATE;"
+            "ALTER TABLE sensor_readings RENAME TO sensor_readings_required;"
+            "DROP INDEX IF EXISTS ix_sensor_device_ts;"
+            "DROP INDEX IF EXISTS ix_sensor_ts;"
+            + SENSOR_TABLE +
+            f"INSERT INTO sensor_readings ({SENSOR_TABLE_COLUMNS}) SELECT {SENSOR_TABLE_COLUMNS} FROM sensor_readings_required;"
+            "DROP TABLE sensor_readings_required;"
+            "COMMIT;"
+        )
 
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10, check_same_thread=False)

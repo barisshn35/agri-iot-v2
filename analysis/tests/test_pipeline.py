@@ -309,7 +309,7 @@ def test_field_f2_table(out_dir):
     assert len(chart(out_dir, "rq2_resilience", "rq2_field_f2_table")["rows"]) == len(f2)
 
 
-def test_placeholders_never_appear_in_field_values(out_dir, data_dir):
+def test_unmeasured_fields_never_appear_in_field_values(out_dir, data_dir):
     sensors = table(out_dir, "rq3_cost_security", "field_sensors")
     pairs = set(zip(sensors["device_id"], sensors["field"]))
     assert ("n1", "humidity") not in pairs and ("n2", "soil_moisture") not in pairs and ("n1", "temp_c") not in pairs
@@ -317,8 +317,12 @@ def test_placeholders_never_appear_in_field_values(out_dir, data_dir):
     assert (sensors.loc[sensors["field"] == "humidity", "min"] > 0).all()
     assert (sensors.loc[sensors["field"] == "soil_moisture", "max"] < 100).all()
     readings = pd.read_csv(data_dir / "field-f1" / "f1-edge-tls0-k0" / "readings.csv")
-    assert (readings.loc[readings["device_id"] == "n1", "humidity"] == 0).all()
-    assert (readings.loc[readings["device_id"] == "n2", "soil_moisture"] == 100).all()
+    n1 = readings[readings["device_id"] == "n1"]
+    n2 = readings[readings["device_id"] == "n2"]
+    assert n1["humidity"].isna().all() and n1["temp_c"].isna().all() and n1["soil_temp_c"].notna().all()
+    assert n2["soil_moisture"].isna().all() and n2["soil_moisture_30"].isna().all() and n2["humidity"].notna().all()
+    means = sensors[sensors["matrix"] == sensors["matrix"].iloc[0]].set_index(["device_id", "field"])["mean"]
+    assert means[("n1", "soil_moisture")] > 30 and means[("n2", "temp_c")] > 20
 
 
 def test_fake_data_writes_every_documented_file_and_defect(data_dir):

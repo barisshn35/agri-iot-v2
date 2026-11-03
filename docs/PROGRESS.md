@@ -121,7 +121,7 @@ Changed from the old code: Router is out of the `roles_included` energy sum; p99
 
 Corrected in the panel: `monitor/app/campaign.py` read `profile_check.ok`, but the orchestrator writes `status`, so the column always showed a dash.
 
-Choices to review: scalability limits of 500 ms p95 and 1 % loss are assumptions. N1 `temp_c` copies `soil_temp_c`, so it is excluded from sensor values with the placeholders.
+Choices to review: scalability limits of 500 ms p95 and 1 % loss are assumptions.
 
 Anomaly finding: F1 is at chance level and this is a method mismatch, not a bug. The Isolation Forest scores absolute levels with no temporal context, while `stuck` and `drift` stay inside the normal range. Over 200 device-runs per row:
 
@@ -158,7 +158,7 @@ Not run: real devices, Linux, a real broker, a TLS handshake, driver code. mbedT
 
 Beyond the specification: no flow for 10 s closes the pump; a 10 min lockout follows the maximum run time. `MODE` is a build flag, so a mode change means reflashing.
 
-Open question for the owner: `sensor.json` requires `soil_moisture`, `temp_c`, `humidity` on every reading, but N1 has no air humidity and N2 no soil sensor. The firmware sends placeholders: N1 `humidity` 0, N2 `soil_moisture` 100. Analysis must not read those fields as measurements.
+Superseded by Revision 1: the firmware first sent placeholders for fields a node does not measure. It now omits them.
 
 Corrected in `services/decision`: it ignored closes started by the device and stayed open, so irrigation never resumed. It now follows the reported state.
 
@@ -207,3 +207,11 @@ Done: `infra/access/forward-hub.sh` writes two rules for the hub VPN address to 
 Consequence: the field orchestrator ran on the hub and opened SSH and MQTT connections to Cloud and Monitoring through the tunnel, which this rule forbids. It now runs on an operator machine on the hub uplink network, which is also a WireGuard client. It reaches the hub over SSH and captures the hub broker through `ssh -L`. `hub_ssh_host` is a new required setting. The hub no longer holds an SSH key for Cloud or Monitoring, and the Cloud capture no longer crosses the hub tunnel, so `mgmt_bytes` holds only scrapes and panel traffic. The operator machine must stay connected for a campaign, and run windows and `rx_ts` now use its clock, so an offset above 0.5 s to the hub makes a run `incomplete`.
 
 Tests: infra 387 passed and 4 skipped, experiments 306 passed. Not run: real iptables, ufw, ssh forwarding, an operator machine.
+
+### 2. Unmeasured fields are optional
+
+Done: `humidity`, `soil_moisture` and `temp_c` are optional in `sensor.json`, and a reading with no measurement at all stays invalid (`missing_field`). The field role sends no `humidity` or `temp_c`, the climate role no `soil_moisture`, and the placeholder code is gone. The decision service makes no rule decision without `soil_moisture`, and the Isolation Forest uses the fields a device actually sends. The analysis and the panel treat absent values as no data. Virtual runs are unchanged: readings with all three fields score the same as before, and `rule_vectors.json` did not change.
+
+Changes to review: the N1 model now uses only `soil_moisture` and its change, so it has no temperature input; adding `soil_temp_c` would not affect virtual runs. A failed sensor now publishes the rest of the reading instead of withholding it. If the field set of a device changes, its window and model restart, so it gives no scores until it retrains. `monitor/app/db.py` removes the old `NOT NULL` columns from existing panel databases at startup, because `INSERT OR IGNORE` would otherwise drop N1 and N2 readings silently.
+
+Tests: common 116, decision 71, gateway 50, vsensors 60, integration 62, analysis 66, monitor 394 passed and 1 skipped, experiments 306, firmware pytest 67, `pio test -e native` 41, `pio run` 4 environments. Frontend lint, typecheck and build pass.

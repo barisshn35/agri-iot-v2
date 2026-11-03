@@ -41,17 +41,18 @@ Common to all modes:
 - Wi-Fi and MQTT reconnect with exponential backoff from 1 s to 60 s. The hardware watchdog resets the node after 30 s without a loop pass.
 - A blocking MQTT connect can delay a safety check by up to about 15 s. Hardware failure of the loop is covered by the watchdog.
 
-## Fields the schema requires and a node cannot measure
+## Fields each node sends
 
-`sensor.json` requires `soil_moisture`, `temp_c` and `humidity` on every reading.
+A node sends only what it measures. No value is invented for a sensor it does not have.
 
-| Node | Field | Value sent |
+| Node | Role | Fields |
 |---|---|---|
-| N1 | `temp_c` | DS18B20 soil temperature, last good value on a sensor fault |
-| N1 | `humidity` | Placeholder 0 |
-| N2 | `soil_moisture` | Placeholder 100, which can never open a pump under the rule |
+| N1 | `field` | `soil_moisture`, `soil_moisture_30`, `soil_temp_c` |
+| N2 | `climate` | `temp_c`, `humidity`, `pressure_hpa`, `lux`, `rain` |
 
-A reading with a failed soil probe (N1), or with no BME280 or a BMP280 (N2), is not published, since a required field would be invented. Heartbeats continue. Flow volume has no schema field, so the node prints it on the serial port at each pump stop.
+N1 has no air sensor, so it sends no `temp_c` and no `humidity`; the DS18B20 value goes in `soil_temp_c` only. N2 has no soil sensor, so it sends no `soil_moisture`.
+
+A failed sensor is treated the same way: its field is left out and the rest of the reading is published. With a failed 10 cm probe N1 sends no `soil_moisture`, so no rule runs on that reading, at the edge or at the decision service. With no BME280 or a BMP280, N2 omits `temp_c`, `humidity` and `pressure_hpa`. A reading with no value at all is not published. Heartbeats continue. Flow volume has no schema field, so the node prints it on the serial port at each pump stop.
 
 ## Secrets
 

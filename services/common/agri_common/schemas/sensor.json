@@ -8,11 +8,50 @@
     "device_id",
     "arch",
     "ts",
-    "soil_moisture",
-    "temp_c",
-    "humidity",
     "source",
     "msg_id"
+  ],
+  "anyOf": [
+    {
+      "required": [
+        "soil_moisture"
+      ]
+    },
+    {
+      "required": [
+        "temp_c"
+      ]
+    },
+    {
+      "required": [
+        "humidity"
+      ]
+    },
+    {
+      "required": [
+        "soil_moisture_30"
+      ]
+    },
+    {
+      "required": [
+        "soil_temp_c"
+      ]
+    },
+    {
+      "required": [
+        "pressure_hpa"
+      ]
+    },
+    {
+      "required": [
+        "lux"
+      ]
+    },
+    {
+      "required": [
+        "rain"
+      ]
+    }
   ],
   "properties": {
     "device_id": {

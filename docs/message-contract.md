@@ -6,7 +6,7 @@ Timestamps are epoch seconds (float, UTC, millisecond resolution). Every message
 
 | Topic | Required fields | Optional fields |
 |---|---|---|
-| `agri/sensors/<device_id>` | `device_id, arch, ts, soil_moisture, temp_c, humidity, source, msg_id` | `soil_moisture_30, soil_temp_c, pressure_hpa, lux, rain` |
+| `agri/sensors/<device_id>` | `device_id, arch, ts, source, msg_id`, and at least one measurement | Measurements: `soil_moisture, temp_c, humidity, soil_moisture_30, soil_temp_c, pressure_hpa, lux, rain` |
 | `agri/actuator/<device_id>` | `device_id, arch, ts, action, reason, decision_ms, msg_id` | |
 | `agri/anomaly/<device_id>` | `device_id, arch, ts, score, is_anomaly, msg_id` | |
 | `agri/power/<device_id>` | `device_id, ts, arch, tls, current_ma, voltage_v, power_mw, msg_id` | |
@@ -17,6 +17,20 @@ Timestamps are epoch seconds (float, UTC, millisecond resolution). Every message
 Value sets: `arch` is `edge`, `fog` or `cloud`. `source` is `esp32` or `virtual`. `action` is `open` or `close`. `wan_state` is `up` or `down`. `event` is `node_lost` or `node_back`. `tls` is a boolean. `reason` is free text, at most 64 characters; devices use `threshold`. Unknown fields are rejected. Numeric ranges are in the schema files. Timestamps are floored to milliseconds, which keeps them ordered on one clock.
 
 The `ts` of a command is `t_decision`. Delivery is at least once, so every receiver drops repeats by `msg_id`. A reading is never rejected for being old: store-and-forward replays them after an outage. The hold time of the rule is measured between reading timestamps.
+
+## Fields per device kind
+
+A device sends only what it measures. A missing field means not measured: it is never `null`, and no receiver fills it with 0 or any other default.
+
+| Device kind | `source` | Fields sent |
+|---|---|---|
+| Virtual sensor | `virtual` | `soil_moisture, temp_c, humidity` |
+| N1, firmware role `field` | `esp32` | `soil_moisture, soil_moisture_30, soil_temp_c` |
+| N2, firmware role `climate` | `esp32` | `temp_c, humidity, pressure_hpa, lux, rain` |
+
+A failed sensor on N1 or N2 leaves its field out, and the rest of the reading is still sent. A reading with no measurement is invalid.
+
+The decision service runs the rule only on a reading with `soil_moisture`. The Isolation Forest uses the fields each device sends, see `services/decision/README.md`.
 
 ## Command, confirmation and result
 

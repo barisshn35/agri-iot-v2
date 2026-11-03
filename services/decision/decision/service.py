@@ -112,7 +112,7 @@ class DecisionService:
         with self._lock:
             self._expire_confirmations(self.clock())
             command = None
-            if device_id not in self.pending:
+            if device_id not in self.pending and "soil_moisture" in reading:
                 state = self.rule.state(device_id)
                 previous = (state.is_open, state.changed_at)
                 action = self.rule.evaluate(device_id, reading["soil_moisture"], reading["ts"])
@@ -224,7 +224,7 @@ class DecisionService:
                 log.exception("anomaly scoring failed")
 
     def _score(self, reading: dict[str, Any]) -> None:
-        result = self.detector.score(reading["device_id"], reading["soil_moisture"], reading["temp_c"], reading["humidity"])
+        result = self.detector.score(reading["device_id"], reading.get("soil_moisture"), reading.get("temp_c"), reading.get("humidity"))
         if result is None:
             self.metrics.messages.labels("anomaly", "no_model").inc()
             return

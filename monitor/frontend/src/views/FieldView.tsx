@@ -13,7 +13,7 @@ import { Button, EmptyState, ErrorState, Mono, Panel, Segmented, Skeleton, Statu
 
 interface Heartbeat { node: string; ts: number; wan_state: string; queue_len: number; stale: boolean; lost: boolean; uptime_s: number | null; buffer_len: number | null; wifi_rssi: number | null }
 interface Reading {
-  ts: number; arch: string; soil_moisture: number; temp_c: number; humidity: number;
+  ts: number; arch: string; soil_moisture: number | null; temp_c: number | null; humidity: number | null;
   soil_moisture_30: number | null; soil_temp_c: number | null; pressure_hpa: number | null; lux: number | null; rain: number | null;
 }
 interface FieldDevice { heartbeat: Heartbeat | null; reading: Reading | null; age_s: number | null; stale: boolean | null; valve: { action: string; ts: number; decision_ms: number } | null }
@@ -167,7 +167,7 @@ function N1Status({ device }: { device: FieldDevice }) {
   return (
     <Panel title={t("field.n1_status")} meta={<IndicativeNote />}>
       <dl className="grid gap-x-6 md:grid-cols-2">
-        <Row label={t("field.soil")} value={r ? fmtPct(locale, r.soil_moisture) : "–"} />
+        <Row label={t("field.soil")} value={r?.soil_moisture == null ? "–" : fmtPct(locale, r.soil_moisture)} />
         <Row label={t("field.soil30")} value={r?.soil_moisture_30 == null ? "–" : fmtPct(locale, r.soil_moisture_30)} />
         <Row label={t("field.soil_temp")} value={r?.soil_temp_c == null ? "–" : t("units.celsius", { value: fmtFixed(locale, r.soil_temp_c, 1) })} />
         <Row label={t("field.pump")} value={v ? actionLabel(t, v.action) : "–"} />
