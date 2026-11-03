@@ -14,7 +14,7 @@ FORWARD = INFRA / "access" / "forward-hub.sh"
 MONITORING = "10.20.0.10"
 HUB = "10.30.0.2"
 FIELD = "192.168.50.0/24"
-TUNNEL_PORTS = ["9100", "1883", "9108", "9110", "9111", "9112", "9234"]
+TUNNEL_PORTS = ["22", "9100", "1883", "9108", "9110", "9111", "9112", "9234"]
 
 
 def raw_inventory():
@@ -124,10 +124,11 @@ def test_ufw_field_ports_only_from_the_field_network():
 
 
 @needs_bash
-def test_ssh_only_from_the_uplink():
+def test_ssh_only_from_the_uplink_and_from_monitoring_on_the_tunnel():
     output = hub_dry()
     assert "ufw allow in on eth0 to any port 22 proto tcp" in output
-    assert len(re.findall(r"ufw allow .*port 22 ", output)) == 1
+    assert f"ufw allow in on wg0 from {MONITORING} to any port 22 proto tcp" in output
+    assert len(re.findall(r"ufw allow .*port 22 ", output)) == 2
     assert f"ufw delete allow from {FIELD} to any port 22 proto tcp" in output
 
 
@@ -190,10 +191,13 @@ def test_forward_only_from_monitoring_to_the_hub_on_the_listed_ports():
     assert "ufw default deny routed" in output
 
 
+ANSWER = "-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
 RETURN_ONLY = [
-    f"-A {chain} -i wg0 -s {HUB}/32 {rule}"
-    for chain in ("ufw-before-input", "ufw-before-forward")
-    for rule in ("-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", "-j DROP")
+    f"-A ufw-before-input -i wg0 -s {HUB}/32 {ANSWER}",
+    f"-A ufw-before-input -i wg0 -s {HUB}/32 -j DROP",
+    f"-A ufw-before-forward -i wg0 -s {HUB}/32 {ANSWER}",
+    f"-A ufw-before-forward -i wg0 -s {HUB}/32 -d {MONITORING}/32 -p udp --dport 123 -j ACCEPT",
+    f"-A ufw-before-forward -i wg0 -s {HUB}/32 -j DROP",
 ]
 BEFORE_RULES = "*filter\n:ufw-before-input - [0:0]\n:ufw-before-forward - [0:0]\n# End required lines\n-A ufw-before-forward -p icmp --icmp-type echo-request -j ACCEPT\nCOMMIT\n"
 
@@ -237,7 +241,13 @@ def test_return_rule_comes_before_the_drop_in_each_chain():
     for chain in ("ufw-before-input", "ufw-before-forward"):
         rules = [rule for rule in rule_lines(forward_dry()) if rule.startswith(f"-A {chain} ")]
         assert "ESTABLISHED,RELATED -j ACCEPT" in rules[0]
-        assert rules[1].endswith("-j DROP")
+        assert rules[-1].endswith("-j DROP")
+
+
+@needs_bash
+def test_ntp_to_monitoring_is_the_only_new_connection_from_the_hub():
+    accepted = [rule for rule in rule_lines(forward_dry()) if rule.endswith("-j ACCEPT") and "ESTABLISHED,RELATED" not in rule]
+    assert accepted == [f"-A ufw-before-forward -i wg0 -s {HUB}/32 -d {MONITORING}/32 -p udp --dport 123 -j ACCEPT"]
 
 
 @needs_bash
@@ -247,7 +257,14 @@ def test_dry_run_keeps_the_rule_when_access_runs_on_monitoring(tmp_path):
         raw["vms"] = [vm for vm in raw["vms"] if vm["name"] != "access"]
 
     output = forward_dry("--inventory", write_inventory(tmp_path, change))
-    assert rule_lines(output) == RETURN_ONLY
+    source = "10.30.0.1"
+    assert rule_lines(output) == [
+        f"-A ufw-before-input -i wg0 -s {HUB}/32 {ANSWER}",
+        f"-A ufw-before-input -i wg0 -s {HUB}/32 -d {source}/32 -p udp --dport 123 -j ACCEPT",
+        f"-A ufw-before-input -i wg0 -s {HUB}/32 -j DROP",
+        f"-A ufw-before-forward -i wg0 -s {HUB}/32 {ANSWER}",
+        f"-A ufw-before-forward -i wg0 -s {HUB}/32 -j DROP",
+    ]
     assert "ufw route allow" not in output
 
 
@@ -273,8 +290,10 @@ def test_refuses_a_rules_file_without_the_required_mark(tmp_path):
 
 
 @needs_bash
-def test_forward_never_opens_ssh_to_the_hub():
-    assert not re.search(r"port 22\b", forward_dry())
+def test_forward_opens_ssh_to_the_hub_only_from_monitoring():
+    found = re.findall(r"ufw route allow .*port 22 .*", forward_dry())
+    assert len(found) == 1
+    assert f"from {MONITORING} to {HUB} port 22 proto tcp" in found[0]
 
 
 def test_server_nat_keeps_the_monitoring_source():
@@ -334,3 +353,14 @@ def test_operator_steps_are_documented():
     assert "10.30.0.0/24 via 10.20.0.5" in text
     assert "gen-client-key.sh hub" in text
     assert "add-peer.sh hub" in text
+
+
+@needs_bash
+def test_chrony_server_takes_several_networks_and_an_upstream():
+    result = run_script(INFRA / "chrony" / "setup.sh", "server", "--allow", "192.168.50.0/24", "--allow", "10.30.0.2/32", "--upstream", f"server {MONITORING} iburst", "--dry-run")
+    assert result.returncode == 0, result.stderr
+    assert f"server {MONITORING} iburst" in result.stdout
+    assert "allow 192.168.50.0/24" in result.stdout and "allow 10.30.0.2/32" in result.stdout
+    assert "local stratum 10 orphan" in result.stdout
+    assert "pool ntp.ubuntu.com" not in result.stdout
+

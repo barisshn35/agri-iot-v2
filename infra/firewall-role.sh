@@ -86,7 +86,7 @@ hub_rules() {
   ufw_do allow in on "$UPLINK_IF" to any port 22 proto tcp comment "ssh from the uplink"
   ufw_do delete allow from "$HUB_FIELD_CIDR" to any port 22 proto tcp || true
   local port
-  for port in "$NODE_EXPORTER_PORT" $HUB_PUBLISHED_PORTS; do
+  for port in 22 "$NODE_EXPORTER_PORT" $HUB_PUBLISHED_PORTS; do
     ufw_do allow in on "$HUB_WG_IF" from "$HUB_MONITOR_SOURCE" to any port "$port" proto tcp comment "monitoring through the tunnel"
   done
   ufw_do default deny routed

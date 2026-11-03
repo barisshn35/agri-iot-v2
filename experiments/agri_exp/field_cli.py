@@ -10,17 +10,16 @@ from . import collect
 from .capture import BrokerCapture, NullCapture
 from .envconfig import EXPERIMENTS_DIR, EnvError
 from .field_env import DEFAULT_ENV_NAME, FieldEnv, load_field_env
-from .field_forward import ForwardError, HubForward
 from .field_matrix import is_field_matrix, load_field_matrix
-from .field_orchestrator import IDLE, FieldCommands, FieldExecutor, FieldOrchestrator
+from .field_orchestrator import IDLE, FieldCommands, FieldOrchestrator
 from .matrix import MatrixError, format_duration, summary_lines
 from .orchestrator import Clock, VirtualClock
-from .remote import DryRunExecutor
+from .remote import DryRunExecutor, SshExecutor
 from .state import OK, StateError, StateFile, pending_runs
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="run.py", description="Agri-IoT field orchestrator, runs on the operator machine")
+    parser = argparse.ArgumentParser(prog="run.py", description="Agri-IoT field orchestrator, runs on the Monitoring VM")
     parser.add_argument("matrix", help="matrices/field-f1.yml or matrices/field-f2.yml")
     parser.add_argument("--env", default=str(EXPERIMENTS_DIR / DEFAULT_ENV_NAME), help="environment file")
     parser.add_argument("--dry-run", action="store_true", help="print the plan, condition count, duration and commands, run nothing")
@@ -145,19 +144,11 @@ def main(
             out("cancelled")
             return 1
 
-    executor = executor_factory(env) if executor_factory else FieldExecutor(env)
+    executor = executor_factory(env) if executor_factory else SshExecutor(env)
     if env.panel_internal_url:
         problem = foreign_campaign(env, executor, plan_ids)
         if problem:
             out(f"refused: {problem}")
-            return 2
-    forward = None
-    if capture_factory is None:
-        forward = HubForward(env)
-        try:
-            forward.start()
-        except ForwardError as error:
-            out(f"refused: {error}")
             return 2
     capture = capture_factory(env) if capture_factory else BrokerCapture(env, log=out)
     collect.write_json(
@@ -174,11 +165,7 @@ def main(
     except (ValueError, AttributeError):
         pass
 
-    try:
-        report = orchestrator.run([condition.run_id for condition in todo])
-    finally:
-        if forward is not None:
-            forward.stop()
+    report = orchestrator.run([condition.run_id for condition in todo])
     totals: dict[str, int] = {}
     for status in report.statuses.values():
         totals[status] = totals.get(status, 0) + 1

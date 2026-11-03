@@ -142,7 +142,7 @@ Tests: nodewatch 29, field 103, broker 108, infra 381 passed and 4 skipped, moni
 
 Not run: real nftables, hostapd, dnsmasq, WireGuard, ufw or iptables, Docker, Mosquitto `per_listener_settings`, Linux.
 
-Choices to review: the field orchestrator runs on an operator machine, see Revision 1; it asks the panel's `broker-state` over SSH through the tunnel, and an answer without `hub` makes the run invalid. VPN `:1883` maps to container port 1884 with its own password and ACL files. F2 runs with TLS off, because the specification names no level. WAN and Wi-Fi counters run only in F1.
+Choices to review: the field orchestrator runs on Monitoring, see Revision 2; it asks the panel's `broker-state` over SSH through the tunnel, and an answer without `hub` makes the run invalid. VPN `:1883` maps to container port 1884 with its own password and ACL files. F2 runs with TLS off, because the specification names no level. WAN and Wi-Fi counters run only in F1.
 
 Known gaps: `wan_down` is the moment `fault.sh` announces it, so WAN `detection_s` is about 0 by construction. Hub `link_lost` exists only after a `.link_lost` stop, otherwise `detection_s` is empty. `wan_messages` is empty if the gateway restarted. `expected_readings` is an estimate: a lost power message can count as a lost reading, and N2 loss in a node fault includes the outage. Latency samples exist only per pump action, so an operator may have to wet or dry the probe during a run. `TargetDown` fires while the hub is off. The panel shows long phases of a field run as stale.
 
@@ -204,7 +204,7 @@ Next step: the owner reviews and merges the pull request. Before any campaign, r
 
 Done: `infra/access/forward-hub.sh` writes two rules for the hub VPN address to `/etc/ufw/before.rules`, in `ufw-before-forward` and `ufw-before-input`: `ESTABLISHED,RELATED` accepted, everything else dropped. They come ahead of the stock rules and of the rule that lets VPN clients into mgmt-net. `docs/testbed.md` has the threat model. The known gap is gone.
 
-Consequence: the field orchestrator ran on the hub and opened SSH and MQTT connections to Cloud and Monitoring through the tunnel, which this rule forbids. It now runs on an operator machine on the hub uplink network, which is also a WireGuard client. It reaches the hub over SSH and captures the hub broker through `ssh -L`. `hub_ssh_host` is a new required setting. The hub no longer holds an SSH key for Cloud or Monitoring, and the Cloud capture no longer crosses the hub tunnel, so `mgmt_bytes` holds only scrapes and panel traffic. The operator machine must stay connected for a campaign, and run windows and `rx_ts` now use its clock, so an offset above 0.5 s to the hub makes a run `incomplete`.
+Superseded by Revision 2, which moved the orchestrator to Monitoring. Consequence at the time: the field orchestrator ran on the hub and opened SSH and MQTT connections to Cloud and Monitoring through the tunnel, which this rule forbids. It now runs on an operator machine on the hub uplink network, which is also a WireGuard client. It reaches the hub over SSH and captures the hub broker through `ssh -L`. `hub_ssh_host` is a new required setting. The hub no longer holds an SSH key for Cloud or Monitoring, and the Cloud capture no longer crosses the hub tunnel, so `mgmt_bytes` holds only scrapes and panel traffic. The operator machine must stay connected for a campaign, and run windows and `rx_ts` now use its clock, so an offset above 0.5 s to the hub makes a run `incomplete`.
 
 Tests: infra 387 passed and 4 skipped, experiments 306 passed. Not run: real iptables, ufw, ssh forwarding, an operator machine.
 
@@ -249,3 +249,12 @@ A `latency` run takes 805 s: warm-up 60, measure 600, drain 15, cool-down 10, ov
 
 Done: `experiments/README.md` explains the 2 in 3 x 3 x 5 x 2, which is `interval_s {5, 1}`, and the energy family: it exists only in the old repository, as six ESP32 power runs, and was left out in M5, commit `027e39d` of 2026-11-03, because a virtual run has no ESP32 and node energy belongs to `field-f1`.
 
+### 2. Field orchestrator on Monitoring
+
+Hub time source before this change: `prepare-hub.sh` installed `infra/chrony/setup.sh server --allow 192.168.50.0/24` with the default upstream, `pool ntp.ubuntu.com iburst maxsources 4`, over the uplink, and `local stratum 10 orphan`. So the hub had a time source of its own, separate from Monitoring and Cloud.
+
+Done: the orchestrator runs on Monitoring and connects to the hub at 10.30.0.2 over SSH. The access VM forwards 22/tcp from Monitoring, and the hub allows it on `wg0` from Monitoring. The ban on new connections from the hub stays, with one exception: UDP 123 to Monitoring. The hub chrony now uses `server 10.20.0.10 iburst` and stays the server for the field network. The hub broker is captured on the monitor listener with the `monitor` user. The operator machine, `field_forward.py`, `hub_ssh_host`, `hub_forward_port` and the operator clock check are gone.
+
+Check before a campaign: a hub capture and SSH sessions now cross the tunnel, so they count in `mgmt_bytes` and use the uplink. They stay out of data leaving the field, which is only Cloud:8883. If the tunnel is down, the hub loses its upstream time and serves the nodes from `local stratum 10 orphan`, and hub commands fail, so the run is `failed`. If the access VM is on Monitoring, chrony on Monitoring needs `--allow 10.30.0.2/32`, in `docs/field-system.md`.
+
+Tests: infra 389 passed and 4 skipped, field 104, experiments 305. Not run: real iptables, ufw, chrony, ssh through a real tunnel.

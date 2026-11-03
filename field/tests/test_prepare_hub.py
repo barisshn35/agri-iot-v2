@@ -191,3 +191,13 @@ def test_readme_states_the_access_point_choice():
 def test_field_addresses_match_the_firmware():
     text = (REPO / "firmware" / "lib" / "agri_core" / "src" / "node_config.h").read_text(encoding="utf-8")
     assert "raw/agri" in text
+
+
+@needs_bash
+def test_hub_time_comes_from_monitoring_and_serves_the_field_network(lab):
+    result = lab.run("prepare-hub.sh", *ARGS, "--dry-run")
+    assert result.rc == 0, result.err
+    assert "server 10.20.0.10 iburst" in result.out
+    assert "allow 192.168.50.0/24" in result.out
+    assert "local stratum 10 orphan" in result.out
+    assert "pool ntp.ubuntu.com" not in result.out

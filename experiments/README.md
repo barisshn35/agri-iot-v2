@@ -447,7 +447,7 @@ python run.py matrices/field-f1.yml
 python run.py matrices/field-f2.yml --only f2-fog-tls0-node-o120-k00
 ```
 
-It runs **on an operator machine**, from a checkout, with `cp env-field.example.yml env-field.yml`. That machine sits on the uplink network of the hub and is also a WireGuard client. It reaches the hub over SSH at `hub_ssh_host`, because SSH to the hub is open only from its uplink, and Cloud and Monitoring through its own tunnel. It cannot run on the hub: `infra/access/forward-hub.sh` lets the hub only answer connections, so the hub cannot open one to Cloud or Monitoring. It cannot run on Monitoring either, because the access VM forwards no SSH to the hub. The hub broker is captured through `ssh -L 127.0.0.1:<hub_forward_port>:127.0.0.1:1883`, which `field_cli` opens before a campaign and closes after it. If that forward ends during a campaign, the capture of the hub fails and the run is `incomplete`. The operator machine must be on NTP: run windows and `rx_ts` use its clock, the offset to the hub is recorded as `operator_clock_offset_s`, and above 0.5 s the run is `incomplete`.
+It runs **on the Monitoring VM**, from a checkout, with `cp env-field.example.yml env-field.yml`. Monitoring reaches the hub over SSH at its VPN address `field_hub.vpn_ip`, through the tunnel; Monitoring opens the connection, and the access VM forwards 22/tcp for it. Hub commands run over SSH, Cloud commands over mgmt-net, and Monitoring commands such as the state file run locally. The hub cannot open a connection back, except UDP 123 to Monitoring, so nothing here depends on one. The hub broker is captured at `10.30.0.2:1883`, the monitor listener, with the read-only `monitor` user and client id `orchestrator-hub`. The capture and SSH cross the tunnel, so they count in `mgmt_bytes` and never as data leaving the field.
 
 | Key of `env-field.yml` | Default | Meaning |
 |---|---|---|
@@ -456,7 +456,7 @@ It runs **on an operator machine**, from a checkout, with `cp env-field.example.
 | `paths.repo_dir` | `~/agri-iot-v2` | Checkout on Cloud |
 | `paths.monitoring_state_dir` | `~/agri-iot-v2/experiments/state` | Where the panel reads `current.json` |
 | `brokers.hub` | `orchestrator` | 127.0.0.1:1883 |
-| `brokers.cloud` | `orchestrator` | 10.20.0.11:8883 with TLS, through the tunnel of the operator machine, so the capture crosses neither the WAN of the hub nor its tunnel |
+| `brokers.cloud` | `orchestrator` | 10.20.0.11:8883 with TLS, from Monitoring over mgmt-net, so the capture crosses neither the WAN of the hub nor its tunnel |
 | `ssh`, `inventory`, `data_dir` | As above | |
 
 | Matrix | Runs | Conditions | Estimated |
@@ -482,7 +482,7 @@ Status: `invalid` when the firmware reports another mode or TLS, the panel holds
 
 ### Field run data layout
 
-The format is the one in `analysis/README.md`, section "Field input format". All paths are below `<data_dir>`, on the operator machine. Copy them to the analysis machine after a campaign.
+The format is the one in `analysis/README.md`, section "Field input format". All paths are below `<data_dir>`, on Monitoring, where the panel reads them too.
 
 ```
 field-f1/  campaign.json state.json index.csv _attempts/

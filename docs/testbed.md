@@ -47,16 +47,21 @@ netem is applied on both router exits, so RTT is about twice the one-way delay. 
 
 ## Threat model: the field hub on the VPN
 
-The hub stands in a field and joins the WireGuard of the access VM, so it is treated as the VPN peer most likely to be taken over. Its broker and exporters must be readable from Monitoring, and it must not become a way into mgmt-net.
+The hub stands in a field and joins the WireGuard of the access VM, so it is treated as the VPN peer most likely to be taken over. Monitoring must be able to read its broker and exporters and to drive it during a field campaign, and the hub must not become a way into mgmt-net.
 
 | Threat | Control | Where |
 |---|---|---|
-| Hub opens connections into mgmt-net | On the access VM, traffic from the hub VPN address passes only with conntrack `ESTABLISHED,RELATED`, everything else is dropped. The rules come ahead of the rule that lets VPN clients into mgmt-net | `infra/access/forward-hub.sh`, `ufw-before-forward` |
-| Hub opens connections to the access VM | The same pair of rules on traffic to the host itself | `ufw-before-input` |
+| Hub opens connections into mgmt-net | On the access VM, traffic from the hub VPN address passes only with conntrack `ESTABLISHED,RELATED`, everything else is dropped. The rules come ahead of the rule that lets VPN clients into mgmt-net. The one exception is UDP 123 to Monitoring, for chrony | `infra/access/forward-hub.sh`, `ufw-before-forward` |
+| Hub opens connections to the access VM | The same rules on traffic to the host itself, without the exception | `ufw-before-input` |
 | Hub reaches other VPN clients | `deny routed`, no rule from `wg0` to `wg0` | `infra/access/forward-hub.sh` |
-| Other hosts reach the hub through the tunnel | Only Monitoring, only 1883, 9100 and the exporter ports. Checked again on the hub by ufw and DOCKER-USER | `infra/access/forward-hub.sh`, `infra/firewall-role.sh hub` |
+| Other hosts reach the hub through the tunnel | Only Monitoring, only 22, 1883, 9100 and the exporter ports. Checked again on the hub by ufw and DOCKER-USER | `infra/access/forward-hub.sh`, `infra/firewall-role.sh hub` |
 | Panel writes to the field | The hub listener for the tunnel has its own password and ACL files, with only the read-only `monitor` user | `broker/hub/mosquitto.conf` |
-| Stolen orchestrator key on the hub | The hub holds no SSH key for Cloud or Monitoring, because the orchestrator runs on an operator machine | `experiments/README.md`, section "Field target" |
+| Stolen SSH key on the hub | The hub holds no SSH key for Cloud or Monitoring. The orchestrator key stays on Monitoring, and every SSH session to the hub starts there | `docs/field-system.md` |
+| False time from the hub to Monitoring | The hub is a client of Monitoring and Monitoring takes nothing from it | `field/prepare-hub.sh` |
 
-What remains: the hub reaches Cloud at the public NSX address on 8883, protected by TLS, user and password, ACL and connection limit. A taken-over hub can read and publish what its `hub` role allows. These rules were tested only with `--dry-run` and fake tools, not on a real iptables.
+What remains:
 
+- A taken-over hub can send UDP to port 123 of Monitoring, which is a chrony exposure limited to that port.
+- A taken-over Monitoring VM controls the hub through SSH and `sudo -n` for the listed field scripts. Monitoring already manages every other VM, so this adds no new kind of risk, but it does bring the field system into its reach.
+- The hub reaches Cloud at the public NSX address on 8883, protected by TLS, user and password, ACL and connection limit. A taken-over hub can read and publish what its `hub` role allows.
+- These rules were tested only with `--dry-run` and fake tools, not on a real iptables.

@@ -142,7 +142,7 @@ Monitoring 10.20.0.10 -> static route 10.30.0.0/24 via 10.20.0.5 -> access VM, u
 |---|---|---|
 | Hub client | `AllowedIPs` only 10.30.0.0/24 and 10.20.0.0/24, keepalive on, default route not in the tunnel. The hub MQTT uplink uses the public NSX address, outside the tunnel | `infra/access/hub.conf.example` |
 | Monitoring | Persistent route 10.30.0.0/24 via 10.20.0.5 | `infra/netplan/templates/_mgmt.tmpl`, from `add_routes` in the inventory code |
-| Access VM | Forwards from Monitoring to the hub VPN address only: 1883, 9100, 9108, 9110, 9111, 9112, 9234. Everything else stays `deny routed`, including other VPN clients and SSH. From the hub address only `ESTABLISHED,RELATED` passes, so the hub can answer Monitoring but can open no connection into mgmt-net or to the access VM | `infra/access/forward-hub.sh` |
+| Access VM | Forwards from Monitoring to the hub VPN address only: 22, 1883, 9100, 9108, 9110, 9111, 9112, 9234. Everything else stays `deny routed`, including other VPN clients. From the hub address only `ESTABLISHED,RELATED` passes, plus UDP 123 to Monitoring for chrony, so the hub can open no other connection into mgmt-net or to the access VM | `infra/access/forward-hub.sh` |
 | Source address | `setup-access.sh` masquerades only `-s 10.30.0.0/24 -o <mgmt>`. Monitoring to hub leaves through `wg0`, so no rule rewrites it, and replies follow conntrack. `forward-hub.sh` refuses to run when a NAT rule leaves through `wg0` | `infra/access/wg0.conf.example` |
 | Hub ufw | Those ports only from the Monitoring address on `wg0` | `infra/firewall-role.sh hub` |
 | Hub Docker | Published ports bypass ufw. DOCKER-USER drops the VPN-address ports unless they come in on `wg0` from Monitoring, and 1883, 8883 on the field address unless they come from the field network. Rules match the address before DNAT, because 1883 exists on both | `infra/firewall-role.sh hub` |
@@ -155,15 +155,15 @@ The hub is off most of the time, so `TargetDown` fires for its `node`, `mosquitt
 
 ### Non-interference in field runs
 
-The field orchestrator runs on an operator machine on the hub uplink network, which is also a WireGuard client. The hub may only answer connections, so it cannot write to Monitoring itself. The panel reads `current.json` on Monitoring, so a state file on the hub would leave the panel connected.
+The field orchestrator runs on Monitoring and reaches the hub over SSH through the tunnel. The panel reads `current.json` on the same VM, so the state file works as in the virtual campaign.
 
 | Step | How |
 |---|---|
-| Closing | The orchestrator writes `current.json` to `paths.monitoring_state_dir` on Monitoring over SSH through its own tunnel, atomically, at every phase change. It arrives with the source address of the access VM, which the firewall allows. |
-| Check | Before warm-up ends it runs `curl` on Monitoring against `127.0.0.1:8081/api/internal/broker-state`, since that listener is reachable only on Monitoring. `hub` must be in the answer and false. Any open connection, an unreachable panel or an answer without `hub` makes the run `invalid`. An empty `panel_internal_url` records `skipped` |
+| Closing | The orchestrator writes `current.json` to `paths.monitoring_state_dir` on Monitoring, atomically, at every phase change |
+| Check | Before warm-up ends it runs `curl` against `127.0.0.1:8081/api/internal/broker-state`. `hub` must be in the answer and false. Any open connection, an unreachable panel or an answer without `hub` makes the run `invalid`. An empty `panel_internal_url` records `skipped` |
 | No live file | `live.json` is not written, and `updated_at` changes only at a phase change, so a long phase shows as stale on the live page. Stale keeps the connections closed |
 | Other campaign | A field campaign refuses to start when `current.json` shows a run that is not in its plan, because the two would overwrite the state file |
 
-If the tunnel is down when a run starts, the state write fails with a warning and the check then finds the panel unreachable, so the run is `invalid`.
+If the tunnel is down when a run starts, the commands on the hub fail, so the run is `failed`.
 
 The rule covers F2 as well as F1: the panel closes on any phase that is not `idle`.

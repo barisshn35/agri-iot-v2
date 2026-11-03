@@ -12,9 +12,9 @@ Ubuntu 24.04 amd64 laptop running the same images as Fog (`infra/compose/hub`).
 | Field network | 192.168.50.0/24: hub .1, N1 .10, N2 .11 as fixed leases |
 | Internet from field | None, no NAT |
 | Uplink | Ethernet or USB tethering |
-| Time | chrony server, `allow 192.168.50.0/24` |
+| Time | chrony client of Monitoring over the tunnel, and server for the nodes, `allow 192.168.50.0/24`. `local stratum 10 orphan` keeps serving the nodes when the tunnel is down |
 | Broker | `192.168.50.1:1883` user and password, `192.168.50.1:8883` TLS, `10.30.0.2:1883` monitor listener |
-| Firewall | 1883, 8883, 123 only from the field network; SSH only from the uplink; monitoring ports only from Monitoring on `wg0` |
+| Firewall | 1883, 8883, 123 only from the field network; SSH from the uplink, and from Monitoring on `wg0`; monitoring ports only from Monitoring on `wg0` |
 | Power | Sleep and lid-close actions disabled |
 
 Only the hub connects to the cloud (NSX DNAT 8883, TLS).
@@ -42,7 +42,7 @@ Nodes connect only to the hub broker in every mode.
 | `field-f1.yml` | architecture {edge, fog, cloud} × TLS {off, on}, 3 × 15 min | 18 | N1 energy, latency, Wi-Fi and WAN bytes, data leaving the field |
 | `field-f2.yml` | fault {wan, hub, node N2} × architecture, fault 2 min (wan also 10 min), 3 repetitions | 36 | decisions during the fault, pump state, data loss, detection and recovery time |
 
-The orchestrator field target runs on an operator machine on the hub uplink network, which is also a WireGuard client. `experiments/README.md`, section "Field target", has the commands and the data layout.
+The orchestrator field target runs on the Monitoring VM and reaches the hub over SSH through the WireGuard tunnel. `experiments/README.md`, section "Field target", has the commands and the data layout.
 
 "Data leaving the field" is only traffic between the hub and Cloud:8883, `wan_tx_bytes` in `traffic.csv`. Tunnel traffic is a separate column, `mgmt_bytes`.
 
@@ -80,7 +80,7 @@ sudo infra/access/forward-hub.sh --mgmt-if ens192
 sudo ufw status numbered
 ```
 
-Seven `route allow` rules must appear, all from 10.20.0.10 to 10.30.0.2, and `sudo iptables -S ufw-before-forward | head -3` must show the two rules for 10.30.0.2: `ESTABLISHED,RELATED` accepted, everything else dropped. The script writes them once to `/etc/ufw/before.rules`, ahead of the stock rules. The same pair is in `ufw-before-input`, so the hub can open no connection to the access VM itself. With `access_host: monitoring` the script writes only these rules, the hub filters on 10.30.0.1 instead, and no static route is rendered.
+Eight `route allow` rules must appear, all from 10.20.0.10 to 10.30.0.2: 22, 9100, 1883, 9108, 9110, 9111, 9112, 9234. `sudo iptables -S ufw-before-forward | head -4` must show the rules for 10.30.0.2: `ESTABLISHED,RELATED` accepted, UDP 123 to 10.20.0.10 accepted, everything else dropped. The script writes them once to `/etc/ufw/before.rules`, ahead of the stock rules. `ufw-before-input` holds the same rules without the UDP 123 exception, so the hub can open no connection to the access VM itself. With `access_host: monitoring` the script writes only these rules, with the exception on the input chain for 10.30.0.1. The hub filters on 10.30.0.1 and no static route is rendered. In that case add `--allow 10.30.0.2/32` to `infra/chrony/setup.sh server` on Monitoring, because the hub then arrives with its VPN address and not through NAT.
 
 ### Monitoring static route
 
@@ -106,7 +106,8 @@ Fill the passwords and `UPSTREAM_MQTT_HOST` with the public NSX address, not 10.
 ### Before a campaign
 
 - Reflash both nodes for the first run. The orchestrator asks again whenever mode or TLS changes, because `MODE` and `MQTT_TLS` are build flags.
-- Prepare the operator machine: a WireGuard client on the hub uplink network, on NTP, with `hub_ssh_host` in `env-field.yml`. Create the orchestrator SSH key there and install it on the hub, Cloud and Monitoring. Do not put this key on the hub.
+- On Monitoring: create the orchestrator SSH key, install it on the hub with `prepare-hub.sh --ssh-pubkey-file` and on Cloud. Keep the password of the hub `monitor` user in `~/.agri-exp/hub-monitor.pass`. The hub holds no SSH key for Cloud or Monitoring.
+- Check the time: `chronyc sources` on the hub must show 10.20.0.10, which needs the tunnel up first.
 - Allow `sudo -n` for `field/fault.sh`, `field/wan-counter.sh` and `pkill` for that user on the hub.
 
 ## Limits

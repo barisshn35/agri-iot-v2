@@ -29,9 +29,11 @@ eval "$VALUES"
 
 return_only_block() {
   printf '%s\n' "$BEGIN_MARK"
-  local chain
+  local chain ntp_chain=ufw-before-forward
+  [ "$ACCESS_ON_MONITORING" = 1 ] && ntp_chain=ufw-before-input
   for chain in ufw-before-input ufw-before-forward; do
     printf '%s\n' "-A $chain -i $WG_IF -s $HUB_VPN_IP/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+    [ "$chain" = "$ntp_chain" ] && printf '%s\n' "-A $chain -i $WG_IF -s $HUB_VPN_IP/32 -d $HUB_MONITOR_SOURCE/32 -p udp --dport 123 -j ACCEPT"
     printf '%s\n' "-A $chain -i $WG_IF -s $HUB_VPN_IP/32 -j DROP"
   done
   printf '%s\n' "$END_MARK"
@@ -40,7 +42,7 @@ return_only_block() {
 write_return_only_block() {
   local block current work
   block="$(return_only_block)"
-  echo "hub $HUB_VPN_IP may only answer: no new connection from it into this host or mgmt-net"
+  echo "hub $HUB_VPN_IP may only answer: no new connection from it into this host or mgmt-net, except UDP 123 to $HUB_MONITOR_SOURCE"
   if [ "$DRY_RUN" -eq 1 ]; then
     printf '%s\n' "$block" | sed 's/^/    /'
     return 0
@@ -100,7 +102,7 @@ write_return_only_block
 echo "forward $MONITORING_IP -> $HUB_VPN_IP through $WG_IF, source address kept"
 run ufw default deny routed
 PORTS=" "
-for port in "$NODE_EXPORTER_PORT" $HUB_PUBLISHED_PORTS; do
+for port in 22 "$NODE_EXPORTER_PORT" $HUB_PUBLISHED_PORTS; do
   case "$PORTS" in
     *" $port "*) continue ;;
   esac

@@ -16,14 +16,12 @@ from agri_common.testing import FakeBroker
 from agri_exp import cli, field_cli, prom
 from agri_exp.capture import BrokerCapture
 from agri_exp.field_collect import ACTUATOR_COLUMNS, EDGE_SUMMARY_S, EVENT_COLUMNS, FAULT_COLUMNS, FIELD_TOPICS, POWER_COLUMNS, READING_COLUMNS, READING_INTERVAL_S, TRAFFIC_COLUMNS, WAN_COUNTER_COLUMNS, expected_readings, fault_events, id_parts, parse_fault_stdout, read_field_messages
-from agri_exp.envconfig import EnvError
 from agri_exp.field_env import HUB, build_field_env
-from agri_exp.field_forward import ForwardError, HubForward
 from agri_exp.field_matrix import build_field_matrix, is_field_matrix, load_field_matrix
-from agri_exp.field_orchestrator import FIELD_PHASES, FieldExecutor, FieldOrchestrator
+from agri_exp.field_orchestrator import FIELD_PHASES, FieldOrchestrator
 from agri_exp.matrix import RE_RUN_ID, MatrixError
 from agri_exp.orchestrator import CampaignAbort, Clock
-from agri_exp.remote import CommandError, Result
+from agri_exp.remote import CommandError, Result, SshExecutor
 from conftest import CHRONY_OK, REPO
 
 EXPERIMENTS = Path(__file__).resolve().parents[1]
@@ -37,9 +35,8 @@ def env_data(tmp_path, **changes):
     data = {
         "inventory": str(REPO / "infra" / "inventory.yml"),
         "wifi_if": "wlan0",
-        "hub_ssh_host": "192.0.2.10",
         "panel_internal_url": "http://127.0.0.1:8081/api/internal/broker-state",
-        "brokers": {"hub": {"user": "orchestrator"}, "cloud": {"user": "orchestrator"}},
+        "brokers": {"hub": {"user": "monitor"}, "cloud": {"user": "orchestrator"}},
     }
     data.update(changes)
     return data
@@ -101,7 +98,6 @@ class Bed:
         self.clock = FieldClock(self)
         self.log = []
         self.states = []
-        self.hub_clock_offset_s = 0.0
         self.panel = [CLEAR]
         self.arch = None
         self.flashed_arch = None
@@ -126,8 +122,8 @@ class Bed:
         if not self.up or self.fault_active == "hub":
             return
         now = round(self.clock.now(), 3)
-        upward = self.brokers["10.20.0.11"] if self.on_cloud() else self.brokers["127.0.0.1"]
-        hub = self.brokers["127.0.0.1"]
+        upward = self.brokers["10.20.0.11"] if self.on_cloud() else self.brokers["10.30.0.2"]
+        hub = self.brokers["10.30.0.2"]
         arch = self.flashed_arch
         self.seq += 1
         reading_id = f"n1.7.{int(now)}.{self.seq}"
@@ -182,8 +178,6 @@ class Bed:
             return Result(0, f"{self.wifi}\n{self.wifi * 2}\n")
         if argv[0] == "chronyc":
             return Result(0, CHRONY_OK)
-        if argv[0] == "date":
-            return Result(0, f"{self.clock.now() + self.hub_clock_offset_s:.3f}\n")
         if argv[0] == "git":
             return Result(0, "0123456789012345678901234567890123456789 2026-11-01T00:00:00+00:00\n")
         if argv[0] == "docker":
@@ -323,22 +317,35 @@ def test_env_needs_the_wifi_interface(tmp_path):
         build_field_env(env_data(tmp_path, wifi_if=""), EXPERIMENTS)
 
 
+def test_hub_capture_uses_the_monitor_listener_on_the_tunnel(rig):
+    broker = rig.env.brokers["hub"]
+    assert (broker.host, broker.port, broker.user) == ("10.30.0.2", 1883, "monitor")
+    assert broker.settings().client_id == "orchestrator-hub"
+
+
 def test_cloud_capture_uses_the_mgmt_address_not_the_public_one(rig):
     assert rig.env.brokers["cloud"].host == "10.20.0.11"
     assert rig.env.brokers["cloud"].tls is True
-    assert rig.env.brokers["hub"].host == "127.0.0.1"
-    assert rig.env.brokers["hub"].settings().client_id == "orchestrator-hub"
 
 
-def test_executor_reaches_the_hub_over_its_uplink_and_the_rest_over_the_vpn(rig):
-    executor = FieldExecutor(rig.env)
+def test_monitoring_runs_its_own_commands_and_reaches_the_hub_through_the_tunnel(rig):
+    executor = SshExecutor(rig.env)
     from agri_exp.remote import RemoteCmd
 
     hub = executor.argv(RemoteCmd(HUB, ("ls",), "x"))
-    assert hub[0] == "ssh" and any("192.0.2.10" in part for part in hub)
+    assert hub[0] == "ssh" and any("10.30.0.2" in part for part in hub)
     remote = executor.argv(RemoteCmd("cloud", ("ls",), "x"))
     assert remote[0] == "ssh" and any("10.20.0.11" in part for part in remote)
-    assert any("10.20.0.10" in part for part in executor.argv(RemoteCmd("monitoring", ("ls",), "x")))
+    assert executor.argv(RemoteCmd("monitoring", ("ls",), "x"))[:2] == ["sh", "-c"]
+
+
+def test_dry_run_prints_hub_commands_over_the_tunnel(capsys):
+    lines = []
+    code = field_cli.main([str(MATRICES / "field-f1.yml"), "--dry-run", "--env", str(EXPERIMENTS / "env-field.example.yml")], out=lines.append)
+    assert code == 0
+    text = "\n".join(lines)
+    assert "[hub 10.30.0.2]" in text
+    assert "ssh -L" not in text and "127.0.0.1:1883" not in text
 
 
 def test_phases_are_in_order(rig):
@@ -398,7 +405,7 @@ def test_fog_results_come_from_the_results_topic(rig):
 def test_edge_results_are_joined_on_msg_id_without_a_results_topic(rig):
     status, run_dir, meta = rig.run_single(matrix_of(arch=["edge"]))
     assert status == "ok", meta
-    assert not [m for m in rig.brokers["127.0.0.1"].log if m.topic.startswith("agri/results/")]
+    assert not [m for m in rig.brokers["10.30.0.2"].log if m.topic.startswith("agri/results/")]
     results = rows(run_dir / "results.csv")
     assert results
     readings = {row["msg_id"]: row for row in rows(run_dir / "readings.csv")}
@@ -750,7 +757,7 @@ def test_meta_has_what_the_panel_reads(rig):
 
 def test_status_messages_stay_valid_for_the_schema(rig):
     rig.run_single(matrix_of(fault=["node"], fault_s=[30]))
-    for message in rig.brokers["127.0.0.1"].messages("agri/status/+"):
+    for message in rig.brokers["10.30.0.2"].messages("agri/status/+"):
         schema.parse("status", message.payload)
 
 
@@ -1035,68 +1042,7 @@ def test_virtual_placement_table_is_untouched_by_field_rows():
     assert not [key for key in load_placement(PLACEMENT_TABLE) if key[1] == "hub"]
 
 
-class FakeForwardProcess:
-    def __init__(self, exit_code=None):
-        self.returncode = exit_code
-        self.terminated = False
+def test_monitor_role_on_the_hub_reads_every_captured_topic():
+    allowed = (REPO / "broker" / "roles" / "hub" / "monitor.acl").read_text(encoding="utf-8").splitlines()
+    assert {f"topic read {topic}" for topic in FIELD_TOPICS} <= {line.strip() for line in allowed}
 
-    def poll(self):
-        return self.returncode
-
-    def terminate(self):
-        self.terminated = True
-
-    def wait(self, timeout):
-        return 0
-
-    def kill(self):
-        self.terminated = True
-
-
-def test_hub_forward_binds_the_local_port_to_the_hub_broker(rig):
-    argv = HubForward(rig.env).argv()
-    assert argv[0] == "ssh" and argv[-1].endswith("@192.0.2.10")
-    assert "--" not in argv
-    assert argv[argv.index("-L") + 1] == "127.0.0.1:18830:127.0.0.1:1883"
-    assert "-N" in argv and "ExitOnForwardFailure=yes" in argv
-
-
-def test_hub_capture_uses_the_forwarded_port(rig):
-    broker = rig.env.brokers["hub"]
-    assert (broker.host, broker.port) == ("127.0.0.1", 18830)
-
-
-def test_hub_forward_waits_for_the_port_and_stops(rig):
-    answers = iter([False, False, True])
-    process = FakeForwardProcess()
-    forward = HubForward(rig.env, spawn=lambda argv: process, is_open=lambda host, port: next(answers), sleep=lambda s: None)
-    forward.start()
-    forward.stop()
-    assert process.terminated
-
-
-def test_hub_forward_refuses_a_port_in_use(rig):
-    forward = HubForward(rig.env, spawn=lambda argv: pytest.fail("must not start"), is_open=lambda host, port: True)
-    with pytest.raises(ForwardError, match="already in use"):
-        forward.start()
-
-
-def test_hub_forward_reports_a_failed_ssh(rig):
-    forward = HubForward(rig.env, spawn=lambda argv: FakeForwardProcess(255), is_open=lambda host, port: False, sleep=lambda s: None)
-    with pytest.raises(ForwardError, match="exit 255"):
-        forward.start()
-
-
-def test_environment_needs_the_hub_uplink_address(tmp_path):
-    data = env_data(tmp_path)
-    del data["hub_ssh_host"]
-    with pytest.raises(EnvError, match="hub_ssh_host"):
-        build_field_env(data, tmp_path)
-
-
-def test_a_far_operator_clock_makes_the_run_incomplete(rig):
-    rig.bed.hub_clock_offset_s = 5.0
-    status, _, meta = rig.run_single(matrix_of(fault=["wan"], fault_s=[60]))
-    assert status == "incomplete"
-    assert any(gap["kind"] == "operator_clock" for gap in meta["gaps"])
-    assert meta["operator_clock_offset_s"] > 0.5

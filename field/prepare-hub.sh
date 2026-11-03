@@ -185,11 +185,11 @@ if install_if_changed "$WORK/dnsmasq.conf" /etc/dnsmasq.d/agri-field.conf 0644; 
 fi
 run systemctl enable dnsmasq
 
-step "8/10 chrony server for the field network"
+step "8/10 chrony: client of Monitoring, server for the field network"
 if [ "$SKIP_BASE" -eq 1 ]; then
   info "skipped"
 else
-  CHRONY_ARGS=(server --allow "$HUB_FIELD_CIDR")
+  CHRONY_ARGS=(server --allow "$HUB_FIELD_CIDR" --upstream "server $HUB_MONITOR_SOURCE iburst")
   [ "$DRY_RUN" -eq 0 ] || CHRONY_ARGS+=(--dry-run)
   bash "$INFRA_DIR/chrony/setup.sh" "${CHRONY_ARGS[@]}" | sed 's/^/    /'
 fi

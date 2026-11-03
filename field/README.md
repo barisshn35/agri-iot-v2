@@ -40,7 +40,7 @@ sudo field/prepare-hub.sh --wifi-if wlp2s0 --uplink-if enp3s0 --psk-file /root/a
 | 4, 5 | NetworkManager leaves the Wi-Fi interface alone, 192.168.50.1/24 by systemd-networkd |
 | 6 | `agri-field`, WPA2, 2.4 GHz, channel 6 unless given, country TR. File mode 0600 |
 | 7 | DHCP on Wi-Fi only, fixed leases when the MAC is given. The firmware prints the MAC on the serial port, so the first run can omit them |
-| 8 | `infra/chrony/setup.sh server --allow 192.168.50.0/24`. Its `local stratum 10 orphan` keeps serving nodes when the WAN is down |
+| 8 | `infra/chrony/setup.sh server --allow 192.168.50.0/24 --upstream "server 10.20.0.10 iburst"`. The hub takes its time from Monitoring through the tunnel and serves the nodes. Its `local stratum 10 orphan` keeps serving them when the tunnel is down |
 | 9 | `infra/firewall-role.sh hub`, then `ufw --force enable` |
 | 10 | Docker drop-in; `wg-quick@wg0` if `/etc/wireguard/wg0.conf` exists, otherwise it names the manual step |
 

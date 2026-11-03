@@ -14,11 +14,8 @@ from .envconfig import CLOUD_BROKER_PORT, EXPERIMENTS_DIR, Broker, EnvError, _br
 HUB = "hub"
 CLOUD = "cloud"
 MONITORING = "monitoring"
-HUB_BROKER_HOST = "127.0.0.1"
-DEFAULT_HUB_FORWARD_PORT = 18830
-HUB_BROKER_PORT = 1883
 DEFAULT_ENV_NAME = "env-field.yml"
-TOP_KEYS = {"inventory", "data_dir", "wifi_if", "hub_ssh_host", "hub_forward_port", "panel_internal_url", "ssh", "paths", "brokers"}
+TOP_KEYS = {"inventory", "data_dir", "wifi_if", "panel_internal_url", "ssh", "paths", "brokers"}
 SSH_KEYS = {"user", "identity_file", "connect_timeout_s", "options"}
 PATH_KEYS = {"repo_dir", "hub_repo_dir", "monitoring_state_dir"}
 RE_IFACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
@@ -38,8 +35,6 @@ class FieldEnv:
     wifi_if: str
     panel_internal_url: str
     hub_repo_dir: str
-    hub_ssh_host: str
-    hub_forward_port: int
 
     def host_of(self, vm: str) -> str:
         if vm not in self.hosts:
@@ -70,15 +65,15 @@ def build_field_env(data: Any, base_dir: Path = EXPERIMENTS_DIR) -> FieldEnv:
         inventory = inventory_module.load(str(inventory_path))
         cloud = inventory.one(CLOUD)
         monitoring = inventory.one(MONITORING)
+        hub_values = inventory_module.export_values(inventory)
     except (inventory_module.InventoryError, OSError, KeyError, ValueError) as error:
         raise EnvError(f"inventory {inventory_path}: {error}") from error
+    hub_vpn_ip = hub_values.get("HUB_VPN_IP", "")
+    if not hub_vpn_ip:
+        raise EnvError("field_hub.vpn_ip is empty in the inventory, Monitoring reaches the hub through the tunnel")
     wifi_if = str(data.get("wifi_if") or "")
     if not RE_IFACE.fullmatch(wifi_if):
         raise EnvError("wifi_if is required, the Wi-Fi interface of the hub")
-    hub_ssh_host = str(data.get("hub_ssh_host") or "")
-    if not hub_ssh_host:
-        raise EnvError("hub_ssh_host is required, the uplink address of the hub")
-    hub_forward_port = int(data.get("hub_forward_port", DEFAULT_HUB_FORWARD_PORT))
     hub_broker = _broker_section(brokers_raw, HUB)
     cloud_broker = _broker_section(brokers_raw, CLOUD)
     return FieldEnv(
@@ -86,11 +81,11 @@ def build_field_env(data: Any, base_dir: Path = EXPERIMENTS_DIR) -> FieldEnv:
         identity_file=str(ssh.get("identity_file") or ""),
         connect_timeout_s=int(ssh.get("connect_timeout_s", 10)),
         ssh_options=tuple(str(option) for option in ssh.get("options") or []),
-        hosts={HUB: hub_ssh_host, CLOUD: cloud.mgmt_ip, MONITORING: monitoring.mgmt_ip},
+        hosts={HUB: hub_vpn_ip, CLOUD: cloud.mgmt_ip, MONITORING: monitoring.mgmt_ip},
         repo_dir=str(paths.get("repo_dir", "~/agri-iot-v2")),
         monitoring_state_dir=str(paths.get("monitoring_state_dir", "~/agri-iot-v2/experiments/state")),
         brokers={
-            HUB: Broker(HUB, HUB_BROKER_HOST, hub_forward_port, False, str(hub_broker.get("user", "orchestrator")), str(hub_broker.get("password_file") or ""), ""),
+            HUB: Broker(HUB, hub_vpn_ip, int(hub_values["HUB_MONITOR_PORT"]), False, str(hub_broker.get("user", "monitor")), str(hub_broker.get("password_file") or ""), ""),
             CLOUD: Broker(
                 CLOUD,
                 cloud.mgmt_ip,
@@ -105,8 +100,6 @@ def build_field_env(data: Any, base_dir: Path = EXPERIMENTS_DIR) -> FieldEnv:
         wifi_if=wifi_if,
         panel_internal_url=str(data.get("panel_internal_url") or ""),
         hub_repo_dir=str(paths.get("hub_repo_dir") or paths.get("repo_dir", "~/agri-iot-v2")),
-        hub_ssh_host=hub_ssh_host,
-        hub_forward_port=hub_forward_port,
     )
 
 
