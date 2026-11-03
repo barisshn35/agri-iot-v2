@@ -11,7 +11,7 @@ from .conftest import ROOT, run_module
 
 RQS = ("rq1_performance", "rq2_resilience", "rq3_cost_security")
 REQUIRED = {
-    "rq1_performance": {"rq1_latency_good", "rq1_latency_rural", "rq1_latency_poor", "rq1_scaling_p95", "rq1_scaling_loss", "rq1_kruskal_table", "rq1_dunn_table"},
+    "rq1_performance": {"rq1_latency_good", "rq1_latency_rural", "rq1_latency_poor", "rq1_scaling_p95", "rq1_scaling_loss", "rq1_scaling_limits_table", "rq1_kruskal_table", "rq1_dunn_table"},
     "rq2_resilience": {"rq2_decisions_during_outage", "rq2_lost_messages", "rq2_recovery_time", "rq2_field_f2_table"},
     "rq3_cost_security": {"rq3b_compute_traffic_table", "rq3b_compute_traffic_chart", "rq3_cloud_bytes_per_hour", "rq3_cpu", "rq3_memory", "rq3_server_energy_estimated", "rq3_inference_time", "rq3_field_f1_table", "rq3_anomaly_validity_table"},
 }
@@ -187,9 +187,9 @@ def test_kruskal_table_has_both_levels_and_exact_p(out_dir):
 
 def test_scaling_limit_appears_as_marker(out_dir):
     limits = table(out_dir, "rq1_performance", "scaling_limits").set_index(["arch", "profile"])
-    assert limits.loc[("cloud", "poor"), "limit_by_p95"] == 10
-    assert limits.loc[("cloud", "poor"), "limit_by_loss"] == 500
-    assert pd.isna(limits.loc[("edge", "good"), "limit_devices"])
+    assert limits.loc[("cloud", "poor"), "limit_by_p95_primary"] == 10
+    assert limits.loc[("cloud", "poor"), "limit_by_loss_primary"] == 500
+    assert pd.isna(limits.loc[("edge", "good"), "limit_devices_primary"])
     p95 = chart(out_dir, "rq1_performance", "rq1_scaling_p95")
     loss = chart(out_dir, "rq1_performance", "rq1_scaling_loss")
     assert any(marker["axis"] == "x" and marker.get("series") == "cloud.poor" and marker["value"] == 10 for marker in p95["markers"])

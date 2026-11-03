@@ -54,6 +54,7 @@
         "axis": {"enum": ["x", "y"]},
         "value": {"$ref": "#/definitions/x"},
         "series": {"type": "string"},
+        "limit": {"type": "string", "pattern": "^[a-z0-9_]{1,24}$"},
         "label": {"$ref": "#/definitions/text"}
       }
     },

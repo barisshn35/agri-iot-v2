@@ -331,8 +331,18 @@
             "en": "Scalability limit, cloud",
             "tr": "Ölçeklenebilirlik sınırı, bulut"
           },
+          "limit": "primary",
           "series": "cloud",
           "value": 500
+        },
+        {
+          "axis": "y",
+          "label": {
+            "en": "sensitivity: threshold 1000 ms",
+            "tr": "duyarlılık: eşik 1000 ms"
+          },
+          "limit": "sensitivity",
+          "value": 1000
         }
       ],
       "series": [
@@ -555,6 +565,50 @@
           "tr": "Kayıp"
         },
         "unit": "%"
+      }
+    },
+    {
+      "columns": [
+        {
+          "key": "arch",
+          "label": {
+            "en": "Architecture",
+            "tr": "Mimari"
+          }
+        },
+        {
+          "key": "limit_devices_primary",
+          "label": {
+            "en": "Limit, primary (500 ms, 1 %)",
+            "tr": "Sınır, birincil (500 ms, 1 %)"
+          }
+        },
+        {
+          "key": "limit_devices_sensitivity",
+          "label": {
+            "en": "Limit, sensitivity (1000 ms, 1 %)",
+            "tr": "Sınır, duyarlılık (1000 ms, 1 %)"
+          }
+        }
+      ],
+      "id": "rq1_scaling_limits_table",
+      "kind": "table",
+      "rows": [
+        {
+          "arch": "cloud",
+          "limit_devices_primary": 100,
+          "limit_devices_sensitivity": 500
+        },
+        {
+          "arch": "fog",
+          "limit_devices_primary": null,
+          "limit_devices_sensitivity": null
+        }
+      ],
+      "source_csv": "scaling_limits.csv",
+      "title": {
+        "en": "Scalability limit under each threshold",
+        "tr": "Her eşikte ölçeklenebilirlik sınırı"
       }
     },
     {

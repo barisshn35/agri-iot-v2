@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, panel, plots, rq1, rq2, rq3
-from .config import DEFAULT_OUT, PACKAGE_DIR, RQ1, RQ2, RQ3, RQS, RUN_STATUSES, Params, load_power_model, update_params
+from .config import DEFAULT_OUT, LIMITS_FILE, PACKAGE_DIR, POWER_MODEL_FILE, RQ1, RQ2, RQ3, RQS, RUN_STATUSES, Params, ScalabilityLimits, load_power_model, load_scalability_limits, update_params
 from .load import DataSelectionError, Dataset, load
 from .output import Output, dumps_stable
 
@@ -34,7 +34,7 @@ PACKAGES = ("numpy", "pandas", "scipy", "matplotlib")
 
 def code_sha256() -> str:
     digest = hashlib.sha256()
-    for path in sorted(PACKAGE_DIR.glob("*.py")) + [PACKAGE_DIR / "power_model.json"]:
+    for path in sorted(PACKAGE_DIR.glob("*.py")) + [POWER_MODEL_FILE, LIMITS_FILE]:
         digest.update(path.name.encode())
         digest.update(path.read_bytes().replace(b"\r\n", b"\n"))
     return digest.hexdigest()
@@ -71,7 +71,7 @@ def _write_rq(rq: str, charts: list[dict[str, Any]], out: Output, params: Params
     out.text(f"{rq}/panel_summary.json", dumps_stable(panel.summary(rq, charts)), group=f"panel_{rq}", description=f"Panel summary of {rq}")
 
 
-def _manifest_fields(ds: Dataset, params: Params) -> dict[str, Any]:
+def _manifest_fields(ds: Dataset, params: Params, limits: ScalabilityLimits) -> dict[str, Any]:
     excluded = {status: sum(1 for run in ds.runs if run.status == status) for status in RUN_STATUSES if status != "ok"}
     matrices: dict[str, int] = {}
     for run in ds.runs:
@@ -82,6 +82,7 @@ def _manifest_fields(ds: Dataset, params: Params) -> dict[str, Any]:
         "command": "python -m analysis.run",
         "code_sha256": code_sha256(),
         "power_model": load_power_model().to_dict(),
+        "scalability_limits": limits.to_dict(),
         "versions": versions(),
         "params": params.to_dict(),
         "matrices": dict(sorted(matrices.items())),
@@ -91,18 +92,19 @@ def _manifest_fields(ds: Dataset, params: Params) -> dict[str, Any]:
     }
 
 
-def analyse(data: Path, out_dir: Path, params: Params, matrices: list[str] | None = None) -> dict[str, Any]:
+def analyse(data: Path, out_dir: Path, params: Params, matrices: list[str] | None = None, limits_file: Path = LIMITS_FILE) -> dict[str, Any]:
+    limits = load_scalability_limits(limits_file)
     ds = load(data, matrices)
     _clear(out_dir)
     out = Output(out_dir)
-    charts = {RQ1: rq1.analyse(ds, params, out), RQ2: rq2.analyse(ds, params, out), RQ3: rq3.analyse(ds, params, out)}
+    charts = {RQ1: rq1.analyse(ds, params, out, limits), RQ2: rq2.analyse(ds, params, out), RQ3: rq3.analyse(ds, params, out)}
     for rq in RQS:
         _write_rq(rq, charts[rq], out, params)
     out.table("", "runs", ds.run_frame(), group=LOAD_GROUP, description="Every run with its factors, status and inclusion")
     out.table("", "load_report", ds.issue_frame(), group=LOAD_GROUP, description="Excluded runs with reasons, and data problems")
     for rq, groups in SUMMARY_GROUPS.items():
         ds.reads[f"panel_{rq}"] = set().union(*(ds.reads.get(group, set()) for group in groups))
-    fields = _manifest_fields(ds, params)
+    fields = _manifest_fields(ds, params, limits)
     out.manifest(fields, ds.reads, ds.root)
     return fields
 
@@ -115,8 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--params", type=Path)
     parser.add_argument("--seed", type=int)
     parser.add_argument("--n-boot", type=int)
-    parser.add_argument("--limit-p95-ms", type=float)
-    parser.add_argument("--limit-loss-pct", type=float)
+    parser.add_argument("--limits", type=Path, default=LIMITS_FILE)
     parser.add_argument("--lang", nargs="+", choices=["en", "tr"])
     parser.add_argument("--formats", nargs="+", choices=["png", "svg"])
     return parser
@@ -129,10 +130,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         params = update_params(Params(), json.loads(args.params.read_text(encoding="utf-8"))) if args.params else Params()
-        changes = {key: value for key, value in (("seed", args.seed), ("n_boot", args.n_boot), ("limit_p95_ms", args.limit_p95_ms), ("limit_loss_pct", args.limit_loss_pct),
-                                                 ("langs", args.lang), ("formats", args.formats)) if value is not None}
+        changes = {key: value for key, value in (("seed", args.seed), ("n_boot", args.n_boot), ("langs", args.lang), ("formats", args.formats)) if value is not None}
         params = update_params(params, changes)
-        fields = analyse(args.data, args.out, params, args.matrix)
+        fields = analyse(args.data, args.out, params, args.matrix, args.limits)
     except (DataSelectionError, ValueError, OSError) as error:
         print(str(error), file=sys.stderr)
         return 2

@@ -58,3 +58,11 @@ def test_real_summary_is_stable_json(real_output):
     for rq in RQS:
         raw = (real_output / rq / "panel_summary.json").read_text(encoding="utf-8")
         assert raw == json.dumps(json.loads(raw), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"
+
+
+def test_real_output_marks_both_scalability_limits(real_output):
+    charts = {chart["id"]: chart for chart in load_comparison(real_output, ".", "rq1_performance")["charts"]}
+    thresholds = {marker["value"]: marker["limit"] for marker in charts["rq1_scaling_p95"]["markers"] if marker["axis"] == "y"}
+    assert thresholds == {500: "primary", 1000: "sensitivity"}
+    keys = {column["key"] for column in charts["rq1_scaling_limits_table"]["columns"]}
+    assert {"limit_devices_primary", "limit_devices_sensitivity"} <= keys

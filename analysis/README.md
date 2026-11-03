@@ -16,7 +16,8 @@ Run from the repository root with the Python of `analysis/.venv`. The default ou
 | `--out` | Output folder |
 | `--matrix NAME` | Virtual matrix to use, can repeat |
 | `--params FILE` | JSON that overrides fields of `Params` in `config.py`. Unknown keys are refused |
-| `--seed`, `--n-boot`, `--limit-p95-ms`, `--limit-loss-pct`, `--lang`, `--formats` | Single overrides |
+| `--limits FILE` | Scalability thresholds. Default `analysis/scalability_limits.json`. An invalid file gives exit code 2 and leaves the output folder as it was |
+| `--seed`, `--n-boot`, `--lang`, `--formats` | Single overrides |
 
 Exit codes: 0 done, 1 done but no `ok` run, 2 bad arguments, a missing folder or pooled matrices.
 
@@ -74,8 +75,16 @@ Only status `ok`. `invalid`, `incomplete`, `failed`, `interrupted`, an unknown s
 | Message level | Valid as a description only: messages of one run share queue and network state, so they are not independent. Interpret the run level |
 | Loss | `1 - processed / published` at the `final` moment, with `processed` the `decision_messages_total{kind=sensor,result=ok}` and `published` the `vs_messages_published_total`. Whole run, because services restart per run and this has no window-edge effects |
 | Throughput | Processed readings in the window per second |
-| Scalability limit | Smallest device count where the mean run p95 exceeds `limit_p95_ms` (500 ms) or loss exceeds `limit_loss_pct` (1 %). Per architecture, profile and interval. These two values in `config.py` are assumptions to review |
+| Scalability limit | Smallest device count where the mean run p95 or the loss exceeds a threshold. Per architecture, profile, interval and threshold. See "Scalability thresholds" |
 | Reference condition | The bar charts use `ref_devices` 100, `ref_interval_s` 5 and, for RQ2 and RQ3, `ref_profile` rural. When absent, the condition with the most samples. The note under the chart states it. CSV files with all conditions stand beside |
+
+### Scalability thresholds
+
+`scalability_limits.json` holds a list `limits`. Each entry has `name` (`[a-z0-9_]{1,24}`), `label` {`en`, `tr`}, `p95_ms` above 0 and `loss_pct` at least 0. One entry must be named `primary`. Other keys, repeated names or wrong types are refused. The committed file has `primary` 500 ms and 1 %, and `sensitivity` 1000 ms and 1 %. These values are assumptions to review.
+
+`scaling_limits.csv` has one row per architecture, profile and interval, with `limit_devices_<name>`, `limit_by_p95_<name>`, `limit_by_loss_<name>`, `criterion_<name>` and `result_<name>` for each limit, side by side. `rq1_scaling_limits_table` shows them in the panel. `rq1_scaling_p95` and `rq1_scaling_loss` mark every threshold and limit, and thresholds that coincide share one line. In figures and in the panel a limit or threshold other than `primary` is dotted, and in figures a `primary` limit is a solid vertical line.
+
+`manifest.json` records the file as an input under `scalability_limits`, with `file`, `sha256` and the values. The default file is also part of `code_sha256`.
 
 ### Permutation p value
 

@@ -121,7 +121,7 @@ Changed from the old code: Router is out of the `roles_included` energy sum; p99
 
 Corrected in the panel: `monitor/app/campaign.py` read `profile_check.ok`, but the orchestrator writes `status`, so the column always showed a dash.
 
-Choices to review: scalability limits of 500 ms p95 and 1 % loss are assumptions.
+Choices to review: scalability limits of 500 ms p95 and 1 % loss are assumptions, see Revision 1 for the sensitivity limit.
 
 Anomaly finding: F1 is close to chance level and this is a method mismatch, not a bug. The Isolation Forest scores absolute levels with no temporal context, while `stuck` and `drift` stay inside the normal range. Over 200 device-runs per row:
 
@@ -225,3 +225,20 @@ Corrected while writing it: the investigation's statement that contamination 0.0
 Choice to review: RQ3b CPU and memory sum all services on the Edge, Fog and Cloud VMs, like `rq3_cpu`, including `vsensors`. This is labelled in the table, but it dilutes differences between architectures.
 
 Not run: the comparison page in a browser, real campaign data.
+
+### 4. Scalability limit with a sensitivity threshold
+
+Done: `analysis/scalability_limits.json` holds the named limits: primary 500 ms p95 and 1 % loss, sensitivity 1000 ms p95 and 1 % loss. It is an input in `manifest.json`. `scaling_limits.csv` and `rq1_scaling_limits_table` report both side by side per architecture and profile, the scaling charts mark both, and the panel shows them. `--limits FILE` replaces `--limit-p95-ms` and `--limit-loss-pct`. An invalid file exits 2 and leaves the old output in place.
+
+Tests: analysis 96 passed, monitor 395 passed and 1 skipped. Not run: the comparison page in a browser, where labels of several markers may overlap.
+
+### 5. Full matrix count
+
+`python run.py matrices/full.yml --dry-run` gives 108 conditions, 324 runs, 280800 s, 3 d 6 h 0 min.
+
+| Family | Factors | Conditions | Repeats | Runs | Time |
+|---|---|---|---|---|---|
+| `latency` | arch 3 x profile 3 x devices 5 x interval 2 | 90 | 3 | 270 | 2 d 12 h 22 min |
+| `outage` | arch 3 x outage 3 x store-and-forward 2, on `rural`, 100 devices, 5 s | 18 | 3 | 54 | 17 h 37 min 30 s |
+
+A `latency` run takes 805 s: warm-up 60, measure 600, drain 15, cool-down 10, overhead 120. An `outage` run takes 1175 s on average. The specification says about 330 runs and 3 d 7 h. The difference is the virtual energy family, removed because node energy belongs to field F1.

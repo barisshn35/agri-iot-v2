@@ -61,6 +61,7 @@ This table is the single definition of names not fixed elsewhere. Use them uncha
 | Orchestrator metrics | `agri_run_phase{phase}`, `agri_run_results_total`; textfile `agri_orchestrator.prom` |
 | Orchestrator settings | `state_dir`, `textfile_dir`, `panel_internal_url` |
 | RQ3b and validity chart ids | `rq3b_compute_traffic_table`, `rq3b_compute_traffic_chart`, `rq3_anomaly_validity_table` |
+| Scalability configuration | `analysis/scalability_limits.json`, limits `primary` and `sensitivity`, chart id `rq1_scaling_limits_table` |
 | Run status | `ok`, `invalid`, `incomplete`, `failed`, `interrupted` |
 | Status node names | `router`, `fieldfog`, `hub`, `n1`, `n2`, `nodewatch`, `gateway-<NODE_ID>`, `decision-<NODE_ID>` |
 

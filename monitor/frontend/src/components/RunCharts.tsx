@@ -15,6 +15,7 @@ export interface PlotMarker {
   axis: "x" | "y";
   value: number | string;
   label: string;
+  secondary?: boolean;
 }
 export interface PlotBand {
   from: number | string;
@@ -80,7 +81,7 @@ export function Plot(p: PlotProps) {
         key={`marker-${i}`}
         {...(marker.axis === "x" ? { x: marker.value } : { y: marker.value })}
         stroke="var(--critical)"
-        strokeDasharray="6 4"
+        strokeDasharray={marker.secondary ? "2 4" : "6 4"}
         label={{ value: marker.label, fill: "var(--ink)", fontSize: 12, position: "insideTopRight" }}
       />
     )),

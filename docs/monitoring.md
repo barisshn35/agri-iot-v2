@@ -91,7 +91,7 @@ Each chart:
 | `x_axis`, `y_axis` | bar, line | {`label` {`en`, `tr`}, `unit`, `scale`: `linear`, `log`, `category`} |
 | `series` | bar, line | [{`id`, `label` {`en`, `tr`}, `points`}] |
 | `points` | | [{`x` number or string, `y` number or null, `low`, `high`}]. `low` and `high` are the confidence interval, absolute values, drawn as error bars |
-| `markers` | no | [{`axis`: `x` or `y`, `value`, `series`, `label`}], a line such as the scalability limit |
+| `markers` | no | [{`axis`: `x` or `y`, `value`, `series`, `limit`, `label`}], a line such as the scalability limit. `limit` names the threshold in `analysis/scalability_limits.json`. A value other than `primary` draws a dotted line |
 | `shaded` | no | [{`from`, `to`, `label`}], a shaded x range such as an outage |
 | `columns` | table | [{`key`, `label` {`en`, `tr`}}] |
 | `rows` | table | [{key: string, number, boolean or null}]: KW, Dunn, ε², field F1, field F2 |
@@ -100,7 +100,7 @@ Required chart ids:
 
 | Folder | Ids |
 |---|---|
-| `rq1_performance` | `rq1_latency_good`, `rq1_latency_rural`, `rq1_latency_poor` (p50, p95, p99 per architecture with CI), `rq1_scaling_p95`, `rq1_scaling_loss` (by device count, limit as a marker), `rq1_kruskal_table` (KW and ε²), `rq1_dunn_table` |
+| `rq1_performance` | `rq1_latency_good`, `rq1_latency_rural`, `rq1_latency_poor` (p50, p95, p99 per architecture with CI), `rq1_scaling_p95`, `rq1_scaling_loss` (by device count, the limit under each threshold as markers), `rq1_scaling_limits_table` (primary and sensitivity limit side by side), `rq1_kruskal_table` (KW and ε²), `rq1_dunn_table` |
 | `rq2_resilience` | `rq2_decisions_during_outage`, `rq2_lost_messages`, `rq2_recovery_time` (outage length × store-and-forward), `rq2_field_f2_table` |
 | `rq3_cost_security` | `rq3b_compute_traffic_table` (RQ3b main table: inference time, CPU, memory, traffic per architecture), `rq3b_compute_traffic_chart`, `rq3_inference_time`, `rq3_cloud_bytes_per_hour`, `rq3_cpu`, `rq3_memory`, `rq3_server_energy_estimated` (`estimated: true`), `rq3_field_f1_table`, `rq3_anomaly_validity_table` (validity check, not a result: see `docs/anomaly-detection.md`) |
 

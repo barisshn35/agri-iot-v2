@@ -25,7 +25,7 @@ interface Chart {
   x_axis?: Axis;
   y_axis?: Axis;
   series?: { id: string; label: Text; points: Point[] }[];
-  markers?: { axis: "x" | "y"; value: number | string; series?: string; label: Text }[];
+  markers?: { axis: "x" | "y"; value: number | string; series?: string; limit?: string; label: Text }[];
   shaded?: { from: number | string; to: number | string; label: Text }[];
   columns?: { key: string; label: Text }[];
   rows?: Record<string, string | number | boolean | null>[];
@@ -119,7 +119,7 @@ function ChartBlock({ chart, output, rq, lang }: { chart: Chart; output: string;
           yLog={chart.y_axis?.scale === "log"}
           series={series}
           errorKey={(s) => (keysWithError.has(s.key) ? `${s.key}__err` : undefined)}
-          markers={(chart.markers ?? []).map((m) => ({ axis: m.axis, value: m.value, label: m.label[lang] }))}
+          markers={(chart.markers ?? []).map((m) => ({ axis: m.axis, value: m.value, label: m.label[lang], secondary: m.limit !== undefined && m.limit !== "primary" }))}
           bands={(chart.shaded ?? []).map((b) => ({ from: b.from, to: b.to, label: b.label[lang] }))}
           yFormat={(v) => `${fmtNum(locale, v, 2)}${unit}`}
           height={280}

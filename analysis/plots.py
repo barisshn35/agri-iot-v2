@@ -10,7 +10,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-from .config import PROFILES, Params  # noqa: E402
+from .config import PRIMARY_LIMIT, PROFILES, Params  # noqa: E402
 from .panel import PROFILE_LABELS  # noqa: E402
 
 ARCH_STYLE: dict[str, dict[str, Any]] = {
@@ -104,7 +104,7 @@ def _draw_line(ax, chart: dict[str, Any], series_list: list[dict[str, Any]], lan
         ax.set_yscale("log")
 
 
-def _draw_markers(ax, chart: dict[str, Any], identifiers: set[str] | None) -> None:
+def _draw_markers(ax, chart: dict[str, Any], identifiers: set[str] | None, lang: str) -> None:
     ids = [item["id"] for item in chart.get("series", [])]
     for marker in chart.get("markers", []):
         owner = marker.get("series")
@@ -113,7 +113,11 @@ def _draw_markers(ax, chart: dict[str, Any], identifiers: set[str] | None) -> No
         index = ids.index(owner) if owner in ids else 0
         style = _style(owner, index) if owner else {"color": "grey", "linestyle": "-."}
         draw = ax.axvline if marker["axis"] == "x" else ax.axhline
-        draw(marker["value"], color=style["color"], linestyle=style["linestyle"], linewidth=0.8, alpha=0.8)
+        secondary = marker.get("limit", PRIMARY_LIMIT) != PRIMARY_LIMIT
+        primary_line = "-" if marker["axis"] == "x" and "limit" in marker else style["linestyle"]
+        draw(marker["value"], color=style["color"], linestyle=(0, (1, 3)) if secondary else primary_line, linewidth=0.8, alpha=0.6 if secondary else 0.8)
+        if marker["axis"] == "y":
+            ax.annotate(marker["label"][lang], xy=(0.01, marker["value"]), xycoords=ax.get_yaxis_transform(), fontsize=5.5, va="bottom", color="dimgrey")
 
 
 def _title(chart: dict[str, Any], lang: str) -> str:
@@ -129,7 +133,7 @@ def _figure(chart: dict[str, Any], lang: str):
         for ax, profile in zip(axes[0], profiles):
             subset = [item for item in chart["series"] if item["id"].endswith("." + profile)]
             _draw_line(ax, chart, subset, lang)
-            _draw_markers(ax, chart, {item["id"] for item in subset})
+            _draw_markers(ax, chart, {item["id"] for item in subset}, lang)
             ax.set_title(PROFILE_LABELS[profile][0 if lang == "en" else 1])
             ax.set_xlabel(_axis_label(chart["x_axis"], lang))
         axes[0][0].set_ylabel(_axis_label(chart["y_axis"], lang))
@@ -141,7 +145,7 @@ def _figure(chart: dict[str, Any], lang: str):
         _draw_bar(ax, chart, lang)
     else:
         _draw_line(ax, chart, chart["series"], lang)
-    _draw_markers(ax, chart, None)
+    _draw_markers(ax, chart, None, lang)
     ax.set_xlabel(_axis_label(chart["x_axis"], lang))
     ax.set_ylabel(_axis_label(chart["y_axis"], lang))
     ax.set_title(_title(chart, lang))

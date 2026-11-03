@@ -15,7 +15,7 @@ ROOT_OUTPUT = "."
 REQUIRED_CHARTS: dict[str, tuple[str, ...]] = {
     "rq1_performance": (
         "rq1_latency_good", "rq1_latency_rural", "rq1_latency_poor",
-        "rq1_scaling_p95", "rq1_scaling_loss",
+        "rq1_scaling_p95", "rq1_scaling_loss", "rq1_scaling_limits_table",
         "rq1_kruskal_table", "rq1_dunn_table",
     ),
     "rq2_resilience": (

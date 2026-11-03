@@ -109,14 +109,6 @@ def load_stub():
     return Run("r", "m", "r", {}, "ok", arch="fog", profile="good", devices=10, interval_s=5.0, window_s=3600.0)
 
 
-def test_scaling_limit_uses_configured_thresholds():
-    summary = pd.DataFrame({"arch": ["fog"] * 3, "profile": ["good"] * 3, "interval_s": [5.0] * 3, "devices": [10, 100, 500], "run_p95_ms": [100.0, 600.0, 900.0], "loss_pct": [0.0, 0.0, 2.0]})
-    limits = rq1.scaling_limits(summary, Params()).iloc[0]
-    assert (limits["limit_by_p95"], limits["limit_by_loss"], limits["limit_devices"]) == (100, 500, 100)
-    relaxed = rq1.scaling_limits(summary, Params(limit_p95_ms=1000, limit_loss_pct=5)).iloc[0]
-    assert np.isnan(relaxed["limit_devices"]) and relaxed["result"] == "none up to max tested"
-
-
 def test_clock_rule():
     values, errors, clipped = rq1.apply_clock_rule(np.array([5.0, -0.5, -3.0]), 1.0)
     assert values.tolist() == [5.0, 0.0, -3.0]

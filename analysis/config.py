@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,8 @@ RQS = (RQ1, RQ2, RQ3)
 PACKAGE_DIR = Path(__file__).resolve().parent
 DEFAULT_OUT = PACKAGE_DIR / "out"
 POWER_MODEL_FILE = PACKAGE_DIR / "power_model.json"
+LIMITS_FILE = PACKAGE_DIR / "scalability_limits.json"
+PRIMARY_LIMIT = "primary"
 
 
 @dataclass(frozen=True)
@@ -34,8 +38,6 @@ class Params:
     min_n_run_p95: int = 20
     perm_exact_limit: int = 100000
     perm_monte_carlo: int = 20000
-    limit_p95_ms: float = 500.0
-    limit_loss_pct: float = 1.0
     ref_devices: int = 100
     ref_interval_s: float = 5.0
     ref_profile: str = "rural"
@@ -103,6 +105,71 @@ def load_power_model(path: Path = POWER_MODEL_FILE) -> PowerModel:
     if missing:
         raise ValueError(f"{path}: no vCPU count for " + ", ".join(missing))
     return PowerModel(idle, full, vcpus, included, separate, hashlib.sha256(raw).hexdigest())
+
+
+@dataclass(frozen=True)
+class ScalabilityLimit:
+    name: str
+    label: dict[str, str]
+    p95_ms: float
+    loss_pct: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"name": self.name, "label": dict(self.label), "p95_ms": self.p95_ms, "loss_pct": self.loss_pct}
+
+
+@dataclass(frozen=True)
+class ScalabilityLimits:
+    items: tuple[ScalabilityLimit, ...]
+    file: str
+    sha256: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"file": self.file, "sha256": self.sha256, "limits": [item.to_dict() for item in self.items]}
+
+
+def _limit_number(raw: dict[str, Any], key: str, where: str, minimum_excluded: bool) -> float:
+    value = raw.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{where}: {key} must be a finite number")
+    if value < 0 or (minimum_excluded and value == 0):
+        raise ValueError(f"{where}: {key} must be {'above' if minimum_excluded else 'at least'} 0")
+    return float(value)
+
+
+def _parse_limit(raw: Any, where: str) -> ScalabilityLimit:
+    if not isinstance(raw, dict):
+        raise ValueError(f"{where}: must be an object")
+    unknown = sorted(set(raw) - {"name", "label", "p95_ms", "loss_pct"})
+    if unknown:
+        raise ValueError(f"{where}: unknown keys: " + ", ".join(unknown))
+    name = raw.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9_]{1,24}", name):
+        raise ValueError(f"{where}: name must match [a-z0-9_]{{1,24}}")
+    label = raw.get("label")
+    if not isinstance(label, dict) or set(label) != {"en", "tr"} or not all(isinstance(text, str) and text for text in label.values()):
+        raise ValueError(f"{where}: label must hold non-empty en and tr")
+    return ScalabilityLimit(name, {"en": label["en"], "tr": label["tr"]}, _limit_number(raw, "p95_ms", where, True), _limit_number(raw, "loss_pct", where, False))
+
+
+def load_scalability_limits(path: Path = LIMITS_FILE) -> ScalabilityLimits:
+    path = Path(path)
+    raw = path.read_bytes().replace(b"\r\n", b"\n")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError as error:
+        raise ValueError(f"{path}: not valid JSON: {error}") from error
+    entries = data.get("limits") if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not entries:
+        raise ValueError(f"{path}: limits must be a non-empty list")
+    items = tuple(_parse_limit(entry, f"{path}: limits[{index}]") for index, entry in enumerate(entries))
+    names = [item.name for item in items]
+    if len(set(names)) != len(names):
+        raise ValueError(f"{path}: limit names must be unique")
+    if PRIMARY_LIMIT not in names:
+        raise ValueError(f"{path}: a limit named {PRIMARY_LIMIT} is required")
+    shown = "analysis/" + path.name if path.resolve() == LIMITS_FILE.resolve() else path.name
+    return ScalabilityLimits(items, shown, hashlib.sha256(raw).hexdigest())
 
 
 def normalise_profile(value: Any) -> str:

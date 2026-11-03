@@ -9,6 +9,7 @@
     "rq1_performance/latency_rural.csv": "fixture",
     "rq1_performance/panel_summary.json": "fixture",
     "rq1_performance/scaling.csv": "fixture",
+    "rq1_performance/scaling_limits.csv": "fixture",
     "rq2_resilience/field_f2.csv": "fixture",
     "rq2_resilience/outage.csv": "fixture",
     "rq2_resilience/panel_summary.json": "fixture",

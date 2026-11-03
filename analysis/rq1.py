@@ -7,7 +7,7 @@ import pandas as pd
 
 from . import panel, stats
 from .common import condition_text, counter_values, pick_reference, select, sort_frame
-from .config import ARCHS, PROFILES, RQ1, Params
+from .config import ARCHS, PRIMARY_LIMIT, PROFILES, RQ1, Params, ScalabilityLimit, ScalabilityLimits
 from .load import Dataset, Run
 from .output import Output
 
@@ -198,17 +198,18 @@ def scaling_summary(runs: pd.DataFrame, params: Params) -> pd.DataFrame:
     return sort_frame(pd.DataFrame(rows, columns=columns), ["arch", "profile", "interval_s", "devices"])
 
 
-def scaling_limits(summary: pd.DataFrame, params: Params) -> pd.DataFrame:
+def scaling_limits(summary: pd.DataFrame, limits: ScalabilityLimits) -> pd.DataFrame:
     rows = []
     for key, part in summary.groupby(["arch", "profile", "interval_s"], sort=False):
-        by_p95 = stats.first_exceeding(part["devices"], part["run_p95_ms"], params.limit_p95_ms)
-        by_loss = stats.first_exceeding(part["devices"], part["loss_pct"], params.limit_loss_pct)
-        limit = np.nanmin([by_p95, by_loss]) if np.isfinite([by_p95, by_loss]).any() else np.nan
-        rows.append({"arch": key[0], "profile": key[1], "interval_s": key[2],
-                     "criterion": f"mean run p95 > {params.limit_p95_ms:g} ms or loss > {params.limit_loss_pct:g} %",
-                     "limit_by_p95": by_p95, "limit_by_loss": by_loss, "limit_devices": limit, "max_tested": int(part["devices"].max()),
-                     "result": "limit" if np.isfinite(limit) else "none up to max tested"})
-    columns = ["arch", "profile", "interval_s", "criterion", "limit_by_p95", "limit_by_loss", "limit_devices", "max_tested", "result"]
+        row: dict[str, Any] = {"arch": key[0], "profile": key[1], "interval_s": key[2], "max_tested": int(part["devices"].max())}
+        for item in limits.items:
+            by_p95 = stats.first_exceeding(part["devices"], part["run_p95_ms"], item.p95_ms)
+            by_loss = stats.first_exceeding(part["devices"], part["loss_pct"], item.loss_pct)
+            limit = np.nanmin([by_p95, by_loss]) if np.isfinite([by_p95, by_loss]).any() else np.nan
+            row.update({f"criterion_{item.name}": f"mean run p95 > {item.p95_ms:g} ms or loss > {item.loss_pct:g} %", f"limit_by_p95_{item.name}": by_p95, f"limit_by_loss_{item.name}": by_loss,
+                        f"limit_devices_{item.name}": limit, f"result_{item.name}": "limit" if np.isfinite(limit) else "none up to max tested"})
+        rows.append(row)
+    columns = ["arch", "profile", "interval_s", "max_tested"] + [f"{prefix}_{item.name}" for item in limits.items for prefix in ("criterion", "limit_by_p95", "limit_by_loss", "limit_devices", "result")]
     return sort_frame(pd.DataFrame(rows, columns=columns), ["arch", "profile", "interval_s"])
 
 
@@ -232,9 +233,18 @@ def _latency_chart(profile: str, table: pd.DataFrame, params: Params) -> dict[st
                         f"{condition}. n = mesaj sayısı. p99, n<{params.min_n_p99} ise gizlenir. Mesaj düzeyi GA; yorum koşu düzeyi testlerle."))
 
 
-def _scaling_chart(identifier: str, column: str, limit_column: str, threshold: float, summary: pd.DataFrame, limits: pd.DataFrame, interval: float | None,
-                   title: dict[str, str], y_axis: dict[str, Any], threshold_label: dict[str, str]) -> dict[str, Any]:
-    chart_series, markers = [], []
+def _joined(items: list[ScalabilityLimit], lang: str) -> str:
+    return ", ".join(item.label[lang] for item in items)
+
+
+def _marker_limit(items: list[ScalabilityLimit]) -> str:
+    names = [item.name for item in items]
+    return PRIMARY_LIMIT if PRIMARY_LIMIT in names else names[0]
+
+
+def _scaling_chart(identifier: str, column: str, measure: str, unit: str, summary: pd.DataFrame, table: pd.DataFrame, limits: ScalabilityLimits, interval: float | None,
+                   title: dict[str, str], y_axis: dict[str, Any]) -> dict[str, Any]:
+    chart_series, found = [], {}
     part = summary[summary["interval_s"] == interval] if interval is not None else summary.iloc[0:0]
     for profile in PROFILES:
         for arch in ARCHS:
@@ -246,19 +256,37 @@ def _scaling_chart(identifier: str, column: str, limit_column: str, threshold: f
             profile_en, profile_tr = panel.PROFILE_LABELS[profile]
             chart_series.append(panel.series(identifier_series, panel.text(f"{en}, {profile_en}", f"{tr}, {profile_tr}"),
                                              [panel.point(row["devices"], row[column], row[f"{column}_lo"], row[f"{column}_hi"]) for _, row in subset.iterrows()]))
-            limit = limits[(limits["arch"] == arch) & (limits["profile"] == profile) & (limits["interval_s"] == interval)]
-            if not limit.empty and np.isfinite(limit[limit_column].iloc[0]):
-                value = panel.clean_number(limit[limit_column].iloc[0])
-                markers.append({"axis": "x", "value": value, "series": identifier_series,
-                                "label": panel.text(f"limit {en}, {profile_en}: N={value}", f"sınır {tr}, {profile_tr}: N={value}")})
-    markers.append({"axis": "y", "value": threshold, "label": threshold_label})
+            limit = table[(table["arch"] == arch) & (table["profile"] == profile) & (table["interval_s"] == interval)]
+            for item in limits.items if not limit.empty else ():
+                value = limit[f"limit_by_{measure}_{item.name}"].iloc[0]
+                if np.isfinite(value):
+                    found.setdefault((identifier_series, panel.clean_number(value), f"{en}, {profile_en}", f"{tr}, {profile_tr}"), []).append(item)
+    markers = [{"axis": "x", "value": value, "series": series, "limit": _marker_limit(items),
+                "label": panel.text(f"{_joined(items, 'en')} limit {en}: N={value}", f"{_joined(items, 'tr')} sınır {tr}: N={value}")} for (series, value, en, tr), items in found.items()]
+    thresholds: dict[float, list[ScalabilityLimit]] = {}
+    for item in limits.items:
+        thresholds.setdefault(item.p95_ms if measure == "p95" else item.loss_pct, []).append(item)
+    for threshold, items in thresholds.items():
+        markers.append({"axis": "y", "value": threshold, "limit": _marker_limit(items),
+                        "label": panel.text(f"{_joined(items, 'en')}: threshold {threshold:g} {unit}", f"{_joined(items, 'tr')}: eşik {threshold:g} {unit}")})
     text_interval = f"{interval:g} s" if interval is not None else "no data"
     return panel.plot_chart(identifier, "line", title, "scaling.csv", panel.axis("Devices", "Cihaz sayısı", scale="log"), y_axis, chart_series, markers=markers,
-                            note=panel.text(f"Interval {text_interval}. Mean over runs with bootstrap CI. Limit: smallest N over the threshold.",
-                                            f"Aralık {text_interval}. Koşular üzerinden ortalama, bootstrap GA. Sınır: eşiği aşan en küçük N."))
+                            note=panel.text(f"Interval {text_interval}. Mean over runs with bootstrap CI. Limit: smallest N over the threshold. Dotted lines: a threshold other than primary.",
+                                            f"Aralık {text_interval}. Koşular üzerinden ortalama, bootstrap GA. Sınır: eşiği aşan en küçük N. Noktalı çizgiler: birincil dışındaki eşik."))
 
 
-def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
+def _limits_table(table: pd.DataFrame, limits: ScalabilityLimits) -> dict[str, Any]:
+    columns = [("arch", "Architecture", "Mimari"), ("profile", "Profile", "Profil"), ("interval_s", "Interval (s)", "Aralık (sn)")]
+    for item in limits.items:
+        criterion = f"{item.p95_ms:g} ms, {item.loss_pct:g} %"
+        columns.append((f"limit_devices_{item.name}", f"Limit, {item.label['en']} ({criterion})", f"Sınır, {item.label['tr']} ({criterion})"))
+    columns.append(("max_tested", "Largest tested", "Denenen en büyük"))
+    return panel.table_chart("rq1_scaling_limits_table", panel.text("Scalability limit under each threshold", "Her eşikte ölçeklenebilirlik sınırı"), "scaling_limits.csv", table, columns,
+                             note=panel.text("Smallest device count where mean run p95 or loss exceeds the threshold. A dash: no limit up to the largest tested count. The thresholds are assumptions.",
+                                             "Ortalama koşu p95 veya kaybın eşiği aştığı en küçük cihaz sayısı. Çizgi: denenen en büyük sayıya kadar sınır yok. Eşikler varsayımdır."))
+
+
+def analyse(ds: Dataset, params: Params, out: Output, limit_config: ScalabilityLimits) -> list[dict[str, Any]]:
     messages, clock = message_frame(ds, params)
     summary = latency_summary(messages, params)
     units = run_units(ds, messages, params)
@@ -266,7 +294,7 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
     kw, dunn = rank_tests(messages, units, params)
     runs = scaling_runs(ds, units)
     scale = scaling_summary(runs, params)
-    limits = scaling_limits(scale, params)
+    limits = scaling_limits(scale, limit_config)
     tables = (("latency_summary", summary, "Message-level latency per condition with n, bootstrap CI and p99 status"),
               ("latency_runs", units, "Run level: p50 and p95 of each run, the unit of interpretation"),
               ("latency_run_level", run_summary, "Run-level latency per condition with bootstrap CI over runs"),
@@ -274,7 +302,7 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
               ("dunn", dunn, "Dunn test with Holm adjustment and Cliff delta"),
               ("scaling_runs", runs, "Per run: published and processed readings at the final moment, loss, throughput, p95"),
               ("scaling", scale, "Latency, loss and throughput by device count"),
-              ("scaling_limits", limits, "Scalability limit: smallest device count over the configured thresholds"),
+              ("scaling_limits", limits, "Scalability limit under each configured threshold, side by side: smallest device count over it"),
               ("clock_report", clock, "Negative durations per run: clipped within tolerance, or counted as clock errors and removed"))
     for name, frame, description in tables:
         out.table(RQ1, name, frame, group=GROUP, description=description)
@@ -293,12 +321,11 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
     interval = None
     if not scale.empty:
         interval = params.ref_interval_s if (scale["interval_s"] == params.ref_interval_s).any() else float(scale["interval_s"].min())
-    charts.append(_scaling_chart("rq1_scaling_p95", "run_p95_ms", "limit_by_p95", params.limit_p95_ms, scale, limits, interval,
-                                 panel.text("p95 latency by device count", "Cihaz sayısına göre p95 gecikme"), panel.axis("Mean run p95", "Ortalama koşu p95", "ms", "log"),
-                                 panel.text(f"threshold {params.limit_p95_ms:g} ms", f"eşik {params.limit_p95_ms:g} ms")))
-    charts.append(_scaling_chart("rq1_scaling_loss", "loss_pct", "limit_by_loss", params.limit_loss_pct, scale, limits, interval,
-                                 panel.text("Message loss by device count", "Cihaz sayısına göre mesaj kaybı"), panel.axis("Loss", "Kayıp", "%"),
-                                 panel.text(f"threshold {params.limit_loss_pct:g} %", f"eşik {params.limit_loss_pct:g} %")))
+    charts.append(_scaling_chart("rq1_scaling_p95", "run_p95_ms", "p95", "ms", scale, limits, limit_config, interval,
+                                 panel.text("p95 latency by device count", "Cihaz sayısına göre p95 gecikme"), panel.axis("Mean run p95", "Ortalama koşu p95", "ms", "log")))
+    charts.append(_scaling_chart("rq1_scaling_loss", "loss_pct", "loss", "%", scale, limits, limit_config, interval,
+                                 panel.text("Message loss by device count", "Cihaz sayısına göre mesaj kaybı"), panel.axis("Loss", "Kayıp", "%")))
+    charts.append(_limits_table(limits, limit_config))
     charts.append(panel.table_chart(
         "rq1_kruskal_table", panel.text("Kruskal-Wallis and epsilon squared, architecture factor", "Kruskal-Wallis ve epsilon kare, mimari etkeni"), "kruskal.csv", kw[kw["test"] == "arch"],
         (("stratum", "Stratum", "Tabaka"), ("level", "Level", "Düzey"), ("n", "n", "n"), ("H", "H", "H"), ("p_asymptotic", "p asymptotic", "p asimptotik"), ("p_exact", "p exact", "p kesin"),
