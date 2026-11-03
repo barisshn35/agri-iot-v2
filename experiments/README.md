@@ -61,6 +61,10 @@ Exit codes: 0 all runs `ok`, 1 some run not `ok` or the campaign stopped, 2 bad 
 
 `matrices/full.yml`: 324 runs in 108 conditions, estimated 3 d 6 h 0 min. The specification says about 330 and about 3 d 7 h; the old matrix reached those with six energy runs that now belong to field F1.
 
+The factor with two levels in the `latency` family, the 2 in 3 x 3 x 5 x 2, is `interval_s {5, 1}`: the time between two readings of one virtual sensor, 5 s or 1 s. Together with `devices` it sets the message load, so 1000 devices give 200 or 1000 messages per second. The old matrix had the same two levels as `rate_hz {0.2, 1.0}`. `interval_s` replaced it in M5, because the specification states the range as an interval of 1 to 5 s. The specification's sentence on the matrix names architecture, profile and device count, and its total of about 330 runs needs this factor: 3 x 3 x 5 x 3 x 2 = 270 of them.
+
+The virtual energy family is in the old repository only. Its `full.yml` had six extra runs (`power_mode {continuous, local}` x 3 repeats, 10 min each, operator-assisted) that measured ESP32 power. This repository never had them: they were left out when the orchestrator was written in M5, commit `027e39d` of 2026-11-03. The reason is that a virtual run has no ESP32, so the family would stop the virtual campaign for a physical measurement. The specification assigns node energy to the field system (section 4.7, matrix `field-f1`, architecture x TLS, 3 x 15 min), and its section 4.5 names only the latency and outage families for `full`. This is why `full` has 324 runs where the specification says about 330: 330 - 6 = 324.
+
 | Family | Factors | Conditions | Runs |
 |---|---|---|---|
 | `latency` | `arch{edge,fog,cloud}` × `profile{good,rural,poor}` × `devices{10,50,100,500,1000}` × `interval_s{5,1}` | 90 | 270 |

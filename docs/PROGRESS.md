@@ -242,3 +242,10 @@ Tests: analysis 96 passed, monitor 395 passed and 1 skipped. Not run: the compar
 | `outage` | arch 3 x outage 3 x store-and-forward 2, on `rural`, 100 devices, 5 s | 18 | 3 | 54 | 17 h 37 min 30 s |
 
 A `latency` run takes 805 s: warm-up 60, measure 600, drain 15, cool-down 10, overhead 120. An `outage` run takes 1175 s on average. The specification says about 330 runs and 3 d 7 h. The difference is the virtual energy family, removed because node energy belongs to field F1.
+
+## Revision 2, owner's corrections
+
+### 1. Matrix factors explained
+
+Done: `experiments/README.md` explains the 2 in 3 x 3 x 5 x 2, which is `interval_s {5, 1}`, and the energy family: it exists only in the old repository, as six ESP32 power runs, and was left out in M5, commit `027e39d` of 2026-11-03, because a virtual run has no ESP32 and node energy belongs to `field-f1`.
+
