@@ -142,9 +142,9 @@ Tests: nodewatch 29, field 103, broker 108, infra 381 passed and 4 skipped, moni
 
 Not run: real nftables, hostapd, dnsmasq, WireGuard, ufw or iptables, Docker, Mosquitto `per_listener_settings`, Linux.
 
-Choices to review: the field orchestrator runs on the hub, because SSH to the hub is open only from its uplink, and it asks the panel's `broker-state` over SSH through the tunnel; an answer without `hub` makes the run invalid. VPN `:1883` maps to container port 1884 with its own password and ACL files. F2 runs with TLS off, because the specification names no level. WAN and Wi-Fi counters run only in F1.
+Choices to review: the field orchestrator runs on an operator machine, see Revision 1; it asks the panel's `broker-state` over SSH through the tunnel, and an answer without `hub` makes the run invalid. VPN `:1883` maps to container port 1884 with its own password and ACL files. F2 runs with TLS off, because the specification names no level. WAN and Wi-Fi counters run only in F1.
 
-Known gaps: `wan_down` is the moment `fault.sh` announces it, so WAN `detection_s` is about 0 by construction. Hub `link_lost` exists only after a `.link_lost` stop, otherwise `detection_s` is empty. `wan_messages` is empty if the gateway restarted. `expected_readings` is an estimate: a lost power message can count as a lost reading, and N2 loss in a node fault includes the outage. Latency samples exist only per pump action, so an operator may have to wet or dry the probe during a run. `TargetDown` fires while the hub is off. The panel shows long phases of a field run as stale. The hub is a WireGuard client, and VPN clients are NATed into mgmt-net, so a compromised hub can reach mgmt-net.
+Known gaps: `wan_down` is the moment `fault.sh` announces it, so WAN `detection_s` is about 0 by construction. Hub `link_lost` exists only after a `.link_lost` stop, otherwise `detection_s` is empty. `wan_messages` is empty if the gateway restarted. `expected_readings` is an estimate: a lost power message can count as a lost reading, and N2 loss in a node fault includes the outage. Latency samples exist only per pump action, so an operator may have to wet or dry the probe during a run. `TargetDown` fires while the hub is off. The panel shows long phases of a field run as stale.
 
 Manual: hub WireGuard keys, `forward-hub.sh` on the access VM, the Monitoring static route, hub certificates and users, `prepare-hub.sh`, SSH keys and sudoers, reflashing the nodes at the prompts.
 
@@ -197,3 +197,13 @@ Last full run on Windows, Python 3.12, `py -3.12 tools/run_tests.py`:
 | firmware (pytest) | 65 | 0 |
 
 Next step: the owner reviews and merges the pull request. Before any campaign, run on real systems: `validate-profiles.sh`, one `tc qdisc show` through the `profile_check` parser, the `broker_*` metric names, and the pilot matrix.
+
+## Revision 1, owner's corrections
+
+### 1. Hub may only answer
+
+Done: `infra/access/forward-hub.sh` writes two rules for the hub VPN address to `/etc/ufw/before.rules`, in `ufw-before-forward` and `ufw-before-input`: `ESTABLISHED,RELATED` accepted, everything else dropped. They come ahead of the stock rules and of the rule that lets VPN clients into mgmt-net. `docs/testbed.md` has the threat model. The known gap is gone.
+
+Consequence: the field orchestrator ran on the hub and opened SSH and MQTT connections to Cloud and Monitoring through the tunnel, which this rule forbids. It now runs on an operator machine on the hub uplink network, which is also a WireGuard client. It reaches the hub over SSH and captures the hub broker through `ssh -L`. `hub_ssh_host` is a new required setting. The hub no longer holds an SSH key for Cloud or Monitoring, and the Cloud capture no longer crosses the hub tunnel, so `mgmt_bytes` holds only scrapes and panel traffic. The operator machine must stay connected for a campaign, and run windows and `rx_ts` now use its clock, so an offset above 0.5 s to the hub makes a run `incomplete`.
+
+Tests: infra 387 passed and 4 skipped, experiments 306 passed. Not run: real iptables, ufw, ssh forwarding, an operator machine.

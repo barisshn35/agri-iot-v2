@@ -10,6 +10,7 @@ from . import collect
 from .capture import BrokerCapture, NullCapture
 from .envconfig import EXPERIMENTS_DIR, EnvError
 from .field_env import DEFAULT_ENV_NAME, FieldEnv, load_field_env
+from .field_forward import ForwardError, HubForward
 from .field_matrix import is_field_matrix, load_field_matrix
 from .field_orchestrator import IDLE, FieldCommands, FieldExecutor, FieldOrchestrator
 from .matrix import MatrixError, format_duration, summary_lines
@@ -19,7 +20,7 @@ from .state import OK, StateError, StateFile, pending_runs
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="run.py", description="Agri-IoT field orchestrator, runs on the hub")
+    parser = argparse.ArgumentParser(prog="run.py", description="Agri-IoT field orchestrator, runs on the operator machine")
     parser.add_argument("matrix", help="matrices/field-f1.yml or matrices/field-f2.yml")
     parser.add_argument("--env", default=str(EXPERIMENTS_DIR / DEFAULT_ENV_NAME), help="environment file")
     parser.add_argument("--dry-run", action="store_true", help="print the plan, condition count, duration and commands, run nothing")
@@ -150,6 +151,14 @@ def main(
         if problem:
             out(f"refused: {problem}")
             return 2
+    forward = None
+    if capture_factory is None:
+        forward = HubForward(env)
+        try:
+            forward.start()
+        except ForwardError as error:
+            out(f"refused: {error}")
+            return 2
     capture = capture_factory(env) if capture_factory else BrokerCapture(env, log=out)
     collect.write_json(
         campaign_dir / "campaign.json",
@@ -165,7 +174,11 @@ def main(
     except (ValueError, AttributeError):
         pass
 
-    report = orchestrator.run([condition.run_id for condition in todo])
+    try:
+        report = orchestrator.run([condition.run_id for condition in todo])
+    finally:
+        if forward is not None:
+            forward.stop()
     totals: dict[str, int] = {}
     for status in report.statuses.values():
         totals[status] = totals.get(status, 0) + 1

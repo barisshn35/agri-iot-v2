@@ -16,7 +16,9 @@ from agri_common.testing import FakeBroker
 from agri_exp import cli, field_cli, prom
 from agri_exp.capture import BrokerCapture
 from agri_exp.field_collect import ACTUATOR_COLUMNS, EDGE_SUMMARY_S, EVENT_COLUMNS, FAULT_COLUMNS, FIELD_TOPICS, POWER_COLUMNS, READING_COLUMNS, READING_INTERVAL_S, TRAFFIC_COLUMNS, WAN_COUNTER_COLUMNS, expected_readings, fault_events, id_parts, parse_fault_stdout, read_field_messages
+from agri_exp.envconfig import EnvError
 from agri_exp.field_env import HUB, build_field_env
+from agri_exp.field_forward import ForwardError, HubForward
 from agri_exp.field_matrix import build_field_matrix, is_field_matrix, load_field_matrix
 from agri_exp.field_orchestrator import FIELD_PHASES, FieldExecutor, FieldOrchestrator
 from agri_exp.matrix import RE_RUN_ID, MatrixError
@@ -35,6 +37,7 @@ def env_data(tmp_path, **changes):
     data = {
         "inventory": str(REPO / "infra" / "inventory.yml"),
         "wifi_if": "wlan0",
+        "hub_ssh_host": "192.0.2.10",
         "panel_internal_url": "http://127.0.0.1:8081/api/internal/broker-state",
         "brokers": {"hub": {"user": "orchestrator"}, "cloud": {"user": "orchestrator"}},
     }
@@ -98,6 +101,7 @@ class Bed:
         self.clock = FieldClock(self)
         self.log = []
         self.states = []
+        self.hub_clock_offset_s = 0.0
         self.panel = [CLEAR]
         self.arch = None
         self.flashed_arch = None
@@ -129,12 +133,12 @@ class Bed:
         reading_id = f"n1.7.{int(now)}.{self.seq}"
         upward.inject(
             "agri/sensors/n1",
-            {"device_id": "n1", "arch": arch, "ts": now, "soil_moisture": 25.0, "temp_c": 18.0, "humidity": 0.0, "source": "esp32", "msg_id": reading_id, "soil_moisture_30": 30.0},
+            {"device_id": "n1", "arch": arch, "ts": now, "soil_moisture": 25.0, "source": "esp32", "msg_id": reading_id, "soil_moisture_30": 30.0, "soil_temp_c": 18.0},
         )
         self.seq += 1
         upward.inject("agri/power/n1", {"device_id": "n1", "ts": now, "arch": arch, "tls": self.flashed_tls, "current_ma": 80.0, "voltage_v": 5.0, "power_mw": 400.0, "msg_id": f"n1.7.{int(now)}.{self.seq}.p"})
         if self.fault_active != "node":
-            upward.inject("agri/sensors/n2", {"device_id": "n2", "arch": arch, "ts": now, "soil_moisture": 100.0, "temp_c": 20.0, "humidity": 55.0, "source": "esp32", "msg_id": f"n2.3.{int(now)}.{self.seq}", "lux": 900.0})
+            upward.inject("agri/sensors/n2", {"device_id": "n2", "arch": arch, "ts": now, "temp_c": 20.0, "humidity": 55.0, "source": "esp32", "msg_id": f"n2.3.{int(now)}.{self.seq}", "lux": 900.0})
             upward.inject("agri/status/n2", {"node": "n2", "ts": now, "wan_state": "up", "queue_len": 0, "uptime_s": 9.0, "buffer_len": 0, "wifi_rssi": -60.0})
         upward.inject("agri/status/n1", {"node": "n1", "ts": now, "wan_state": "up", "queue_len": 0, "uptime_s": 9.0, "buffer_len": 0, "wifi_rssi": -55.0})
         if self.emit_rule and self.seq % 4 == 2:
@@ -178,6 +182,8 @@ class Bed:
             return Result(0, f"{self.wifi}\n{self.wifi * 2}\n")
         if argv[0] == "chronyc":
             return Result(0, CHRONY_OK)
+        if argv[0] == "date":
+            return Result(0, f"{self.clock.now() + self.hub_clock_offset_s:.3f}\n")
         if argv[0] == "git":
             return Result(0, "0123456789012345678901234567890123456789 2026-11-01T00:00:00+00:00\n")
         if argv[0] == "docker":
@@ -317,18 +323,19 @@ def test_env_needs_the_wifi_interface(tmp_path):
         build_field_env(env_data(tmp_path, wifi_if=""), EXPERIMENTS)
 
 
-def test_cloud_capture_goes_through_the_tunnel_not_the_public_address(rig):
+def test_cloud_capture_uses_the_mgmt_address_not_the_public_one(rig):
     assert rig.env.brokers["cloud"].host == "10.20.0.11"
     assert rig.env.brokers["cloud"].tls is True
     assert rig.env.brokers["hub"].host == "127.0.0.1"
     assert rig.env.brokers["hub"].settings().client_id == "orchestrator-hub"
 
 
-def test_executor_runs_hub_commands_locally_and_the_rest_over_ssh(rig):
+def test_executor_reaches_the_hub_over_its_uplink_and_the_rest_over_the_vpn(rig):
     executor = FieldExecutor(rig.env)
     from agri_exp.remote import RemoteCmd
 
-    assert executor.argv(RemoteCmd(HUB, ("ls",), "x"))[:2] == ["sh", "-c"]
+    hub = executor.argv(RemoteCmd(HUB, ("ls",), "x"))
+    assert hub[0] == "ssh" and any("192.0.2.10" in part for part in hub)
     remote = executor.argv(RemoteCmd("cloud", ("ls",), "x"))
     assert remote[0] == "ssh" and any("10.20.0.11" in part for part in remote)
     assert any("10.20.0.10" in part for part in executor.argv(RemoteCmd("monitoring", ("ls",), "x")))
@@ -438,16 +445,24 @@ def test_readings_hold_the_values_as_received(rig):
     assert {row["pressure_hpa"] for row in n1} == {""}
 
 
-def test_analysis_keeps_the_placeholders_out_of_its_tables():
-    text = (REPO / "analysis" / "field.py").read_text(encoding="utf-8")
-    assert '"n1": {"humidity"' in text and '"n2": {"soil_moisture"' in text
+def test_readings_keep_their_columns_and_leave_unsent_fields_empty(rig):
+    _, run_dir, _ = rig.run_single(matrix_of())
+    with (run_dir / "readings.csv").open(encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(stream)
+        assert reader.fieldnames == READING_COLUMNS
+        readings = list(reader)
+    n1 = [row for row in readings if row["device_id"] == "n1"]
+    n2 = [row for row in readings if row["device_id"] == "n2"]
+    assert {(row["temp_c"], row["humidity"]) for row in n1} == {("", "")}
+    assert {row["soil_moisture"] for row in n2} == {""}
+    assert {row["soil_moisture"] for row in n1} == {"25.0"}
 
 
 def test_raw_capture_keeps_the_original_values(rig):
     _, run_dir, _ = rig.run_single(matrix_of())
     with gzip.open(run_dir / "mqtt_hub.jsonl.gz", "rt", encoding="utf-8") as stream:
         lines = [json.loads(line) for line in stream]
-    assert any(line["topic"] == "agri/sensors/n2" and json.loads(line["payload"])["soil_moisture"] == 100.0 for line in lines)
+    assert any(line["topic"] == "agri/sensors/n2" and json.loads(line["payload"])["humidity"] == 55.0 for line in lines)
 
 
 def test_msg_id_parts():
@@ -1018,3 +1033,70 @@ def test_virtual_placement_table_is_untouched_by_field_rows():
     from agri_exp.envconfig import PLACEMENT_TABLE
 
     assert not [key for key in load_placement(PLACEMENT_TABLE) if key[1] == "hub"]
+
+
+class FakeForwardProcess:
+    def __init__(self, exit_code=None):
+        self.returncode = exit_code
+        self.terminated = False
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+
+    def wait(self, timeout):
+        return 0
+
+    def kill(self):
+        self.terminated = True
+
+
+def test_hub_forward_binds_the_local_port_to_the_hub_broker(rig):
+    argv = HubForward(rig.env).argv()
+    assert argv[0] == "ssh" and argv[-1].endswith("@192.0.2.10")
+    assert "--" not in argv
+    assert argv[argv.index("-L") + 1] == "127.0.0.1:18830:127.0.0.1:1883"
+    assert "-N" in argv and "ExitOnForwardFailure=yes" in argv
+
+
+def test_hub_capture_uses_the_forwarded_port(rig):
+    broker = rig.env.brokers["hub"]
+    assert (broker.host, broker.port) == ("127.0.0.1", 18830)
+
+
+def test_hub_forward_waits_for_the_port_and_stops(rig):
+    answers = iter([False, False, True])
+    process = FakeForwardProcess()
+    forward = HubForward(rig.env, spawn=lambda argv: process, is_open=lambda host, port: next(answers), sleep=lambda s: None)
+    forward.start()
+    forward.stop()
+    assert process.terminated
+
+
+def test_hub_forward_refuses_a_port_in_use(rig):
+    forward = HubForward(rig.env, spawn=lambda argv: pytest.fail("must not start"), is_open=lambda host, port: True)
+    with pytest.raises(ForwardError, match="already in use"):
+        forward.start()
+
+
+def test_hub_forward_reports_a_failed_ssh(rig):
+    forward = HubForward(rig.env, spawn=lambda argv: FakeForwardProcess(255), is_open=lambda host, port: False, sleep=lambda s: None)
+    with pytest.raises(ForwardError, match="exit 255"):
+        forward.start()
+
+
+def test_environment_needs_the_hub_uplink_address(tmp_path):
+    data = env_data(tmp_path)
+    del data["hub_ssh_host"]
+    with pytest.raises(EnvError, match="hub_ssh_host"):
+        build_field_env(data, tmp_path)
+
+
+def test_a_far_operator_clock_makes_the_run_incomplete(rig):
+    rig.bed.hub_clock_offset_s = 5.0
+    status, _, meta = rig.run_single(matrix_of(fault=["wan"], fault_s=[60]))
+    assert status == "incomplete"
+    assert any(gap["kind"] == "operator_clock" for gap in meta["gaps"])
+    assert meta["operator_clock_offset_s"] > 0.5

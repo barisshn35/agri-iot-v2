@@ -190,6 +190,88 @@ def test_forward_only_from_monitoring_to_the_hub_on_the_listed_ports():
     assert "ufw default deny routed" in output
 
 
+RETURN_ONLY = [
+    f"-A {chain} -i wg0 -s {HUB}/32 {rule}"
+    for chain in ("ufw-before-input", "ufw-before-forward")
+    for rule in ("-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", "-j DROP")
+]
+BEFORE_RULES = "*filter\n:ufw-before-input - [0:0]\n:ufw-before-forward - [0:0]\n# End required lines\n-A ufw-before-forward -p icmp --icmp-type echo-request -j ACCEPT\nCOMMIT\n"
+
+
+def rule_lines(text):
+    return [line.strip() for line in text.splitlines() if line.strip().startswith("-A ufw-before-") and HUB in line]
+
+
+def forward_with_before_rules(tmp_path, before_rules, runs=1):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    fake_tool(tools, "id", body="echo 0")
+    fake_tool(tools, "ufw")
+    fake_tool(tools, "iptables")
+    rules = tmp_path / "before.rules"
+    rules.write_text(before_rules, encoding="utf-8", newline="\n")
+    folder = re.sub(r"^([A-Za-z]):", lambda match: "/" + match.group(1).lower(), posix(tools))
+    command = f'export PATH="{folder}:$PATH" UFW_BEFORE_RULES="{posix(rules)}"; "$@"'
+    env = {**os.environ, "PYTHON": sys.executable}
+    results = [
+        subprocess.run([BASH, "-c", command, "run", "bash", posix(FORWARD), "--mgmt-if", "ens192"], capture_output=True, text=True, env=env, timeout=120)
+        for _ in range(runs)
+    ]
+    return results, rules, tools / "calls.log"
+
+
+@needs_bash
+def test_dry_run_lets_the_hub_only_answer():
+    assert rule_lines(forward_dry()) == RETURN_ONLY
+
+
+@needs_bash
+def test_dry_run_allows_no_new_connection_from_the_hub():
+    output = forward_dry()
+    assert not re.search(rf"ufw route allow .*from {re.escape(HUB)}\b", output)
+    assert "--ctstate NEW" not in output
+
+
+@needs_bash
+def test_return_rule_comes_before_the_drop_in_each_chain():
+    for chain in ("ufw-before-input", "ufw-before-forward"):
+        rules = [rule for rule in rule_lines(forward_dry()) if rule.startswith(f"-A {chain} ")]
+        assert "ESTABLISHED,RELATED -j ACCEPT" in rules[0]
+        assert rules[1].endswith("-j DROP")
+
+
+@needs_bash
+def test_dry_run_keeps_the_rule_when_access_runs_on_monitoring(tmp_path):
+    def change(raw):
+        raw["access_host"] = "monitoring"
+        raw["vms"] = [vm for vm in raw["vms"] if vm["name"] != "access"]
+
+    output = forward_dry("--inventory", write_inventory(tmp_path, change))
+    assert rule_lines(output) == RETURN_ONLY
+    assert "ufw route allow" not in output
+
+
+@needs_bash
+def test_rules_go_ahead_of_every_stock_rule_and_are_written_once(tmp_path):
+    results, rules, calls = forward_with_before_rules(tmp_path, BEFORE_RULES, runs=2)
+    assert [result.returncode for result in results] == [0, 0], results[0].stderr
+    lines = rules.read_text(encoding="utf-8").splitlines()
+    assert lines.count("# BEGIN agri hub-return-only") == 1
+    assert rule_lines("\n".join(lines)) == RETURN_ONLY
+    assert lines.index("# End required lines") < lines.index("# BEGIN agri hub-return-only")
+    assert lines.index("# END agri hub-return-only") < lines.index("-A ufw-before-forward -p icmp --icmp-type echo-request -j ACCEPT")
+    assert calls.read_text().count("ufw reload") == 1
+
+
+@needs_bash
+def test_refuses_a_rules_file_without_the_required_mark(tmp_path):
+    results, rules, calls = forward_with_before_rules(tmp_path, "*filter\nCOMMIT\n")
+    assert results[0].returncode == 1
+    assert not calls.exists() or "ufw route" not in calls.read_text()
+    assert "End required lines" in results[0].stderr
+    assert rules.read_text(encoding="utf-8") == "*filter\nCOMMIT\n"
+
+
 @needs_bash
 def test_forward_never_opens_ssh_to_the_hub():
     assert not re.search(r"port 22\b", forward_dry())
@@ -218,7 +300,10 @@ def test_forward_refuses_nat_towards_the_tunnel(tmp_path):
 
 
 @needs_bash
-def test_forward_applies_rules_with_fake_tools(tmp_path):
+def test_forward_applies_rules_with_fake_tools(tmp_path, monkeypatch):
+    rules = tmp_path / "before.rules"
+    rules.write_text(BEFORE_RULES, encoding="utf-8", newline="\n")
+    monkeypatch.setenv("UFW_BEFORE_RULES", posix(rules))
     tools = tmp_path / "tools"
     tools.mkdir()
     fake_tool(tools, "id", body="echo 0")

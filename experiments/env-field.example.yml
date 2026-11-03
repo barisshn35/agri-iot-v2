@@ -1,6 +1,8 @@
 inventory: ../infra/inventory.yml
 data_dir: data
 wifi_if: wlp2s0
+hub_ssh_host: 192.0.2.10
+hub_forward_port: 18830
 panel_internal_url: http://127.0.0.1:8081/api/internal/broker-state
 ssh:
   user: agri
@@ -9,6 +11,7 @@ ssh:
   options: ["-o", "StrictHostKeyChecking=accept-new"]
 paths:
   repo_dir: ~/agri-iot-v2
+  hub_repo_dir: ~/agri-iot-v2
   monitoring_state_dir: ~/agri-iot-v2/experiments/state
 brokers:
   hub:

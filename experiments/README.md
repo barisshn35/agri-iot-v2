@@ -443,7 +443,7 @@ python run.py matrices/field-f1.yml
 python run.py matrices/field-f2.yml --only f2-fog-tls0-node-o120-k00
 ```
 
-It runs **on the hub**, from a checkout, with `cp env-field.example.yml env-field.yml`. SSH to the hub is open only from its uplink and the access VM forwards no SSH, so Monitoring cannot drive it. Hub commands run locally. Cloud and Monitoring commands go over SSH through the tunnel. Do not run a virtual campaign at the same time: they share Cloud and the panel state file, and the field target refuses to start if it sees a foreign run.
+It runs **on an operator machine**, from a checkout, with `cp env-field.example.yml env-field.yml`. That machine sits on the uplink network of the hub and is also a WireGuard client. It reaches the hub over SSH at `hub_ssh_host`, because SSH to the hub is open only from its uplink, and Cloud and Monitoring through its own tunnel. It cannot run on the hub: `infra/access/forward-hub.sh` lets the hub only answer connections, so the hub cannot open one to Cloud or Monitoring. It cannot run on Monitoring either, because the access VM forwards no SSH to the hub. The hub broker is captured through `ssh -L 127.0.0.1:<hub_forward_port>:127.0.0.1:1883`, which `field_cli` opens before a campaign and closes after it. If that forward ends during a campaign, the capture of the hub fails and the run is `incomplete`. The operator machine must be on NTP: run windows and `rx_ts` use its clock, the offset to the hub is recorded as `operator_clock_offset_s`, and above 0.5 s the run is `incomplete`.
 
 | Key of `env-field.yml` | Default | Meaning |
 |---|---|---|
@@ -452,7 +452,7 @@ It runs **on the hub**, from a checkout, with `cp env-field.example.yml env-fiel
 | `paths.repo_dir` | `~/agri-iot-v2` | Checkout on Cloud |
 | `paths.monitoring_state_dir` | `~/agri-iot-v2/experiments/state` | Where the panel reads `current.json` |
 | `brokers.hub` | `orchestrator` | 127.0.0.1:1883 |
-| `brokers.cloud` | `orchestrator` | 10.20.0.11:8883 with TLS, through the tunnel, so the capture counts as `mgmt_bytes` and never as data leaving the field |
+| `brokers.cloud` | `orchestrator` | 10.20.0.11:8883 with TLS, through the tunnel of the operator machine, so the capture crosses neither the WAN of the hub nor its tunnel |
 | `ssh`, `inventory`, `data_dir` | As above | |
 
 | Matrix | Runs | Conditions | Estimated |
@@ -478,7 +478,7 @@ Status: `invalid` when the firmware reports another mode or TLS, the panel holds
 
 ### Field run data layout
 
-The format is the one in `analysis/README.md`, section "Field input format". All paths are below `<data_dir>`, on the hub. Copy them to the analysis machine after a campaign, so no data crosses the WAN during a run.
+The format is the one in `analysis/README.md`, section "Field input format". All paths are below `<data_dir>`, on the operator machine. Copy them to the analysis machine after a campaign.
 
 ```
 field-f1/  campaign.json state.json index.csv _attempts/
@@ -497,7 +497,7 @@ field-f2/  campaign.json state.json index.csv _attempts/
 | `actuator.csv` | `run_id,msg_id,device_id,ts,action,reason,rx_ts` | `agri/actuator/+`. Endings `.link_lost`, `.max_run`, `.no_flow` are safety events |
 | `events.csv` | `run_id,ts,node,event,target` | See below |
 
-Rows are unique per message, sorted by time, and include everything captured, so filter on `window`. In `readings.csv` N1 `humidity` and N2 `soil_moisture` are **placeholders, not measurements**: 0 and 100 from the firmware, and N1 `temp_c` repeats the soil temperature. `analysis.field.NOT_MEASURED` keeps them out of its tables.
+Rows are unique per message, sorted by time, and include everything captured, so filter on `window`. `readings.csv` always has all its columns. A field the node did not send is an empty cell: N1 has no `temp_c` or `humidity`, N2 no `soil_moisture`.
 
 **Latency join.** Edge mode publishes no `agri/results`. The firmware reuses the reading `msg_id` on the actuator message, so `results.csv` in `edge` joins `agri/sensors/n1` and `agri/actuator/n1` on `msg_id`: `t_sensor` is the reading `ts`, `t_actuator` the actuator `ts`, `decision_ms` the actuator value, `t_decision` is `t_sensor + decision_ms`. Device stops have their own `msg_id` and never join. In `fog` and `cloud` the rows come from `agri/results/<arch>`, primary broker first. `decision_ms` in `edge` is rule time on the node, and in the other modes `t_decision - t_sensor` across the network.
 

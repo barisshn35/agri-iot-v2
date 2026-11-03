@@ -102,7 +102,7 @@ Required chart ids:
 |---|---|
 | `rq1_performance` | `rq1_latency_good`, `rq1_latency_rural`, `rq1_latency_poor` (p50, p95, p99 per architecture with CI), `rq1_scaling_p95`, `rq1_scaling_loss` (by device count, limit as a marker), `rq1_kruskal_table` (KW and ε²), `rq1_dunn_table` |
 | `rq2_resilience` | `rq2_decisions_during_outage`, `rq2_lost_messages`, `rq2_recovery_time` (outage length × store-and-forward), `rq2_field_f2_table` |
-| `rq3_cost_security` | `rq3_cloud_bytes_per_hour`, `rq3_cpu`, `rq3_memory`, `rq3_server_energy_estimated` (`estimated: true`), `rq3_anomaly_f1`, `rq3_inference_time`, `rq3_field_f1_table` |
+| `rq3_cost_security` | `rq3b_compute_traffic_table` (RQ3b main table: inference time, CPU, memory, traffic per architecture), `rq3b_compute_traffic_chart`, `rq3_inference_time`, `rq3_cloud_bytes_per_hour`, `rq3_cpu`, `rq3_memory`, `rq3_server_energy_estimated` (`estimated: true`), `rq3_field_f1_table`, `rq3_anomaly_validity_table` (validity check, not a result: see `docs/anomaly-detection.md`) |
 
 The loader is tested against a schema-valid fixture, `monitor/tests/fixtures/comparison_output`, which is not analysis output. The test with the real synthetic output of M6 comes with M6.
 
@@ -142,7 +142,7 @@ Monitoring 10.20.0.10 -> static route 10.30.0.0/24 via 10.20.0.5 -> access VM, u
 |---|---|---|
 | Hub client | `AllowedIPs` only 10.30.0.0/24 and 10.20.0.0/24, keepalive on, default route not in the tunnel. The hub MQTT uplink uses the public NSX address, outside the tunnel | `infra/access/hub.conf.example` |
 | Monitoring | Persistent route 10.30.0.0/24 via 10.20.0.5 | `infra/netplan/templates/_mgmt.tmpl`, from `add_routes` in the inventory code |
-| Access VM | Forwards from Monitoring to the hub VPN address only: 1883, 9100, 9108, 9110, 9111, 9112, 9234. Everything else stays `deny routed`, including other VPN clients and SSH | `infra/access/forward-hub.sh` |
+| Access VM | Forwards from Monitoring to the hub VPN address only: 1883, 9100, 9108, 9110, 9111, 9112, 9234. Everything else stays `deny routed`, including other VPN clients and SSH. From the hub address only `ESTABLISHED,RELATED` passes, so the hub can answer Monitoring but can open no connection into mgmt-net or to the access VM | `infra/access/forward-hub.sh` |
 | Source address | `setup-access.sh` masquerades only `-s 10.30.0.0/24 -o <mgmt>`. Monitoring to hub leaves through `wg0`, so no rule rewrites it, and replies follow conntrack. `forward-hub.sh` refuses to run when a NAT rule leaves through `wg0` | `infra/access/wg0.conf.example` |
 | Hub ufw | Those ports only from the Monitoring address on `wg0` | `infra/firewall-role.sh hub` |
 | Hub Docker | Published ports bypass ufw. DOCKER-USER drops the VPN-address ports unless they come in on `wg0` from Monitoring, and 1883, 8883 on the field address unless they come from the field network. Rules match the address before DNAT, because 1883 exists on both | `infra/firewall-role.sh hub` |
@@ -155,12 +155,12 @@ The hub is off most of the time, so `TargetDown` fires for its `node`, `mosquitt
 
 ### Non-interference in field runs
 
-The field orchestrator runs on the hub, because SSH to the hub is open only from its uplink and the access VM forwards no SSH. The panel reads `current.json` on Monitoring, so a state file on the hub would leave the panel connected.
+The field orchestrator runs on an operator machine on the hub uplink network, which is also a WireGuard client. The hub may only answer connections, so it cannot write to Monitoring itself. The panel reads `current.json` on Monitoring, so a state file on the hub would leave the panel connected.
 
 | Step | How |
 |---|---|
-| Closing | The orchestrator writes `current.json` to `paths.monitoring_state_dir` on Monitoring over SSH through the tunnel, atomically, at every phase change. Hub-to-Monitoring SSH arrives with the source address of the access VM, which the firewall allows. Any phase other than `idle` closes every panel broker connection, the hub one included |
-| Check | Before warm-up ends it runs `curl` on Monitoring against `127.0.0.1:8081/api/internal/broker-state`, since that listener is not reachable from the hub. `hub` must be in the answer and false. Any open connection, an unreachable panel or an answer without `hub` makes the run `invalid`. An empty `panel_internal_url` records `skipped` |
+| Closing | The orchestrator writes `current.json` to `paths.monitoring_state_dir` on Monitoring over SSH through its own tunnel, atomically, at every phase change. It arrives with the source address of the access VM, which the firewall allows. |
+| Check | Before warm-up ends it runs `curl` on Monitoring against `127.0.0.1:8081/api/internal/broker-state`, since that listener is reachable only on Monitoring. `hub` must be in the answer and false. Any open connection, an unreachable panel or an answer without `hub` makes the run `invalid`. An empty `panel_internal_url` records `skipped` |
 | No live file | `live.json` is not written, and `updated_at` changes only at a phase change, so a long phase shows as stale on the live page. Stale keeps the connections closed |
 | Other campaign | A field campaign refuses to start when `current.json` shows a run that is not in its plan, because the two would overwrite the state file |
 

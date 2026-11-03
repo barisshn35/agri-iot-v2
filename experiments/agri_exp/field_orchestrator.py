@@ -58,20 +58,19 @@ FAULT_NOT_RESTORED = 4
 FAULT_TARGETS = {"wan": "hub", "hub": "hub", "node": "n2"}
 FAULT_ACTIVE = 3
 RESTORED_SIGNAL_CODES = (129, 130, 131, 143)
+OPERATOR_CLOCK_LIMIT_S = 0.5
 Operator = Callable[[str], Any]
 
 
 class FieldExecutor(SshExecutor):
     def argv(self, command: RemoteCmd) -> list[str]:
-        if command.vm == HUB:
-            return [*self.local_shell, command.shell()]
         return [*self.ssh_argv(self.env.host_of(command.vm)), command.shell()]
 
 
 class FieldCommands:
     def __init__(self, env: FieldEnv):
         self.env = env
-        self.local = env.local_repo.rstrip("/")
+        self.local = env.hub_repo_dir.rstrip("/")
         self.cloud_compose = env.repo_dir.rstrip("/") + "/infra/compose"
         self.state_dir = env.monitoring_state_dir.rstrip("/")
 
@@ -126,6 +125,9 @@ class FieldCommands:
 
     def images(self, vm: str) -> RemoteCmd:
         return RemoteCmd(vm, ("docker", "ps", "--filter", f"label=com.docker.compose.project=agri-{vm}", "--format", "{{.Names}} {{.Image}}"), "container images", timeout_s=30, check=False)
+
+    def hub_clock(self) -> RemoteCmd:
+        return RemoteCmd(HUB, ("date", "+%s.%N"), "hub clock", timeout_s=30, check=False)
 
     def state_write(self, data: dict[str, Any]) -> RemoteCmd:
         encoded = base64.b64encode(json.dumps(data, separators=(",", ":")).encode()).decode()
@@ -632,6 +634,19 @@ class FieldOrchestrator:
     def _read_clocks(self) -> dict[str, Any]:
         return {vm: collect.parse_chrony(self.executor.run(self.commands.chrony(vm)).stdout) for vm in (HUB, CLOUD)}
 
+    def _check_operator_clock(self, meta: dict[str, Any]) -> None:
+        before = self.clock.now()
+        answer = self.executor.run(self.commands.hub_clock())
+        after = self.clock.now()
+        try:
+            offset = float(answer.stdout.strip()) - (before + after) / 2
+        except ValueError:
+            meta["warnings"].append("hub clock not read, the operator clock offset is unknown")
+            return
+        meta["operator_clock_offset_s"] = offset
+        if abs(offset) > OPERATOR_CLOCK_LIMIT_S:
+            self._gap(meta, "operator_clock", f"operator clock is {offset:.3f} s from the hub, windows and arrival times use it")
+
     def _collect(self, condition: FieldCondition, run_dir: Path, meta: dict[str, Any]) -> None:
         self._collect_brokers(condition, meta)
         messages = read_field_messages(run_dir, condition.run_id, condition.arch)
@@ -648,6 +663,7 @@ class FieldOrchestrator:
             meta["warnings"].append("no result records in this run, the rule made no decision or none was confirmed")
         collect.compress_raw(run_dir, RAW_BROKERS)
         meta["clock_offset"]["end"] = self._read_clocks()
+        self._check_operator_clock(meta)
         self._check_clocks(condition, meta)
         meta["panel_state_failures"] = self.state_failures
 

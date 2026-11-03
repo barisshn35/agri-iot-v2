@@ -42,7 +42,7 @@ Nodes connect only to the hub broker in every mode.
 | `field-f1.yml` | architecture {edge, fog, cloud} × TLS {off, on}, 3 × 15 min | 18 | N1 energy, latency, Wi-Fi and WAN bytes, data leaving the field |
 | `field-f2.yml` | fault {wan, hub, node N2} × architecture, fault 2 min (wan also 10 min), 3 repetitions | 36 | decisions during the fault, pump state, data loss, detection and recovery time |
 
-The orchestrator field target runs on the hub. `experiments/README.md`, section "Field target", has the commands and the data layout.
+The orchestrator field target runs on an operator machine on the hub uplink network, which is also a WireGuard client. `experiments/README.md`, section "Field target", has the commands and the data layout.
 
 "Data leaving the field" is only traffic between the hub and Cloud:8883, `wan_tx_bytes` in `traffic.csv`. Tunnel traffic is a separate column, `mgmt_bytes`.
 
@@ -80,7 +80,7 @@ sudo infra/access/forward-hub.sh --mgmt-if ens192
 sudo ufw status numbered
 ```
 
-Seven `route allow` rules must appear, all from 10.20.0.10 to 10.30.0.2. With `access_host: monitoring` the script does nothing, the hub filters on 10.30.0.1 instead, and no static route is rendered.
+Seven `route allow` rules must appear, all from 10.20.0.10 to 10.30.0.2, and `sudo iptables -S ufw-before-forward | head -3` must show the two rules for 10.30.0.2: `ESTABLISHED,RELATED` accepted, everything else dropped. The script writes them once to `/etc/ufw/before.rules`, ahead of the stock rules. The same pair is in `ufw-before-input`, so the hub can open no connection to the access VM itself. With `access_host: monitoring` the script writes only these rules, the hub filters on 10.30.0.1 instead, and no static route is rendered.
 
 ### Monitoring static route
 
@@ -106,7 +106,7 @@ Fill the passwords and `UPSTREAM_MQTT_HOST` with the public NSX address, not 10.
 ### Before a campaign
 
 - Reflash both nodes for the first run. The orchestrator asks again whenever mode or TLS changes, because `MODE` and `MQTT_TLS` are build flags.
-- Create the orchestrator SSH key on the hub and install it on Cloud and Monitoring. It reaches them through the tunnel with the source address of the access VM.
+- Prepare the operator machine: a WireGuard client on the hub uplink network, on NTP, with `hub_ssh_host` in `env-field.yml`. Create the orchestrator SSH key there and install it on the hub, Cloud and Monitoring. Do not put this key on the hub.
 - Allow `sudo -n` for `field/fault.sh`, `field/wan-counter.sh` and `pkill` for that user on the hub.
 
 ## Limits

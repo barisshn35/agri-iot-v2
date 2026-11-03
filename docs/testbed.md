@@ -44,3 +44,19 @@ NSX-T has no SSL VPN here, so management access uses WireGuard on the access VM 
 | `clear` | – | – | – | – |
 
 netem is applied on both router exits, so RTT is about twice the one-way delay. Outages act on wan-b for 30 s, 2 min or 10 min, publish `agri/status/router`, and the link is always restored on signals.
+
+## Threat model: the field hub on the VPN
+
+The hub stands in a field and joins the WireGuard of the access VM, so it is treated as the VPN peer most likely to be taken over. Its broker and exporters must be readable from Monitoring, and it must not become a way into mgmt-net.
+
+| Threat | Control | Where |
+|---|---|---|
+| Hub opens connections into mgmt-net | On the access VM, traffic from the hub VPN address passes only with conntrack `ESTABLISHED,RELATED`, everything else is dropped. The rules come ahead of the rule that lets VPN clients into mgmt-net | `infra/access/forward-hub.sh`, `ufw-before-forward` |
+| Hub opens connections to the access VM | The same pair of rules on traffic to the host itself | `ufw-before-input` |
+| Hub reaches other VPN clients | `deny routed`, no rule from `wg0` to `wg0` | `infra/access/forward-hub.sh` |
+| Other hosts reach the hub through the tunnel | Only Monitoring, only 1883, 9100 and the exporter ports. Checked again on the hub by ufw and DOCKER-USER | `infra/access/forward-hub.sh`, `infra/firewall-role.sh hub` |
+| Panel writes to the field | The hub listener for the tunnel has its own password and ACL files, with only the read-only `monitor` user | `broker/hub/mosquitto.conf` |
+| Stolen orchestrator key on the hub | The hub holds no SSH key for Cloud or Monitoring, because the orchestrator runs on an operator machine | `experiments/README.md`, section "Field target" |
+
+What remains: the hub reaches Cloud at the public NSX address on 8883, protected by TLS, user and password, ACL and connection limit. A taken-over hub can read and publish what its `hub` role allows. These rules were tested only with `--dry-run` and fake tools, not on a real iptables.
+
