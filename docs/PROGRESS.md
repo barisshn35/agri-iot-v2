@@ -175,26 +175,26 @@ Manual: `n1` and `n2` users, `include/secrets.h` per node, calibration of soil, 
 
 All milestones are done. Nothing has run on a real VM, device, broker or Docker host, so the first real run is also the first integration test.
 
-Last full run, after Revision 1, on Windows, Python 3.12, `py -3.12 tools/run_tests.py`:
+Last full run, after Revision 2, on Windows, Python 3.12, `py -3.12 tools/run_tests.py`:
 
 | Package | Passed | Skipped |
 |---|---|---|
 | tools | 16 | 0 |
-| services/common | 116 | 0 |
+| services/common | 142 | 0 |
 | services/sfqueue | 29 | 0 |
-| services/decision | 71 | 0 |
-| services/gateway | 50 | 0 |
+| services/decision | 79 | 0 |
+| services/gateway | 54 | 0 |
 | services/vsensors | 60 | 0 |
 | services/nodewatch | 29 | 0 |
 | services/integration | 62 | 0 |
 | broker | 108 | 0 |
-| infra | 387 | 4 (`docker compose config`, runs in CI) |
+| infra | 389 | 4 (`docker compose config`, runs in CI) |
 | router | 141 | 0 |
-| analysis | 96 | 0 |
-| monitor | 395 | 1 (promtool, runs in CI) |
-| field | 103 | 0 |
-| experiments | 306 | 0 |
-| firmware (pytest) | 67 | 0 |
+| analysis | 114 | 0 |
+| monitor | 399 | 1 (promtool, runs in CI) |
+| field | 104 | 0 |
+| experiments | 305 | 0 |
+| firmware (pytest) | 71 | 0 |
 
 Next step: the owner reviews and merges the pull request. Before any campaign, run on real systems: `validate-profiles.sh`, one `tc qdisc show` through the `profile_check` parser, the `broker_*` metric names, and the pilot matrix.
 
