@@ -13,16 +13,15 @@ from pathlib import Path
 
 ROUTER_DIR = Path(__file__).resolve().parent.parent
 
-RTT_TOL_REL, RTT_TOL_ABS_MS = 0.10, 2.0
-MDEV_TOL_REL, MDEV_TOL_ABS_MS = 0.35, 1.0
-LOSS_SIGMAS, LOSS_TOL_MIN_PCT = 3.0, 0.5
-RATE_TOL_REL = 0.10
-PING_FRAME_BYTES = 98
+RTT_TOLERANCE = 0.10
+PING_COUNT = 1000
+BASELINE_PING_COUNT = 100
+WILSON_Z = 1.96
+UDP_OFFER_FACTOR = 1.2
+UDP_FLOOR_FACTOR = 0.9
+UDP_MIN_SECONDS = 20
 UDP_LEN = 1400
-UDP_OVERHEAD = 8 + 20 + 14
-LOSS_TEST_FRACTION = 0.5
-RATE_TEST_FACTOR = 1.25
-NO_RATE_UDP_BPS = 10_000_000
+NO_LIMIT_UDP_BPS = 100_000_000
 
 TIME_UNITS = {"us": 1e-3, "ms": 1.0, "s": 1000.0}
 RATE_UNITS = {"bit": 1, "kbit": 1e3, "mbit": 1e6, "gbit": 1e9}
@@ -33,7 +32,7 @@ RE_RATE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)(bit|kbit|mbit|gbit)$")
 RE_SSH_DEST = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*@?[A-Za-z0-9_.:-]*$")
 RE_HOST = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.:-]{0,251}[A-Za-z0-9])?$")
 RE_REMOTE_CMD = re.compile(r"^/[A-Za-z0-9_./-]+$")
-CSV_FIELDS = ["run_utc", "profile", "metric", "expected", "tolerance", "measured", "unit", "result", "note"]
+CSV_FIELDS = ["profile", "metric", "target", "measured", "lower", "upper", "result"]
 CSV_NAME = "testbed-validation.csv"
 
 
@@ -117,6 +116,8 @@ def parse_ping(text: str) -> dict:
     if not m:
         raise ValueError("no ping summary found")
     sent, received = int(m[1]), int(m[2])
+    if sent < 1:
+        raise ValueError("no packets sent")
     out = {"sent": sent, "received": received,
            "loss_pct": 100.0 * (sent - received) / sent if sent else None,
            "min": None, "avg": None, "max": None, "mdev": None}
@@ -152,106 +153,110 @@ def parse_iperf_udp(text: str) -> dict:
     return {"packets": int(packets), "lost_pct": float(lost_pct), "rx_bps": rx_bps}
 
 
-def parse_iperf_tcp(text: str) -> dict:
-    end = _iperf_doc(text)["end"]
-    rcv = end.get("sum_received") or {}
-    if rcv.get("bits_per_second") is None:
-        raise ValueError("iperf3: no TCP receiver throughput")
-    return {"rx_bps": float(rcv["bits_per_second"])}
+def rtt_bounds(delay_ms: float) -> tuple[float, float, float]:
+    target = 2 * delay_ms
+    return target, target * (1 - RTT_TOLERANCE), target * (1 + RTT_TOLERANCE)
 
 
-@dataclass(frozen=True)
-class Expected:
-    rtt_ms: float
-    mdev_ms: float
-    ping_loss_pct: float
-    udp_loss_pct: float
-    udp_rate_bps: float | None
+def mdev_target(jitter_ms: float, distribution: str | None) -> float | None:
+    if jitter_ms <= 0:
+        return None
+    sigma = jitter_ms if distribution == "normal" else jitter_ms / math.sqrt(3)
+    return math.sqrt(2) * sigma
 
 
-def expected_for(p: Profile, base_rtt_ms: float = 0.0, base_mdev_ms: float = 0.0) -> Expected:
-    serialisation_ms = 2 * PING_FRAME_BYTES * 8 / p.rate_bps * 1000.0 if p.rate_bps else 0.0
-    sigma = p.jitter_ms if p.distribution == "normal" else p.jitter_ms / math.sqrt(3)
-    loss = p.loss_pct / 100.0
-    return Expected(
-        rtt_ms=base_rtt_ms + 2 * p.delay_ms + serialisation_ms,
-        mdev_ms=math.sqrt(base_mdev_ms ** 2 + 2 * sigma ** 2),
-        ping_loss_pct=100.0 * (1 - (1 - loss) ** 2),
-        udp_loss_pct=100.0 * loss,
-        udp_rate_bps=p.rate_bps * UDP_LEN / (UDP_LEN + UDP_OVERHEAD) if p.rate_bps else None,
-    )
+def round_trip_loss(one_way: float) -> float:
+    return 1 - (1 - one_way) ** 2
 
 
-def loss_tolerance(expected_pct: float, n: int) -> float:
-    e = expected_pct / 100.0
-    sigma = math.sqrt(e * (1 - e) / n) * 100.0 if n > 0 else 100.0
-    return max(LOSS_TOL_MIN_PCT, LOSS_SIGMAS * sigma)
+def wilson_interval(q: float, n: int, z: float = WILSON_Z) -> tuple[float, float]:
+    if n < 1:
+        raise ValueError("no packets sent")
+    denominator = 1 + z ** 2 / n
+    centre = (q + z ** 2 / (2 * n)) / denominator
+    half = z * math.sqrt(q * (1 - q) / n + z ** 2 / (4 * n ** 2)) / denominator
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def udp_offered_bps(rate_bps: float) -> float:
+    return UDP_OFFER_FACTOR * rate_bps
+
+
+def udp_floor_bps(rate_bps: float, one_way: float) -> float:
+    return UDP_FLOOR_FACTOR * rate_bps * (1 - one_way)
 
 
 @dataclass
 class Row:
     profile: str
     metric: str
-    expected: float | None
-    tolerance: float | None
+    target: float | None
     measured: float | None
-    unit: str
+    lower: float | None
+    upper: float | None
     result: str
-    note: str = ""
 
 
-def _judge(profile: str, metric: str, exp: float, tol: float, meas: float | None, unit: str) -> Row:
-    if meas is None:
-        return Row(profile, metric, exp, tol, None, unit, "FAIL", "not measured")
-    return Row(profile, metric, exp, tol, meas, unit, "PASS" if abs(meas - exp) <= tol else "FAIL")
+def judge(profile: str, metric: str, target: float, measured: float | None, lower: float, upper: float | None) -> Row:
+    inside = measured is not None and lower <= measured and (upper is None or measured <= upper)
+    return Row(profile, metric, target, measured, lower, upper, "PASS" if inside else "FAIL")
 
 
-def evaluate(p: Profile, raw: dict, base_rtt_ms: float = 0.0, base_mdev_ms: float = 0.0) -> list[Row]:
-    e = expected_for(p, base_rtt_ms, base_mdev_ms)
+def info(profile: str, metric: str, target: float | None, measured: float | None) -> Row:
+    return Row(profile, metric, target, measured, None, None, "info" if measured is not None else "error")
+
+
+def read_ping(text: str, profile: str) -> dict | None:
+    try:
+        return parse_ping(text)
+    except ValueError as exc:
+        print(f"error: {profile}: {exc}", file=sys.stderr)
+        return None
+
+
+def read_udp_rx_bps(text: str | None, profile: str) -> float | None:
+    if text is None:
+        print(f"error: {profile}: iperf3 did not run", file=sys.stderr)
+        return None
+    try:
+        return parse_iperf_udp(text)["rx_bps"]
+    except ValueError as exc:
+        print(f"error: {profile}: {exc}", file=sys.stderr)
+        return None
+
+
+def evaluate(p: Profile, raw: dict) -> list[Row]:
+    one_way = p.loss_pct / 100.0
     rows: list[Row] = []
-    name = p.name
+    if raw.get("baseline") is not None:
+        baseline = read_ping(raw["baseline"], p.name)
+        rows.append(info(p.name, "baseline_rtt_ms", None, baseline["avg"] if baseline else None))
 
-    if raw.get("ping") is None:
-        rows.append(Row(name, "ping", None, None, None, "", "FAIL", "not measured"))
+    ping = read_ping(raw.get("ping") or "", p.name)
+    target, lower, upper = rtt_bounds(p.delay_ms)
+    q = round_trip_loss(one_way)
+    jitter_target = mdev_target(p.jitter_ms, p.distribution)
+    if ping is None:
+        rows.append(Row(p.name, "rtt_avg_ms", target, None, lower, upper, "error"))
+        rows.append(Row(p.name, "rtt_mdev_ms", jitter_target, None, None, None, "error"))
+        rows.append(Row(p.name, "rt_loss_pct", 100.0 * q, None, None, None, "error"))
     else:
-        try:
-            ping = parse_ping(raw["ping"])
-            rows.append(_judge(name, "rtt_avg_ms", e.rtt_ms, max(RTT_TOL_ABS_MS, RTT_TOL_REL * e.rtt_ms),
-                               ping["avg"], "ms"))
-            rows.append(_judge(name, "rtt_mdev_ms", e.mdev_ms, max(MDEV_TOL_ABS_MS, MDEV_TOL_REL * e.mdev_ms),
-                               ping["mdev"], "ms"))
-            rows.append(_judge(name, "ping_loss_pct", e.ping_loss_pct,
-                               loss_tolerance(e.ping_loss_pct, ping["sent"]), ping["loss_pct"], "%"))
-        except ValueError as exc:
-            rows.append(Row(name, "ping", None, None, None, "", "FAIL", str(exc)))
+        rows.append(judge(p.name, "rtt_avg_ms", target, ping["avg"], lower, upper))
+        rows.append(info(p.name, "rtt_mdev_ms", jitter_target, ping["mdev"]))
+        low, high = wilson_interval(q, ping["sent"])
+        rows.append(judge(p.name, "rt_loss_pct", 100.0 * q, ping["loss_pct"], 100.0 * low, 100.0 * high))
 
-    if raw.get("udp_loss") is None:
-        rows.append(Row(name, "udp_loss_pct", e.udp_loss_pct, None, None, "%", "FAIL", "not measured"))
+    rx_bps = read_udp_rx_bps(raw.get("udp"), p.name)
+    rx_kbit = None if rx_bps is None else rx_bps / 1000.0
+    if p.rate_bps is None:
+        rows.append(info(p.name, "udp_rx_kbit", None, rx_kbit))
     else:
-        try:
-            u = parse_iperf_udp(raw["udp_loss"])
-            rows.append(_judge(name, "udp_loss_pct", e.udp_loss_pct,
-                               loss_tolerance(e.udp_loss_pct, u["packets"]), u["lost_pct"], "%"))
-        except ValueError as exc:
-            rows.append(Row(name, "udp_loss_pct", e.udp_loss_pct, None, None, "%", "FAIL", str(exc)))
-
-    if e.udp_rate_bps is not None:
-        exp_k = e.udp_rate_bps / 1000.0
-        if raw.get("udp_rate") is None:
-            rows.append(Row(name, "udp_rate_kbit", exp_k, RATE_TOL_REL * exp_k, None, "kbit/s", "FAIL", "not measured"))
+        floor = udp_floor_bps(p.rate_bps, one_way) / 1000.0
+        expected = p.rate_bps * (1 - one_way) / 1000.0
+        if rx_kbit is None:
+            rows.append(Row(p.name, "udp_rx_kbit", expected, None, floor, None, "error"))
         else:
-            try:
-                u = parse_iperf_udp(raw["udp_rate"])
-                rows.append(_judge(name, "udp_rate_kbit", exp_k, RATE_TOL_REL * exp_k, u["rx_bps"] / 1000.0, "kbit/s"))
-            except ValueError as exc:
-                rows.append(Row(name, "udp_rate_kbit", exp_k, None, None, "kbit/s", "FAIL", str(exc)))
-    elif raw.get("tcp") is not None:
-        try:
-            t = parse_iperf_tcp(raw["tcp"])
-            rows.append(Row(name, "tcp_rate_kbit", None, None, t["rx_bps"] / 1000.0, "kbit/s", "INFO",
-                            "no rate limit in this profile"))
-        except ValueError as exc:
-            rows.append(Row(name, "tcp_rate_kbit", None, None, None, "kbit/s", "FAIL", str(exc)))
+            rows.append(judge(p.name, "udp_rx_kbit", expected, rx_kbit, floor, None))
     return rows
 
 
@@ -259,30 +264,26 @@ def switch_argv(a: argparse.Namespace, profile: str) -> list[str]:
     return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", a.router_ssh, "sudo", "-n", a.router_cmd, profile]
 
 
-def plan_profile(profile: str, p: Profile | None, a: argparse.Namespace) -> list[list[str]]:
+def plan_profile(profile: str, p: Profile, a: argparse.Namespace) -> list[list[str]]:
     steps: list[list[str]] = []
     if a.router_ssh:
+        steps.append(["switch", "-", *switch_argv(a, "clear")])
+        steps.append(["settle", "-", "sleep", f"{a.settle:g}"])
+        steps.append(["baseline", f"baseline_{profile}.txt", "ping", "-n", "-q", "-c", str(BASELINE_PING_COUNT), "-i", f"{a.interval:g}",
+                      "-W", "2", a.target])
         steps.append(["switch", "-", *switch_argv(a, profile)])
         steps.append(["settle", "-", "sleep", f"{a.settle:g}"])
     steps.append(["ping", f"ping_{profile}.txt", "ping", "-n", "-q", "-c", str(a.count), "-i", f"{a.interval:g}",
                   "-W", "2", a.target])
-    if p is None:
-        return steps
-    iperf = ["iperf3", "-c", a.target, "-p", str(a.iperf_port), "-t", str(a.udp_time), "-J"]
-    loss_bps = int(p.rate_bps * LOSS_TEST_FRACTION) if p.rate_bps else NO_RATE_UDP_BPS
-    steps.append(["udp_loss", f"udp_loss_{profile}.json", *iperf, "-u", "-l", str(UDP_LEN), "-b", str(loss_bps)])
-    if p.rate_bps:
-        rate_bps = int(p.rate_bps * RATE_TEST_FACTOR)
-        steps.append(["udp_rate", f"udp_rate_{profile}.json", *iperf, "-u", "-l", str(UDP_LEN), "-b", str(rate_bps)])
-    else:
-        steps.append(["tcp", f"tcp_{profile}.json", *iperf])
+    offered = udp_offered_bps(p.rate_bps) if p.rate_bps else a.no_limit_udp_bps
+    steps.append(["udp", f"udp_{profile}.json", "iperf3", "-c", a.target, "-p", str(a.iperf_port), "-t", str(a.udp_time), "-J",
+                  "-u", "-l", str(UDP_LEN), "-b", str(int(offered))])
     return steps
 
 
 def read_raw(out_dir: Path, profile: str) -> dict:
     raw = {}
-    for kind, name in (("ping", f"ping_{profile}.txt"), ("udp_loss", f"udp_loss_{profile}.json"),
-                       ("udp_rate", f"udp_rate_{profile}.json"), ("tcp", f"tcp_{profile}.json")):
+    for kind, name in (("baseline", f"baseline_{profile}.txt"), ("ping", f"ping_{profile}.txt"), ("udp", f"udp_{profile}.json")):
         f = out_dir / name
         raw[kind] = f.read_text(encoding="utf-8") if f.is_file() else None
     return raw
@@ -294,17 +295,16 @@ def _fmt(v: float | None) -> str:
 
 def print_table(rows: list[Row]) -> None:
     for r in rows:
-        print(f"{r.profile:8} {r.metric:15} expected={_fmt(r.expected):>10} tol={_fmt(r.tolerance):>9} "
-              f"measured={_fmt(r.measured):>10} {r.unit:7} {r.result} {r.note}".rstrip())
+        print(f"{r.profile:8} {r.metric:12} target={_fmt(r.target):>10} measured={_fmt(r.measured):>10} "
+              f"lower={_fmt(r.lower):>10} upper={_fmt(r.upper):>10} {r.result}")
 
 
-def write_csv(rows: list[Row], path: Path, run_utc: str) -> None:
+def write_csv(rows: list[Row], path: Path) -> None:
     with path.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(CSV_FIELDS)
         for r in rows:
-            w.writerow([run_utc, r.profile, r.metric, _fmt(r.expected), _fmt(r.tolerance), _fmt(r.measured),
-                        r.unit, r.result, r.note])
+            w.writerow([r.profile, r.metric, _fmt(r.target), _fmt(r.measured), _fmt(r.lower), _fmt(r.upper), r.result])
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -315,9 +315,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--router-cmd", default="/opt/agri-router/wan-profile.sh")
     ap.add_argument("--current", metavar="NAME")
     ap.add_argument("--profiles", default="")
-    ap.add_argument("--count", type=int, default=200)
+    ap.add_argument("--count", type=int, default=PING_COUNT)
     ap.add_argument("--interval", type=float, default=0.2)
-    ap.add_argument("--udp-time", type=int, default=15)
+    ap.add_argument("--udp-time", type=int, default=UDP_MIN_SECONDS)
+    ap.add_argument("--no-limit-udp-bps", type=int, default=NO_LIMIT_UDP_BPS)
     ap.add_argument("--iperf-port", type=int, default=5201)
     ap.add_argument("--settle", type=float, default=3.0)
     ap.add_argument("--out", type=Path)
@@ -344,8 +345,10 @@ def selected_profiles(ap, a, profiles: dict[str, Profile], aliases: dict[str, st
 
 
 def validate_args(ap, a) -> None:
-    if not 1 <= a.count <= 100_000 or not 0.002 <= a.interval <= 10 or not 1 <= a.udp_time <= 3600:
+    if not 1 <= a.count <= 100_000 or not 0.002 <= a.interval <= 10 or not UDP_MIN_SECONDS <= a.udp_time <= 3600:
         ap.error("--count, --interval or --udp-time out of range")
+    if a.no_limit_udp_bps < 1:
+        ap.error("--no-limit-udp-bps out of range")
     if not 1 <= a.iperf_port <= 65535:
         ap.error("--iperf-port out of range")
     if not 0 <= a.settle <= 600:
@@ -361,7 +364,7 @@ def validate_args(ap, a) -> None:
 def run_plan(a, names: list[str], profiles: dict[str, Profile], run_utc: str) -> int:
     out_dir = a.out or Path(f"validation-{run_utc}")
     print(f"out\t{out_dir.as_posix()}")
-    steps = plan_profile("clear", None, a) if a.router_ssh else []
+    steps: list[list[str]] = []
     for name in names:
         steps += plan_profile(name, profiles[name], a)
     for step in steps:
@@ -371,29 +374,19 @@ def run_plan(a, names: list[str], profiles: dict[str, Profile], run_utc: str) ->
     return 0
 
 
-def run_evaluate(a, ap, names: list[str], profiles: dict[str, Profile], run_utc: str) -> int:
+def run_evaluate(a, ap, names: list[str], profiles: dict[str, Profile]) -> int:
     if a.out is None:
         ap.error("evaluate needs --out")
     rows: list[Row] = []
-    base_rtt, base_mdev = 0.0, 0.0
-    base_file = a.out / "ping_clear.txt"
-    if base_file.is_file():
-        try:
-            base = parse_ping(base_file.read_text(encoding="utf-8"))
-            if base["avg"] is not None:
-                base_rtt, base_mdev = base["avg"], base["mdev"] or 0.0
-                rows.append(Row("clear", "rtt_avg_ms", None, None, base["avg"], "ms", "INFO", "baseline"))
-                rows.append(Row("clear", "rtt_mdev_ms", None, None, base["mdev"], "ms", "INFO", "baseline"))
-        except ValueError as exc:
-            print(f"warning: baseline unreadable: {exc}", file=sys.stderr)
     for name in names:
-        rows += evaluate(profiles[name], read_raw(a.out, name), base_rtt, base_mdev)
+        rows += evaluate(profiles[name], read_raw(a.out, name))
     print_table(rows)
     csv_path = a.out / CSV_NAME
-    write_csv(rows, csv_path, run_utc)
+    write_csv(rows, csv_path)
     failed = sum(r.result == "FAIL" for r in rows)
-    print(f"{failed} failed of {len(rows)} rows; CSV: {csv_path.as_posix()}")
-    return 1 if failed else 0
+    errors = sum(r.result == "error" for r in rows)
+    print(f"{failed} failed, {errors} errors of {len(rows)} rows; CSV: {csv_path.as_posix()}")
+    return 1 if failed or errors else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -409,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
     run_utc = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     if a.command == "plan":
         return run_plan(a, names, profiles, run_utc)
-    return run_evaluate(a, ap, names, profiles, run_utc)
+    return run_evaluate(a, ap, names, profiles)
 
 
 if __name__ == "__main__":

@@ -102,3 +102,14 @@ def test_dry_run_without_addresses_uses_placeholders(lab: Lab):
     lab.set_conf(WAN_A_ADDR="10.99.0.1", WAN_B_ADDR="10.99.0.2")
     r = lab.run("wan-profile.sh", "--dry-run", "good")
     assert r.rc == 0 and r.has("tc", "qdisc", "replace", "dev", "wan-b", "root", *NETEM["good"])
+
+
+@pytest.mark.parametrize("name", ["good", "rural", "poor", "bad", "clear"])
+def test_dry_run_sets_no_queue_size_and_no_child_qdisc(lab: Lab, name):
+    r = lab.run("wan-profile.sh", "--dry-run", name)
+    assert r.rc == 0, r.err
+    commands = [line for line in r.out.splitlines() if line.startswith("tc ")]
+    assert [line for line in commands if " del " in line or " replace " in line], r.out
+    for line in commands:
+        for word in ("limit", "parent", "pfifo"):
+            assert word not in line

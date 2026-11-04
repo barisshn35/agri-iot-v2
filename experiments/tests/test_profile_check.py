@@ -118,3 +118,30 @@ def test_dry_run_prints_the_read_and_does_not_judge(tmp_path):
     lines = []
     assert main([str(EXPERIMENTS / "matrices" / "pilot.yml"), "--dry-run", "--env", str(EXPERIMENTS / "env.example.yml"), "--data", str(tmp_path / "d")], out=lines.append) == 0
     assert any(line.endswith("$ tc qdisc show") for line in lines)
+
+
+TC_SAMPLES = {
+    "good": "qdisc netem 8001: dev ens224 root refcnt 2 limit 1000 delay 10ms  2ms\nqdisc netem 8002: dev ens256 root refcnt 2 limit 1000 delay 10ms  2ms\n",
+    "rural": "qdisc netem 8003: dev ens224 root refcnt 2 limit 1000 delay 60ms  15ms loss 1% rate 2Mbit\nqdisc netem 8004: dev ens256 root refcnt 2 limit 1000 delay 60ms  15ms loss 1% rate 2Mbit\n",
+    "poor": "qdisc netem 8005: dev ens224 root refcnt 2 limit 1000 delay 150ms  40ms loss 5% rate 512Kbit\nqdisc netem 8006: dev ens256 root refcnt 2 limit 1000 delay 150ms  40ms loss 5% rate 512Kbit\n",
+}
+TC_CLEAR = "qdisc noqueue 0: dev lo root refcnt 2\nqdisc fq_codel 0: dev ens224 root refcnt 2 limit 10240p flows 1024 quantum 1514\nqdisc fq_codel 0: dev ens256 root refcnt 2 limit 10240p flows 1024 quantum 1514\n"
+
+
+@pytest.mark.parametrize("profile, jitter_ms, rate_kbit", [("good", 2.0, None), ("rural", 15.0, 2000.0), ("poor", 40.0, 512.0)])
+def test_sample_tc_output_gives_jitter_and_rate(profile, jitter_ms, rate_kbit):
+    parsed = collect.parse_netem(TC_SAMPLES[profile])
+    assert sorted(parsed) == ["ens224", "ens256"]
+    for values in parsed.values():
+        assert values["jitter_ms"] == jitter_ms
+        assert values["rate_kbit"] == rate_kbit
+
+
+@pytest.mark.parametrize("profile", ["good", "rural", "poor"])
+def test_sample_tc_output_passes(profile):
+    assert check(profile, TC_SAMPLES[profile])["status"] == "pass"
+
+
+def test_sample_tc_output_of_clear_has_no_netem():
+    assert collect.parse_netem(TC_CLEAR) == {}
+    assert check("good", TC_CLEAR)["status"] == "fail"
