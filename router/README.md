@@ -103,19 +103,21 @@ The `iface` label is the logical link name, not the NIC name, because NIC names 
 ./validate-profiles.sh --current rural
 ```
 
-`--router-ssh` measures `clear` as a baseline and then every profile, and sets `clear` at the end, also when interrupted. It needs SSH from Fog to the router with `sudo -n`. If the firewall role does not allow this, apply one profile by hand on the router and use `--current NAME`.
+`--router-ssh` measures every profile and sets `clear` at the end, also when interrupted. It needs SSH from Fog to the router with `sudo -n`. If the firewall role does not allow this, apply one profile by hand on the router and use `--current NAME`.
 
-Other options: `--target` (10.10.3.1), `--profiles a,b`, `--count` (200), `--interval` (0.2), `--udp-time` (15), `--iperf-port` (5201), `--settle` (3), `--out DIR`, `--dry-run`.
+Other options: `--target` (10.10.3.1), `--profiles a,b`, `--count` (1000), `--interval` (0.2), `--udp-time` (20, the minimum), `--no-limit-udp-bps` (100000000), `--iperf-port` (5201), `--settle` (3), `--out DIR`, `--dry-run`.
 
-The CSV `testbed-validation.csv` has `run_utc, profile, metric, expected, tolerance, measured, unit, result, note`. `result` is `PASS`, `FAIL`, or `INFO` for rows with no target. A value that could not be measured is `FAIL`. Exit code: 0 no FAIL, 1 at least one FAIL or a failed profile switch, 2 invalid arguments.
+The CSV `testbed-validation.csv` has `profile, metric, target, measured, lower, upper, result`. `result` is `PASS`, `FAIL`, or `info` for a profile without a rate limit. A value that could not be measured is `FAIL`, except on such a profile, where it stays `info` with an empty `measured` and a warning. Exit code: 0 no FAIL, 1 at least one FAIL or a failed profile switch, 2 invalid arguments.
 
-| Metric | Expected | Tolerance |
-|---|---|---|
-| `rtt_avg_ms` | baseline + 2 × delay + serialisation of the ping frame | ±10 %, at least 2 ms |
-| `rtt_mdev_ms` | √(baseline² + 2σ²); σ = jitter for normal, jitter/√3 for uniform | ±35 %, at least 1 ms |
-| `ping_loss_pct` | 1 − (1 − loss)² | 3 binomial sigmas, at least 0.5 |
-| `udp_loss_pct` | loss, one way, offered at 50 % of the rate | 3 binomial sigmas, at least 0.5 |
-| `udp_rate_kbit` | rate × 1400/1442, offered at 125 % of the rate | ±10 % |
+The criterion is in `docs/testbed.md`. With `d`, `p` and `r` the delay, one-way loss and rate of the profile in `profiles.conf`:
+
+| Metric | Measurement | Target | Accepted |
+|---|---|---|---|
+| `rtt_avg_ms` | 1000 pings, Fog to Cloud | 2d | ±10 % |
+| `rt_loss_pct` | The same pings | q = 1 − (1 − p)² | 95 % Wilson interval of q for n sent pings |
+| `udp_rx_kbit` | iperf3 UDP at 1.2r for 20 s, receiver side | r(1 − p) | At least 0.9r(1 − p) |
+
+Without a rate limit, UDP is offered at `--no-limit-udp-bps`, so the reported value cannot exceed that rate. The functions `rtt_bounds`, `round_trip_loss`, `wilson_interval`, `udp_offered_bps` and `udp_floor_bps` in `lib/validate.py` hold these calculations.
 
 ## Not carried over
 

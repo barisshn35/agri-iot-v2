@@ -317,3 +317,13 @@ Tests: analysis 132 passed, monitor 399 passed and 1 skipped. Not run: the chart
 ### 9. Expected power results
 
 Done: `docs/placement.md` states as expected behaviour, with the owner's reasons, that the `edge` total is higher and grows with the Edge VM count, and that `fog` and `cloud` totals need no `vsensors` series. Documents only.
+
+## Profile validation criterion
+
+Before: `validate-profiles.sh` used 200 pings at baseline + 2d + serialisation ±10 %, at least 2 ms; an mdev check at ±35 %; ping and UDP loss at 3 binomial sigmas, at least 0.5 %; UDP rate at 125 % for 15 s against rate x 1400/1442 ±10 %; TCP as information. `profile_check` compares `tc qdisc show` with the profile and generates no traffic. `wan-profile.sh` gives netem no limit and no child qdisc.
+
+Done: the script now applies the thesis criterion, with values from `profiles.conf`: 1000 pings with a mean RTT within ±10 % of 2d; loss within the 95 % Wilson interval of q = 1 - (1 - p)^2; iperf3 UDP at 1.2r for at least 20 s with at least 0.9r(1 - p) at the receiver; `info` for a profile without a rate. `rtt_bounds`, `round_trip_loss`, `wilson_interval`, `udp_offered_bps` and `udp_floor_bps` are pure functions. The CSV is `profile, metric, target, measured, lower, upper, result`. The `clear` baseline, the mdev check, the separate UDP loss run and the TCP run are gone. `profile_check` and the netem queue are unchanged; new tests read jitter, rate and limit from sample `tc` output. `docs/testbed.md` states the criterion.
+
+Choices to review: a profile without a rate is offered 100 Mbit/s (`--no-limit-udp-bps`), so its value cannot show more than that. If iperf3 fails on such a profile, the row stays `info` with a warning, because it must not give PASS or FAIL. A 95 % interval rejects about 1 in 20 correct measurements.
+
+Not run: real `ping`, `iperf3`, `tc`. The sample `tc` lines are written from the expected format, not captured, and `parse_netem` does not return `limit`, so the limit test reads it from the line itself. Run `validate-profiles.sh` on the real path before a campaign.

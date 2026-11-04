@@ -102,3 +102,14 @@ def test_dry_run_without_addresses_uses_placeholders(lab: Lab):
     lab.set_conf(WAN_A_ADDR="10.99.0.1", WAN_B_ADDR="10.99.0.2")
     r = lab.run("wan-profile.sh", "--dry-run", "good")
     assert r.rc == 0 and r.has("tc", "qdisc", "replace", "dev", "wan-b", "root", *NETEM["good"])
+
+
+@pytest.mark.parametrize("name", ["good", "rural", "poor"])
+def test_netem_keeps_its_default_queue_and_limit(lab: Lab, name):
+    r = lab.run("wan-profile.sh", "--dry-run", name)
+    assert r.rc == 0, r.err
+    commands = [line for line in r.out.splitlines() if "tc qdisc replace" in line]
+    assert len(commands) == 2
+    for line in commands:
+        assert " root netem delay " in line
+        assert " limit " not in line and "pfifo" not in line and " parent " not in line and " handle " not in line

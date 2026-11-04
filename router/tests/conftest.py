@@ -148,43 +148,37 @@ exit 0
 
 FAKE_PING = r"""#!/usr/bin/env bash
 printf 'ping %s\n' "$*" >> "$FAKE_DIR/events.log"
-profile=clear
-[[ ! -f $FAKE_DIR/remote_profile ]] || profile=$(cat "$FAKE_DIR/remote_profile")
+profile=$(cat "$FAKE_DIR/remote_profile")
 case $profile in
-  clear) avg=0.400; mdev=0.100; received=200 ;;
-  good) avg=20.400; mdev=1.700; received=200 ;;
-  rural) avg=121.000; mdev=21.000; received=196 ;;
-  poor) avg=302.000; mdev=56.000; received=180 ;;
+  good) avg=20.400; received=1000 ;;
+  rural) avg=121.000; received=980 ;;
+  poor) avg=302.000; received=902 ;;
 esac
 if [[ -n ${FAKE_PING_AVG:-} ]]; then avg=$FAKE_PING_AVG; fi
-printf '200 packets transmitted, %s received, x%% packet loss, time 39805ms\n' "$received"
-printf 'rtt min/avg/max/mdev = 0.100/%s/900.000/%s ms\n' "$avg" "$mdev"
-[[ $received == 200 ]]
+if [[ -n ${FAKE_PING_RECEIVED:-} ]]; then received=$FAKE_PING_RECEIVED; fi
+printf '1000 packets transmitted, %s received, x%% packet loss, time 199805ms\n' "$received"
+printf 'rtt min/avg/max/mdev = 0.100/%s/900.000/9.000 ms\n' "$avg"
+[[ $received == 1000 ]]
 """
 
 FAKE_IPERF3 = r"""#!/usr/bin/env bash
 printf 'iperf3 %s\n' "$*" >> "$FAKE_DIR/events.log"
 profile=$(cat "$FAKE_DIR/remote_profile")
 case $profile in
-  good) lost=0.0; limit=10000000 ;;
+  good) lost=0.0; limit=94000000 ;;
   rural) lost=1.0; limit=1941747 ;;
   poor) lost=5.0; limit=497087 ;;
 esac
 offered=0
-tcp=1
 while (( $# > 0 )); do
   case $1 in
     -b) offered=$2; shift ;;
-    -u) tcp=0 ;;
   esac
   shift
 done
-if (( tcp == 1 )); then
-  printf '{"end": {"sum_received": {"bits_per_second": 900000000}}}\n'
-  exit 0
-fi
 rx=$offered
 (( rx <= limit )) || rx=$limit
+if [[ -n ${FAKE_IPERF_RX:-} ]]; then rx=$FAKE_IPERF_RX; fi
 printf '{"end": {"sum_received": {"bits_per_second": %s, "lost_percent": %s, "packets": 20000}}}\n' "$rx" "$lost"
 """
 

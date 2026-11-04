@@ -13,7 +13,7 @@ Two Edge VMs at the start. `infra/inventory.yml` and `infra/edge-new.sh` add mor
 
 ## Networks
 
-mgmt-net is 10.20.0.0/24 with gateway 10.20.0.1 (NSX-T Edge Gateway). SSH, NTP, Prometheus and updates use it. Experiment networks have no gateway, only persistent netplan routes. Fog does not forward IP. Edge VMs reach the cloud only through the Fog broker. Interface names are not fixed in code (typical: ens192 mgmt, ens224, ens256).
+mgmt-net is 10.20.0.0/24 with gateway 10.20.0.1 (NSX Edge gateway). SSH, NTP, Prometheus and updates use it. Experiment networks have no gateway, only persistent netplan routes. Fog does not forward IP. Edge VMs reach the cloud only through the Fog broker. Interface names are not fixed in code (typical: ens192 mgmt, ens224, ens256).
 
 ## Common VM setup
 
@@ -23,7 +23,7 @@ Ubuntu Server 24.04 LTS from one template, with Docker and the compose plugin, c
 
 SSH is allowed only from the access VM and the Monitoring VM. The access VM is the entry point for people, through WireGuard. The Monitoring VM runs the orchestrator, which manages the other VMs over SSH during a campaign. A rule that allowed only the access VM would stop the orchestrator from working, and a jump through the access VM would make a management VM part of every experiment step. `infra/firewall-role.sh` reads both addresses from `infra/inventory.yml`.
 
-## NSX-T, managed by hand
+## NSX Edge gateway, managed by hand
 
 | Rule | Target | Note |
 |---|---|---|
@@ -32,7 +32,7 @@ SSH is allowed only from the access VM and the Monitoring VM. The access VM is t
 | DNAT 8883 | 10.20.0.11:8883 | no source restriction because the hub address can change; protected by TLS, user and password, ACL, connection limit |
 | DNAT UDP 51820 | access | WireGuard |
 
-NSX-T has no SSL VPN here, so management access uses WireGuard on the access VM (VPN 10.30.0.0/24, clients NATed into mgmt-net). Only management traffic uses it; the hub MQTT traffic does not. The setup script does not depend on the role, so it can run on Monitoring when the quota is short (`access_host` in `inventory.yml`). Keys are generated on each client; the server receives public keys only.
+The environment is moving to NSX-T, and NSX-T has no SSL VPN, so management access uses WireGuard on the access VM (VPN 10.30.0.0/24, clients NATed into mgmt-net). Only management traffic uses it; the hub MQTT traffic does not. The setup script does not depend on the role, so it can run on Monitoring when the quota is short (`access_host` in `inventory.yml`). Keys are generated on each client; the server receives public keys only.
 
 ## Network profiles
 
@@ -44,6 +44,28 @@ NSX-T has no SSL VPN here, so management access uses WireGuard on the access VM 
 | `clear` | – | – | – | – |
 
 netem is applied on both router exits, so RTT is about twice the one-way delay. Outages act on wan-b for 30 s, 2 min or 10 min, publish `agri/status/router`, and the link is always restored on signals.
+
+## Profile validation
+
+`router/validate-profiles.sh` runs on the Fog VM against the Cloud VM, because only that path crosses both router exits. It reads the delay `d`, one-way loss `p` and rate `r` of each profile from `router/profiles.conf`.
+
+| Metric | Measurement | PASS when |
+|---|---|---|
+| RTT | Mean of 1000 pings | Within ±10 % of 2d |
+| Loss | Lost share of the same pings, n = 1000 | Within the 95 % Wilson interval of q = 1 − (1 − p)² for n. With p = 0, between 0 and the top of that interval |
+| Bandwidth | iperf3 UDP at 1.2r for at least 20 s, rate at the receiver | At least 0.9r(1 − p) |
+
+A profile without a rate limit (`good`) reports the measured bandwidth with the result `info`, not PASS or FAIL. Its UDP load is offered at a fixed 100 Mbit/s, so that value is the upper limit of what it can show.
+
+| Profile | 2d | RTT range | q | Loss range, n = 1000 | Bandwidth floor |
+|---|---|---|---|---|---|
+| `good` | 20 ms | 18 to 22 ms | 0 | 0 to 0.38 % | info |
+| `rural` | 120 ms | 108 to 132 ms | 1.99 % | 1.29 to 3.06 % | 1782 kbit/s |
+| `poor` | 300 ms | 270 to 330 ms | 9.75 % | 8.06 to 11.75 % | 437.8 kbit/s |
+
+The CSV has `profile, metric, target, measured, lower, upper, result`. A 95 % interval also rejects about 1 in 20 correct measurements, so a single loss FAIL close to a bound is a reason to repeat the run before changing anything.
+
+Separately, the orchestrator reads `tc qdisc show` on the router before each run (`profile_check`). It compares the configured delay, jitter, loss and rate, and generates no traffic. netem keeps its default queue and limit of 1000 packets, and `wan-profile.sh` adds neither a limit nor a child qdisc.
 
 ## Threat model: the field hub on the VPN
 
@@ -63,5 +85,5 @@ What remains:
 
 - A taken-over hub can send UDP to port 123 of Monitoring, which is a chrony exposure limited to that port.
 - A taken-over Monitoring VM controls the hub through SSH and `sudo -n` for the listed field scripts. Monitoring already manages every other VM, so this adds no new kind of risk, but it does bring the field system into its reach.
-- The hub reaches Cloud at the public NSX address on 8883, protected by TLS, user and password, ACL and connection limit. A taken-over hub can read and publish what its `hub` role allows.
+- The hub reaches Cloud at the public address of the NSX Edge gateway on 8883, protected by TLS, user and password, ACL and connection limit. A taken-over hub can read and publish what its `hub` role allows.
 - These rules were tested only with `--dry-run` and fake tools, not on a real iptables.
