@@ -102,7 +102,7 @@ def test_udp_offer_and_floor(rate, one_way, offered, floor):
 
 def test_rural_passes_with_the_values_of_the_profile():
     rows = by_metric(v.evaluate(PROFILES["rural"], {"ping": ping_text(avg=121.0, received=980), "udp": iperf_udp(1.94e6, 1.0)}))
-    assert {k: r.result for k, r in rows.items()} == {"rtt_avg_ms": "PASS", "rt_loss_pct": "PASS", "udp_rx_kbit": "PASS"}
+    assert {k: r.result for k, r in rows.items()} == {"rtt_avg_ms": "PASS", "rtt_mdev_ms": "info", "rt_loss_pct": "PASS", "udp_rx_kbit": "PASS"}
     assert (rows["rtt_avg_ms"].target, rows["rtt_avg_ms"].lower, rows["rtt_avg_ms"].upper) == pytest.approx((120.0, 108.0, 132.0))
     assert rows["rt_loss_pct"].target == pytest.approx(1.99)
     assert (rows["rt_loss_pct"].lower, rows["rt_loss_pct"].upper) == pytest.approx((1.290, 3.057), abs=2e-3)
@@ -141,10 +141,45 @@ def test_profile_without_a_rate_reports_bandwidth_as_info():
     assert row.target is None and row.lower is None and row.upper is None
 
 
-def test_profile_without_a_rate_stays_info_when_iperf_fails(capsys):
-    rows = by_metric(v.evaluate(PROFILES["good"], {"ping": ping_text(received=1000, avg=20.0), "udp": ""}))
-    assert rows["udp_rx_kbit"].result == "info" and rows["udp_rx_kbit"].measured is None
+@pytest.mark.parametrize("udp", [None, "", "not json", json.dumps({"start": {}, "end": {}, "error": "unable to connect"})])
+def test_profile_without_a_rate_gives_error_when_iperf_fails(capsys, udp):
+    rows = by_metric(v.evaluate(PROFILES["good"], {"ping": ping_text(received=1000, avg=20.0), "udp": udp}))
+    assert rows["udp_rx_kbit"].result == "error" and rows["udp_rx_kbit"].measured is None
     assert "good" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["good", "rural", "poor"])
+@pytest.mark.parametrize("ping", [None, "", "ping: connect: Network is unreachable", "0 packets transmitted, 0 received, 0% packet loss"])
+def test_ping_that_did_not_work_gives_error_on_every_profile(name, ping):
+    rows = by_metric(v.evaluate(PROFILES[name], {"ping": ping, "udp": iperf_udp(3e6, 0.0)}))
+    assert [rows[metric].result for metric in ("rtt_avg_ms", "rtt_mdev_ms", "rt_loss_pct")] == ["error"] * 3
+    assert rows["rtt_avg_ms"].measured is None
+
+
+@pytest.mark.parametrize("name", ["good", "rural", "poor"])
+def test_jitter_is_info_with_twice_the_profile_jitter_as_target(name):
+    rows = by_metric(v.evaluate(PROFILES[name], {"ping": ping_text(mdev=7.5), "udp": None}))
+    row = rows["rtt_mdev_ms"]
+    assert row.result == "info" and row.measured == 7.5
+    assert row.target == pytest.approx(2 * PROFILES[name].jitter_ms)
+    assert row.lower is None and row.upper is None
+
+
+def test_baseline_is_info_without_a_target():
+    rows = by_metric(v.evaluate(PROFILES["rural"], {"baseline": ping_text(sent=100, received=100, avg=0.5), "ping": None, "udp": None}))
+    row = rows["baseline_rtt_ms"]
+    assert row.result == "info" and row.measured == 0.5
+    assert row.target is None and row.lower is None and row.upper is None
+
+
+@pytest.mark.parametrize("baseline", ["", "garbage", ping_text(sent=100, received=0)])
+def test_baseline_that_gave_no_value_is_error(baseline):
+    rows = by_metric(v.evaluate(PROFILES["rural"], {"baseline": baseline, "ping": None, "udp": None}))
+    assert rows["baseline_rtt_ms"].result == "error"
+
+
+def test_no_baseline_row_when_none_was_planned():
+    assert "baseline_rtt_ms" not in by_metric(v.evaluate(PROFILES["rural"], {"baseline": None, "ping": ping_text(), "udp": None}))
 
 
 def test_thresholds_follow_profiles_conf(tmp_path):
@@ -157,9 +192,9 @@ def test_thresholds_follow_profiles_conf(tmp_path):
     assert rows["udp_rx_kbit"].lower == pytest.approx(0.9 * 1000 * 0.98)
 
 
-def test_missing_measurements_fail():
+def test_missing_measurements_are_errors():
     rows = by_metric(v.evaluate(PROFILES["rural"], {"ping": None, "udp": None}))
-    assert {r.result for r in rows.values()} == {"FAIL"}
+    assert {r.result for r in rows.values()} == {"error"}
     assert all(r.measured is None for r in rows.values())
 
 
@@ -167,7 +202,13 @@ def test_all_ping_lost_and_empty_iperf_output_fail():
     rows = by_metric(v.evaluate(PROFILES["rural"], {"ping": ping_text(received=0), "udp": ""}))
     assert rows["rtt_avg_ms"].result == "FAIL"
     assert rows["rt_loss_pct"].measured == 100 and rows["rt_loss_pct"].result == "FAIL"
-    assert rows["udp_rx_kbit"].result == "FAIL"
+    assert rows["rtt_mdev_ms"].result == "error"
+    assert rows["udp_rx_kbit"].result == "error"
+
+
+def test_zero_packets_is_not_a_ping_result():
+    with pytest.raises(ValueError):
+        v.parse_ping("0 packets transmitted, 0 received, 0% packet loss")
 
 
 def out_dir(tmp_path):
@@ -186,16 +227,17 @@ def switched_profiles(lab: Lab):
 def test_measures_every_profile_writes_csv_and_passes(lab: Lab, tmp_path):
     r = lab.run("validate-profiles.sh", "--router-ssh", "agri@router", "--out", out_dir(tmp_path), "--settle", "0")
     assert r.rc == 0, (r.out, r.err)
-    assert switched_profiles(lab) == ["good", "rural", "poor", "clear"]
+    assert switched_profiles(lab) == ["clear", "good", "clear", "rural", "clear", "poor", "clear"]
     rows = csv_rows(tmp_path)
     assert list(rows[0]) == ["profile", "metric", "target", "measured", "lower", "upper", "result"]
     assert {(row["profile"], row["metric"], row["result"]) for row in rows} == {
-        ("good", "rtt_avg_ms", "PASS"), ("good", "rt_loss_pct", "PASS"), ("good", "udp_rx_kbit", "info"),
-        ("rural", "rtt_avg_ms", "PASS"), ("rural", "rt_loss_pct", "PASS"), ("rural", "udp_rx_kbit", "PASS"),
-        ("poor", "rtt_avg_ms", "PASS"), ("poor", "rt_loss_pct", "PASS"), ("poor", "udp_rx_kbit", "PASS"),
+        ("good", "baseline_rtt_ms", "info"), ("good", "rtt_avg_ms", "PASS"), ("good", "rtt_mdev_ms", "info"), ("good", "rt_loss_pct", "PASS"), ("good", "udp_rx_kbit", "info"),
+        ("rural", "baseline_rtt_ms", "info"), ("rural", "rtt_avg_ms", "PASS"), ("rural", "rtt_mdev_ms", "info"), ("rural", "rt_loss_pct", "PASS"), ("rural", "udp_rx_kbit", "PASS"),
+        ("poor", "baseline_rtt_ms", "info"), ("poor", "rtt_avg_ms", "PASS"), ("poor", "rtt_mdev_ms", "info"), ("poor", "rt_loss_pct", "PASS"), ("poor", "udp_rx_kbit", "PASS"),
     }
     events = lab.events()
     assert sum(e.startswith("ping -n -q -c 1000 -i 0.2 -W 2 10.10.3.1") for e in events) == 3
+    assert sum(e.startswith("ping -n -q -c 100 -i 0.2 -W 2 10.10.3.1") for e in events) == 3
     iperf = [e for e in events if e.startswith("iperf3 ")]
     assert len(iperf) == 3 and all(" -t 20 " in e and " -u " in e for e in iperf)
     assert [e.split()[-1] for e in iperf] == ["100000000", "2400000", "614400"]
@@ -216,21 +258,42 @@ def test_bandwidth_below_the_floor_is_exit_1(lab: Lab, tmp_path):
     assert [row["result"] for row in csv_rows(tmp_path) if row["metric"] == "udp_rx_kbit"] == ["FAIL"]
 
 
-def test_failed_iperf3_is_a_fail_row_not_a_crash(lab: Lab, tmp_path):
+def test_failed_iperf3_is_an_error_row_not_a_crash(lab: Lab, tmp_path):
     lab.fake("iperf3", "#!/usr/bin/env bash\nexit 1\n")
     r = lab.run("validate-profiles.sh", "--router-ssh", "agri@router", "--out", out_dir(tmp_path), "--settle", "0",
                 "--profiles", "rural")
     assert r.rc == 1, (r.out, r.err)
-    assert any(row["metric"] == "udp_rx_kbit" and row["result"] == "FAIL" for row in csv_rows(tmp_path))
+    assert any(row["metric"] == "udp_rx_kbit" and row["result"] == "error" for row in csv_rows(tmp_path))
 
 
-def test_failed_iperf3_on_a_profile_without_a_rate_is_not_a_fail(lab: Lab, tmp_path):
+def test_failed_iperf3_on_a_profile_without_a_rate_is_an_error_and_a_nonzero_exit(lab: Lab, tmp_path):
     lab.fake("iperf3", "#!/usr/bin/env bash\nexit 1\n")
     r = lab.run("validate-profiles.sh", "--router-ssh", "agri@router", "--out", out_dir(tmp_path), "--settle", "0",
                 "--profiles", "good")
-    assert r.rc == 0, (r.out, r.err)
-    assert [row["result"] for row in csv_rows(tmp_path) if row["metric"] == "udp_rx_kbit"] == ["info"]
+    assert r.rc == 1, (r.out, r.err)
+    assert [row["result"] for row in csv_rows(tmp_path) if row["metric"] == "udp_rx_kbit"] == ["error"]
     assert "good" in r.err
+
+
+@pytest.mark.parametrize("body", ["exit 2", "echo garbage"])
+def test_ping_that_does_not_work_is_an_error_and_a_nonzero_exit_on_good(lab: Lab, tmp_path, body):
+    lab.fake("ping", f"#!/usr/bin/env bash\n{body}\n")
+    r = lab.run("validate-profiles.sh", "--router-ssh", "agri@router", "--out", out_dir(tmp_path), "--settle", "0",
+                "--profiles", "good")
+    assert r.rc == 1, (r.out, r.err)
+    results = {row["metric"]: row["result"] for row in csv_rows(tmp_path)}
+    assert results == {"baseline_rtt_ms": "error", "rtt_avg_ms": "error", "rtt_mdev_ms": "error", "rt_loss_pct": "error", "udp_rx_kbit": "info"}
+    assert switched_profiles(lab)[-1] == "clear"
+
+
+def test_baseline_is_measured_with_the_profile_removed(lab: Lab, tmp_path):
+    r = lab.run("validate-profiles.sh", "--router-ssh", "agri@router", "--out", out_dir(tmp_path), "--settle", "0",
+                "--profiles", "rural")
+    assert r.rc == 0, (r.out, r.err)
+    events = [e.split()[0] + " " + e.split()[-1] if e.startswith("ssh ") else " ".join(e.split()[:5]) for e in lab.events() if e.startswith(("ssh ", "ping "))]
+    assert events == ["ssh clear", "ping -n -q -c 100", "ssh rural", "ping -n -q -c 1000", "ssh clear"]
+    row = next(row for row in csv_rows(tmp_path) if row["metric"] == "baseline_rtt_ms")
+    assert row["measured"] == "0.400" and row["target"] == ""
 
 
 def test_failed_switch_stops_and_is_exit_1(lab: Lab, tmp_path):
@@ -245,7 +308,9 @@ def test_current_profile_without_ssh(lab: Lab, tmp_path):
     r = lab.run("validate-profiles.sh", "--current", "bad", "--out", out_dir(tmp_path))
     assert r.rc == 0, (r.out, r.err)
     assert switched_profiles(lab) == []
-    assert {row["profile"] for row in csv_rows(tmp_path)} == {"poor"}
+    rows = csv_rows(tmp_path)
+    assert {row["profile"] for row in rows} == {"poor"}
+    assert "baseline_rtt_ms" not in {row["metric"] for row in rows}
 
 
 def test_dry_run_prints_the_plan_only(lab: Lab, tmp_path):
@@ -253,8 +318,8 @@ def test_dry_run_prints_the_plan_only(lab: Lab, tmp_path):
     assert r.rc == 0, r.err
     lines = r.out.splitlines()
     pings = [line for line in lines if line.startswith("ping ")]
-    assert len(pings) == 3 and all(" -c 1000 " in line for line in pings)
-    assert [line.split()[-1] for line in lines if line.startswith("ssh ")] == ["good", "rural", "poor", "clear"]
+    assert sum(" -c 1000 " in line for line in pings) == 3 and sum(" -c 100 " in line for line in pings) == 3
+    assert [line.split()[-1] for line in lines if line.startswith("ssh ")] == ["clear", "good", "clear", "rural", "clear", "poor", "clear"]
     iperf = [line for line in lines if line.startswith("iperf3")]
     assert len(iperf) == 3 and all(" -u " in line and " -t 20 " in line for line in iperf)
     assert any(" -b 2400000 " in line and line.endswith("udp_rural.json") for line in iperf)

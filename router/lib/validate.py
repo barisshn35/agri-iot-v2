@@ -15,6 +15,7 @@ ROUTER_DIR = Path(__file__).resolve().parent.parent
 
 RTT_TOLERANCE = 0.10
 PING_COUNT = 1000
+BASELINE_PING_COUNT = 100
 WILSON_Z = 1.96
 UDP_OFFER_FACTOR = 1.2
 UDP_FLOOR_FACTOR = 0.9
@@ -115,6 +116,8 @@ def parse_ping(text: str) -> dict:
     if not m:
         raise ValueError("no ping summary found")
     sent, received = int(m[1]), int(m[2])
+    if sent < 1:
+        raise ValueError("no packets sent")
     out = {"sent": sent, "received": received,
            "loss_pct": 100.0 * (sent - received) / sent if sent else None,
            "min": None, "avg": None, "max": None, "mdev": None}
@@ -192,46 +195,61 @@ def judge(profile: str, metric: str, target: float, measured: float | None, lowe
     return Row(profile, metric, target, measured, lower, upper, "PASS" if inside else "FAIL")
 
 
-def read_ping(text: str | None, profile: str) -> dict | None:
-    if text is None:
-        print(f"warning: {profile}: ping not measured", file=sys.stderr)
-        return None
+def info(profile: str, metric: str, target: float | None, measured: float | None) -> Row:
+    return Row(profile, metric, target, measured, None, None, "info" if measured is not None else "error")
+
+
+def read_ping(text: str, profile: str) -> dict | None:
     try:
         return parse_ping(text)
     except ValueError as exc:
-        print(f"warning: {profile}: {exc}", file=sys.stderr)
+        print(f"error: {profile}: {exc}", file=sys.stderr)
         return None
 
 
 def read_udp_rx_bps(text: str | None, profile: str) -> float | None:
     if text is None:
-        print(f"warning: {profile}: iperf3 not measured", file=sys.stderr)
+        print(f"error: {profile}: iperf3 did not run", file=sys.stderr)
         return None
     try:
         return parse_iperf_udp(text)["rx_bps"]
     except ValueError as exc:
-        print(f"warning: {profile}: {exc}", file=sys.stderr)
+        print(f"error: {profile}: {exc}", file=sys.stderr)
         return None
 
 
 def evaluate(p: Profile, raw: dict) -> list[Row]:
     one_way = p.loss_pct / 100.0
-    ping = read_ping(raw.get("ping"), p.name)
-    target, lower, upper = rtt_bounds(p.delay_ms)
-    rows = [judge(p.name, "rtt_avg_ms", target, ping["avg"] if ping else None, lower, upper)]
+    rows: list[Row] = []
+    if raw.get("baseline") is not None:
+        baseline = read_ping(raw["baseline"], p.name)
+        rows.append(info(p.name, "baseline_rtt_ms", None, baseline["avg"] if baseline else None))
 
+    ping = read_ping(raw.get("ping") or "", p.name)
+    target, lower, upper = rtt_bounds(p.delay_ms)
     q = round_trip_loss(one_way)
-    sent = ping["sent"] if ping and ping["sent"] else PING_COUNT
-    low, high = wilson_interval(q, sent)
-    measured_loss = ping["loss_pct"] if ping else None
-    rows.append(judge(p.name, "rt_loss_pct", 100.0 * q, measured_loss, 100.0 * low, 100.0 * high))
+    jitter_target = 2 * p.jitter_ms
+    if ping is None:
+        rows.append(Row(p.name, "rtt_avg_ms", target, None, lower, upper, "error"))
+        rows.append(Row(p.name, "rtt_mdev_ms", jitter_target, None, None, None, "error"))
+        rows.append(Row(p.name, "rt_loss_pct", 100.0 * q, None, None, None, "error"))
+    else:
+        rows.append(judge(p.name, "rtt_avg_ms", target, ping["avg"], lower, upper))
+        rows.append(info(p.name, "rtt_mdev_ms", jitter_target, ping["mdev"]))
+        low, high = wilson_interval(q, ping["sent"])
+        rows.append(judge(p.name, "rt_loss_pct", 100.0 * q, ping["loss_pct"], 100.0 * low, 100.0 * high))
 
     rx_bps = read_udp_rx_bps(raw.get("udp"), p.name)
     rx_kbit = None if rx_bps is None else rx_bps / 1000.0
     if p.rate_bps is None:
-        rows.append(Row(p.name, "udp_rx_kbit", None, rx_kbit, None, None, "info"))
+        rows.append(info(p.name, "udp_rx_kbit", None, rx_kbit))
     else:
-        rows.append(judge(p.name, "udp_rx_kbit", p.rate_bps * (1 - one_way) / 1000.0, rx_kbit, udp_floor_bps(p.rate_bps, one_way) / 1000.0, None))
+        floor = udp_floor_bps(p.rate_bps, one_way) / 1000.0
+        expected = p.rate_bps * (1 - one_way) / 1000.0
+        if rx_kbit is None:
+            rows.append(Row(p.name, "udp_rx_kbit", expected, None, floor, None, "error"))
+        else:
+            rows.append(judge(p.name, "udp_rx_kbit", expected, rx_kbit, floor, None))
     return rows
 
 
@@ -242,6 +260,10 @@ def switch_argv(a: argparse.Namespace, profile: str) -> list[str]:
 def plan_profile(profile: str, p: Profile, a: argparse.Namespace) -> list[list[str]]:
     steps: list[list[str]] = []
     if a.router_ssh:
+        steps.append(["switch", "-", *switch_argv(a, "clear")])
+        steps.append(["settle", "-", "sleep", f"{a.settle:g}"])
+        steps.append(["baseline", f"baseline_{profile}.txt", "ping", "-n", "-q", "-c", str(BASELINE_PING_COUNT), "-i", f"{a.interval:g}",
+                      "-W", "2", a.target])
         steps.append(["switch", "-", *switch_argv(a, profile)])
         steps.append(["settle", "-", "sleep", f"{a.settle:g}"])
     steps.append(["ping", f"ping_{profile}.txt", "ping", "-n", "-q", "-c", str(a.count), "-i", f"{a.interval:g}",
@@ -254,7 +276,7 @@ def plan_profile(profile: str, p: Profile, a: argparse.Namespace) -> list[list[s
 
 def read_raw(out_dir: Path, profile: str) -> dict:
     raw = {}
-    for kind, name in (("ping", f"ping_{profile}.txt"), ("udp", f"udp_{profile}.json")):
+    for kind, name in (("baseline", f"baseline_{profile}.txt"), ("ping", f"ping_{profile}.txt"), ("udp", f"udp_{profile}.json")):
         f = out_dir / name
         raw[kind] = f.read_text(encoding="utf-8") if f.is_file() else None
     return raw
@@ -355,8 +377,9 @@ def run_evaluate(a, ap, names: list[str], profiles: dict[str, Profile]) -> int:
     csv_path = a.out / CSV_NAME
     write_csv(rows, csv_path)
     failed = sum(r.result == "FAIL" for r in rows)
-    print(f"{failed} failed of {len(rows)} rows; CSV: {csv_path.as_posix()}")
-    return 1 if failed else 0
+    errors = sum(r.result == "error" for r in rows)
+    print(f"{failed} failed, {errors} errors of {len(rows)} rows; CSV: {csv_path.as_posix()}")
+    return 1 if failed or errors else 0
 
 
 def main(argv: list[str] | None = None) -> int:

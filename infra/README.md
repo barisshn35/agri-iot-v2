@@ -29,7 +29,7 @@ All scripts run with `bash <script>`, take `--dry-run` and return 2 on bad argum
 8. Brokers: `broker/README.md`. Stacks: `compose/README.md`.
 9. Each VM: `bash infra/verify.sh`. Start `iperf3 -s -D` on Fog and Cloud first, or pass `--no-iperf`.
 
-## NSX-T, by hand
+## NSX Edge gateway, by hand
 
 Documented in `docs/testbed.md`: SNAT mgmt-net; DNAT 443 to monitoring; DNAT 8883 to 10.20.0.11:8883; DNAT UDP 51820 to the access host.
 
@@ -47,7 +47,7 @@ Addresses come from the inventory. Rules go by source network, never by interfac
 | cAdvisor 9111 | Cloud, Fog, Edge | Monitoring |
 | MQTT 1883 | Fog | field-net |
 | Monitor listener 1884 | Fog | Monitoring |
-| TLS 8883 | Cloud | Any, through NSX DNAT, protected by the broker |
+| TLS 8883 | Cloud | Any, through DNAT on the NSX Edge gateway, protected by the broker |
 | 443, 80, UDP 123 | Monitoring | Any, any, mgmt-net |
 | iperf3 5201 | Fog TCP from field-net, Cloud TCP and UDP from wan-a | For `verify.sh`, `router/validate-profiles.sh` |
 | Routed wan-a and wan-b | Router | Both directions |
@@ -71,6 +71,8 @@ The block is written once between markers. A second run with the same content do
 The orchestrator runs on Monitoring and manages the other VMs over SSH directly, so SSH is allowed from the access VM and the Monitoring VM. The reason is in `docs/testbed.md`. `--also-ssh-from` stays available for special cases.
 
 ## Access
+
+Management access uses WireGuard because the environment is moving to NSX-T, and NSX-T has no SSL VPN.
 
 `access/` works on any VM, nothing in it depends on the role. To install it on Monitoring when the quota is short, remove the `access` VM from `vms` in the inventory and set `access_host: monitoring`. The firewall rules and the quota follow.
 

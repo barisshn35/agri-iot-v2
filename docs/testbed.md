@@ -55,7 +55,7 @@ netem is applied on both router exits, so RTT is about twice the one-way delay. 
 | Loss | Lost share of the same pings, n = 1000 | Within the 95 % Wilson interval of q = 1 − (1 − p)² for n. With p = 0, between 0 and the top of that interval |
 | Bandwidth | iperf3 UDP at 1.2r for at least 20 s, rate at the receiver | At least 0.9r(1 − p) |
 
-A profile without a rate limit (`good`) reports the measured bandwidth with the result `info`, not PASS or FAIL. Its UDP load is offered at a fixed 100 Mbit/s, so that value is the upper limit of what it can show.
+Two more rows carry no threshold and have the result `info`: `rtt_mdev_ms`, the mdev of the pings as the measured jitter, with 2 × the jitter of the profile in `target`; and `baseline_rtt_ms`, the mean of 100 pings with the profile removed, measured before it is applied. A profile without a rate limit (`good`) reports the measured bandwidth with the result `info`, not PASS or FAIL. If `ping` or `iperf3` does not run or its output cannot be read, on any profile, the row has the result `error` and the script exits non-zero. Its UDP load is offered at a fixed 100 Mbit/s, so that value is the upper limit of what it can show.
 
 | Profile | 2d | RTT range | q | Loss range, n = 1000 | Bandwidth floor |
 |---|---|---|---|---|---|

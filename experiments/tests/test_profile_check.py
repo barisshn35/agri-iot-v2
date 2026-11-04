@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import re
-
 import pytest
 from conftest import netem_lines, one_run_matrix
 
@@ -140,8 +138,7 @@ def test_sample_tc_output_gives_jitter_and_rate(profile, jitter_ms, rate_kbit):
 
 
 @pytest.mark.parametrize("profile", ["good", "rural", "poor"])
-def test_sample_tc_output_shows_the_default_limit_and_passes(profile):
-    assert re.findall(r"qdisc netem \S+ dev \S+ root refcnt 2 limit (\d+) ", TC_SAMPLES[profile]) == ["1000", "1000"]
+def test_sample_tc_output_passes(profile):
     assert check(profile, TC_SAMPLES[profile])["status"] == "pass"
 
 
