@@ -336,3 +336,9 @@ Third round: `target` of `rtt_mdev_ms` now follows the distribution in `profiles
 
 Tests: router 208 passed, experiments 312 passed.
 
+
+## After PR #2
+
+PR #2 (`feature/profile-validation`) is merged into `main` as `2e96329`. On `main`: router 208 passed, experiments 312 passed.
+
+Next steps, in this order: set up the VMs, run `router/validate-profiles.sh` on the real path, then run `experiments/matrices/pilot.yml`.
