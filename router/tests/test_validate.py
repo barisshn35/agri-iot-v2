@@ -70,6 +70,21 @@ def test_rtt_bounds_are_twice_the_delay_within_ten_percent(delay, lower, upper):
     assert v.rtt_bounds(delay) == pytest.approx((2 * delay, lower, upper))
 
 
+@pytest.mark.parametrize("jitter, distribution, target", [(2.0, None, 1.633), (15.0, "normal", 21.213), (40.0, "normal", 56.569)])
+def test_mdev_target_follows_the_distribution(jitter, distribution, target):
+    assert v.mdev_target(jitter, distribution) == pytest.approx(target, abs=1e-3)
+
+
+def test_mdev_target_is_empty_without_jitter():
+    assert v.mdev_target(0.0, None) is None
+
+
+def test_mdev_target_comes_from_the_profile_values():
+    assert v.mdev_target(PROFILES["good"].jitter_ms, PROFILES["good"].distribution) == pytest.approx(1.633, abs=1e-3)
+    assert v.mdev_target(PROFILES["rural"].jitter_ms, PROFILES["rural"].distribution) == pytest.approx(21.213, abs=1e-3)
+    assert v.mdev_target(PROFILES["poor"].jitter_ms, PROFILES["poor"].distribution) == pytest.approx(56.569, abs=1e-3)
+
+
 @pytest.mark.parametrize("one_way, q", [(0.0, 0.0), (0.01, 0.0199), (0.05, 0.0975), (1.0, 1.0)])
 def test_round_trip_loss(one_way, q):
     assert v.round_trip_loss(one_way) == pytest.approx(q)
@@ -161,7 +176,7 @@ def test_jitter_is_info_with_twice_the_profile_jitter_as_target(name):
     rows = by_metric(v.evaluate(PROFILES[name], {"ping": ping_text(mdev=7.5), "udp": None}))
     row = rows["rtt_mdev_ms"]
     assert row.result == "info" and row.measured == 7.5
-    assert row.target == pytest.approx(2 * PROFILES[name].jitter_ms)
+    assert row.target == pytest.approx({"good": 1.633, "rural": 21.213, "poor": 56.569}[name], abs=1e-3)
     assert row.lower is None and row.upper is None
 
 
@@ -190,6 +205,14 @@ def test_thresholds_follow_profiles_conf(tmp_path):
     assert rows["rtt_avg_ms"].target == pytest.approx(400.0)
     assert rows["rt_loss_pct"].target == pytest.approx(100 * (1 - 0.98 ** 2))
     assert rows["udp_rx_kbit"].lower == pytest.approx(0.9 * 1000 * 0.98)
+
+
+def test_profile_without_jitter_has_an_empty_target_and_stays_info(tmp_path):
+    conf = tmp_path / "profiles.conf"
+    conf.write_text("flat 50ms - - - -\n", encoding="utf-8")
+    profile = v.load_profiles(conf)[0]["flat"]
+    row = by_metric(v.evaluate(profile, {"ping": ping_text(received=1000, avg=100.0, mdev=0.4), "udp": None}))["rtt_mdev_ms"]
+    assert row.target is None and row.measured == 0.4 and row.result == "info"
 
 
 def test_missing_measurements_are_errors():

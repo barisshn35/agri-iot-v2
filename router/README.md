@@ -116,10 +116,10 @@ The criterion is in `docs/testbed.md`. With `d`, `p` and `r` the delay, one-way 
 | `rtt_avg_ms` | 1000 pings, Fog to Cloud | 2d | ±10 % |
 | `rt_loss_pct` | The same pings | q = 1 − (1 − p)² | 95 % Wilson interval of q for n sent pings |
 | `udp_rx_kbit` | iperf3 UDP at 1.2r for 20 s, receiver side | r(1 − p) | At least 0.9r(1 − p) |
-| `rtt_mdev_ms` | mdev of the 1000 pings, the measured jitter | 2 × jitter of the profile | `info`, no threshold |
+| `rtt_mdev_ms` | mdev of the 1000 pings, the measured jitter | √2 × jitter with `normal`, √2 × jitter / √3 without a distribution, empty without jitter | `info`, no threshold |
 | `baseline_rtt_ms` | 100 pings with the profile removed, before it is applied | None | `info`, no threshold |
 
-Without a rate limit, UDP is offered at `--no-limit-udp-bps`, so the reported value cannot exceed that rate. The functions `rtt_bounds`, `round_trip_loss`, `wilson_interval`, `udp_offered_bps` and `udp_floor_bps` in `lib/validate.py` hold these calculations.
+Without a rate limit, UDP is offered at `--no-limit-udp-bps`, so the reported value cannot exceed that rate. The functions `rtt_bounds`, `mdev_target`, `round_trip_loss`, `wilson_interval`, `udp_offered_bps` and `udp_floor_bps` in `lib/validate.py` hold these calculations.
 
 ## Not carried over
 

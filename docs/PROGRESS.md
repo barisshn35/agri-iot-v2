@@ -328,9 +328,11 @@ Choices to review: a profile without a rate is offered 100 Mbit/s (`--no-limit-u
 
 Not run: real `ping`, `iperf3`, `tc`. The sample `tc` lines are written from the expected format, not captured. Run `validate-profiles.sh` on the real path before a campaign.
 
-Second round: each profile now has `rtt_mdev_ms` (`target` 2 × jitter) and `baseline_rtt_ms` (100 pings with the profile removed, before it is applied) as `info`. `error` is a new result: `ping` or `iperf3` did not run or their output could not be read, on any profile including `good`, and the script exits non-zero. `info` is only for a measured value without a threshold. `--current` has no baseline row, because it cannot remove the profile. `infra/README.md` now says NSX Edge gateway and gives the WireGuard reason.
-
-Note: `target` of `rtt_mdev_ms` is 2 × jitter as requested. mdev is a spread over two independent normal legs, so about 1.41 × jitter is to be expected, below this target. There is no threshold, so no result depends on it.
+Second round: each profile now has `rtt_mdev_ms` and `baseline_rtt_ms` (100 pings with the profile removed, before it is applied) as `info`. `error` is a new result: `ping` or `iperf3` did not run or their output could not be read, on any profile including `good`, and the script exits non-zero. `info` is only for a measured value without a threshold. `--current` has no baseline row, because it cannot remove the profile. `infra/README.md` now says NSX Edge gateway and gives the WireGuard reason.
 
 Tests: router 202 passed, experiments 312 passed.
+
+Third round: `target` of `rtt_mdev_ms` now follows the distribution in `profiles.conf`, through the pure function `mdev_target`: √2 × jitter with `normal`, √2 × jitter / √3 without a distribution, empty without jitter. That gives good 1.633, rural 21.213, poor 56.569 ms. The row stays `info`. `docs/testbed.md` says how to read it.
+
+Tests: router 208 passed, experiments 312 passed.
 

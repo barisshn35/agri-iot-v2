@@ -158,6 +158,13 @@ def rtt_bounds(delay_ms: float) -> tuple[float, float, float]:
     return target, target * (1 - RTT_TOLERANCE), target * (1 + RTT_TOLERANCE)
 
 
+def mdev_target(jitter_ms: float, distribution: str | None) -> float | None:
+    if jitter_ms <= 0:
+        return None
+    sigma = jitter_ms if distribution == "normal" else jitter_ms / math.sqrt(3)
+    return math.sqrt(2) * sigma
+
+
 def round_trip_loss(one_way: float) -> float:
     return 1 - (1 - one_way) ** 2
 
@@ -228,7 +235,7 @@ def evaluate(p: Profile, raw: dict) -> list[Row]:
     ping = read_ping(raw.get("ping") or "", p.name)
     target, lower, upper = rtt_bounds(p.delay_ms)
     q = round_trip_loss(one_way)
-    jitter_target = 2 * p.jitter_ms
+    jitter_target = mdev_target(p.jitter_ms, p.distribution)
     if ping is None:
         rows.append(Row(p.name, "rtt_avg_ms", target, None, lower, upper, "error"))
         rows.append(Row(p.name, "rtt_mdev_ms", jitter_target, None, None, None, "error"))

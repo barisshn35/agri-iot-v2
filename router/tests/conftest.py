@@ -152,7 +152,7 @@ profile=$(cat "$FAKE_DIR/remote_profile")
 sent=1000
 case $profile in
   clear) avg=0.400; mdev=0.100; sent=100; received=100 ;;
-  good) avg=20.400; mdev=2.800; received=1000 ;;
+  good) avg=20.400; mdev=1.700; received=1000 ;;
   rural) avg=121.000; mdev=21.000; received=980 ;;
   poor) avg=302.000; mdev=56.000; received=902 ;;
 esac
