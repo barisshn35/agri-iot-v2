@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -49,6 +50,23 @@ def test_monitoring_commands_run_locally_without_ssh_options(ssh):
     ssh.run(RemoteCmd("monitoring", ("chronyc", "-c", "tracking"), "clock"))
     argv = logged(ssh)[0]
     assert argv == ["local", "chronyc -c tracking"]
+
+
+def router_installed_files() -> list[str]:
+    setup = (Path(__file__).resolve().parents[2] / "router" / "setup-router.sh").read_text(encoding="utf-8")
+    scripts = re.search(r"^SCRIPTS=\(([^)]*)\)", setup, re.MULTILINE).group(1).split()
+    installed = re.findall(r'install -m \d+ "\$ROUTER_DIR/[^"]+" "\$INSTALL_DIR/([^"$]+)"', setup)
+    assert {"lib/common.sh", "profiles.conf", "router.conf"} <= set(installed)
+    return sorted(set(scripts) | set(installed))
+
+
+def test_router_hash_covers_every_installed_router_file(env):
+    command = Commands(env).router_scripts_hash()
+    assert command.vm == "router" and command.argv[0] == "sha256sum"
+    assert all(path.startswith("/opt/agri-router/") for path in command.argv[1:])
+    hashed = [path.removeprefix("/opt/agri-router/") for path in command.argv[1:]]
+    assert sorted(hashed) == router_installed_files()
+    assert {"lib/common.sh", "boot.sh", "setup-router.sh", "router.conf"} <= set(hashed)
 
 
 def test_router_commands_use_sudo_n(ssh, env):

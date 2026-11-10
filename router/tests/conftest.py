@@ -112,8 +112,13 @@ esac
 
 FAKE_NFT = r"""#!/usr/bin/env bash
 if [[ $1 == -f ]]; then
-  cat >> "$FAKE_DIR/nft_applied.txt"
+  rules=$(cat)
   printf 'nft -f -\n' >> "$FAKE_DIR/events.log"
+  if grep -Eq '^[[:space:]]*chain[[:space:]]+("fwd"|fwd)[[:space:]]*\{' <<<"$rules"; then
+    echo "/dev/stdin:4:8-10: Error: syntax error, unexpected fwd, expecting string or last" >&2
+    exit 1
+  fi
+  printf '%s\n' "$rules" >> "$FAKE_DIR/nft_applied.txt"
   exit 0
 fi
 printf 'nft %s\n' "$*" >> "$FAKE_DIR/events.log"
