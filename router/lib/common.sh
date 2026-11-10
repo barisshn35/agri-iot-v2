@@ -247,7 +247,7 @@ guard_ruleset() {
 table inet agri_guard
 delete table inet agri_guard
 table inet agri_guard {
-	chain fwd {
+	chain guard_fwd {
 		type filter hook forward priority 0; policy accept;
 		iifname $wans oifname != $wans counter reject with icmpx type no-route
 		iifname != $wans oifname $wans counter drop

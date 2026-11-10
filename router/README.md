@@ -127,7 +127,7 @@ Without a rate limit, UDP is offered at `--no-limit-udp-bps`, so the reported va
 
 ## Tests
 
-The tests run the scripts with fake `tc`, `ip`, `nft`, `iptables`, `ethtool`, `ping`, `iperf3`, `ssh`, `mosquitto_pub` and `id` on `PATH`. The fake `tc` accepts only the netem grammar of tc-netem(8). No real kernel, network or broker is used. They need bash; on Windows, Git Bash, or set `ROUTER_TEST_BASH`.
+The tests run the scripts with fake `tc`, `ip`, `nft`, `iptables`, `ethtool`, `ping`, `iperf3`, `ssh`, `mosquitto_pub` and `id` on `PATH`. The fake `tc` accepts only the netem grammar of tc-netem(8). The fake `nft` rejects `fwd` as a chain name, quoted or not, as nft 1.0.9 on Ubuntu 24.04 does, so the guard forward chain is `guard_fwd`. When the real `nft` is installed and the tests run as root, the boot rulesets are also checked with `nft -c -f -`; otherwise those tests are skipped. No real kernel, network or broker is used. They need bash; on Windows, Git Bash, or set `ROUTER_TEST_BASH`.
 
 Linux: `python3.12 tools/run_tests.py router`
 

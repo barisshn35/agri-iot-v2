@@ -11,6 +11,16 @@ from .envconfig import MONITORING, Env
 
 TIMEOUT_RC = 124
 MISSING_RC = 127
+ROUTER_INSTALLED_FILES = (
+    "setup-router.sh",
+    "wan-profile.sh",
+    "outage.sh",
+    "traffic-counters.sh",
+    "boot.sh",
+    "lib/common.sh",
+    "profiles.conf",
+    "router.conf",
+)
 
 
 @dataclass(frozen=True)
@@ -271,7 +281,7 @@ class Commands:
         return RemoteCmd(vm, ("git", "-C", self.env.repo_dir, "log", "-1", "--format=%H %cI"), "git version", timeout_s=30, check=False)
 
     def router_scripts_hash(self) -> RemoteCmd:
-        files = [f"{self.router_dir}/{name}" for name in ("outage.sh", "wan-profile.sh", "traffic-counters.sh", "profiles.conf")]
+        files = [f"{self.router_dir}/{name}" for name in ROUTER_INSTALLED_FILES]
         return RemoteCmd("router", ("sha256sum", *files), "router script hashes", timeout_s=30, check=False)
 
     def images(self, vm: str) -> RemoteCmd:

@@ -107,7 +107,7 @@ The phases below are the only states of the run loop, apart from `idle` in `stat
 
 | Phase | Action |
 |---|---|
-| `versions` | Git heads, router script hashes, first clock offsets |
+| `versions` | Git heads, hashes of the files installed under `paths.router_dir`, first clock offsets |
 | `profile` | `sudo -n wan-profile.sh <profile>`, then `tc qdisc show` is compared to `router/profiles.conf` |
 | `reset` | Edge VMs, Fog, Cloud: `bash switch-placement.sh <P> --vm <role> --reset-state --no-up`. Removes volumes, broker sessions and `labels.csv` |
 | `services` | Cloud, Fog, Edge VMs: `bash switch-placement.sh <P> --vm <role> --metrics --no-fleet --net-profile --gateway-publisher --store-and-forward --set ... --wait` |
@@ -332,7 +332,7 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `messages` | object or null | `primary_broker`, `results`, `anomaly`, `readings` (null without an outage), each `rows`, `duplicates`, `per_broker`; `rejected` (reason to count), `foreign_run`, `wrong_arch` |
 | `labels` | object or null | `file`, `rows`, `missing_edges`, `edges`. Each edge: `found`, `rows`, `stale_rows` |
 | `clock_offset` | object | `start`, `end`: VM to null or `reference`, `stratum`, `offset_ms`, `last_offset_ms`, `rms_offset_ms`, `max_error_ms`, `leap`, `ok`. `max_abs_offset_ms` |
-| `versions` | object | `orchestrator` (`package`, `commit`, `date`), `vms` (VM to `commit`, `date`), `router_scripts` (`sha256sum` lines), `images` (VM to `<name> <image>` lines) |
+| `versions` | object | `orchestrator` (`package`, `commit`, `date`), `vms` (VM to `commit`, `date`), `router_scripts` (`sha256sum` lines for every file `setup-router.sh` installs under `paths.router_dir`: the five scripts, `lib/common.sh`, `profiles.conf`, `router.conf`), `images` (VM to `<name> <image>` lines) |
 | `router_wan` | object | `wan-a`, `wan-b`, each `tx_bytes`, `rx_bytes`: end minus start of the window |
 | `counters` | object | At the `final` moment, summed over VMs: `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `vs_messages_published_total` |
 
