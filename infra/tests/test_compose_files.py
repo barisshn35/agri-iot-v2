@@ -1,6 +1,8 @@
 import re
 import shutil
 import subprocess
+import time
+import uuid
 
 import pytest
 import yaml
@@ -169,6 +171,49 @@ def test_cloud_broker_publishes_only_its_tls_port():
     assert "expose" not in services("cloud")["mosquitto"]
     listeners = re.findall(r"^listener\s+(\S+)", (REPO / "broker" / "cloud" / "mosquitto.conf").read_text(encoding="utf-8"), re.M)
     assert listeners == ["8883"]
+
+
+def docker_works():
+    if not shutil.which("docker"):
+        return False
+    return subprocess.run(["docker", "info"], capture_output=True, timeout=60).returncode == 0
+
+
+def docker(*args, timeout=120):
+    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+
+
+def start_broker(name, image, port):
+    config = f'printf "listener {port}\\nallow_anonymous true\\nconnection_messages true\\nlog_type all\\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf'
+    result = docker("run", "-d", "--name", name, image, "sh", "-c", config, timeout=300)
+    assert result.returncode == 0, result.stderr
+    pattern = f":{port:04X} [0-9A-F]+:0000 0A "
+    for _ in range(40):
+        probe = docker("exec", name, "sh", "-c", f"cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -qE '{pattern}'")
+        if probe.returncode == 0:
+            return
+        time.sleep(0.5)
+    raise AssertionError(f"{image} did not listen on {port}: {docker('logs', name).stdout}")
+
+
+@pytest.mark.skipif(not docker_works(), reason="docker not available, CI runs this")
+def test_cloud_broker_healthcheck_in_the_real_image():
+    check = services("cloud")["mosquitto"]["healthcheck"]["test"]
+    image = services("cloud")["mosquitto"]["image"]
+    listening, other = f"agri-hc-{uuid.uuid4().hex[:8]}", f"agri-hc-{uuid.uuid4().hex[:8]}"
+    try:
+        start_broker(listening, image, 8883)
+        start_broker(other, image, 1883)
+        tools = docker("exec", listening, "sh", "-c", 'for t in sh cat grep; do readlink -f "$(command -v $t)"; done')
+        assert tools.stdout.split() == ["/bin/busybox"] * 3, tools.stdout
+        for _ in range(3):
+            assert docker("exec", listening, *check[1:]).returncode == 0
+        assert docker("exec", other, *check[1:]).returncode == 1
+        logs = docker("logs", listening)
+        text = logs.stdout + logs.stderr
+        assert "New connection" not in text and "Client connection" not in text and "SSL" not in text, text
+    finally:
+        docker("rm", "-f", listening, other)
 
 
 @pytest.mark.parametrize("vm,name", ALL)
