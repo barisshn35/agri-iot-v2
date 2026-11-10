@@ -129,6 +129,53 @@ def test_parse_wan_counters_needs_all_four():
     assert collect.parse_wan_counters('agri_wan_tx_bytes_total{iface="wan-a"} 1\n') == {}
 
 
+MONITORING_IP = "10.20.0.10"
+CLIENT = "0A14000A,10.20.0.10,9,1790000000.0,0.0000021,0.0000012,0.0000030,1.0,0.0,0.01,0.0004,0.0002,64.0,Normal\n"
+SOURCES = "^,*,10.20.0.10,8,6,377,20,-0.000180,-0.000190,0.000050\n^,?,10.20.0.99,3,6,0,-,0.020,0.020,0.001\n"
+LOCAL = "7F7F0101,,8,1790000000.0,0.031,0.0,0.0,1.0,0.0,0.01,0.0,0.0,64.0,Normal\n"
+POOL = "B97DBE38,185.125.190.56,3,1790000000.0,0.0021,0.0003,0.053,1.0,0.0,0.01,0.02,0.001,64.0,Normal\n"
+
+
+def test_parse_chrony_sources_keys_by_address():
+    sources = collect.parse_chrony_sources(CLIENT + SOURCES)
+    assert set(sources) == {"10.20.0.10", "10.20.0.99"}
+    assert sources["10.20.0.10"]["state"] == "*"
+    assert sources["10.20.0.10"]["offset_ms"] == pytest.approx(-0.18)
+    assert collect.parse_chrony_sources(CLIENT) == {}
+
+
+def test_client_offset_is_the_sample_against_monitoring_not_system_time():
+    clock = collect.clock_against_reference(CLIENT + SOURCES, MONITORING_IP, False)
+    assert clock["basis"] == "source" and clock["tracks_reference"] is True and clock["ok"] is True
+    assert clock["offset_ms"] == pytest.approx(-0.18)
+    assert clock["system_offset_ms"] == pytest.approx(0.0021)
+
+
+def test_client_far_from_monitoring_fails_even_with_small_system_time():
+    far = SOURCES.replace("-0.000180", "0.004500", 1)
+    clock = collect.clock_against_reference(CLIENT + far, MONITORING_IP, False)
+    assert clock["offset_ms"] == pytest.approx(4.5)
+    assert clock["system_offset_ms"] < collect.CHRONY_TARGET_MS
+    assert clock["ok"] is False
+
+
+def test_client_on_another_source_does_not_track_monitoring():
+    other = CLIENT.replace("0A14000A,10.20.0.10", "B97DBE38,185.125.190.56", 1)
+    clock = collect.clock_against_reference(other + SOURCES.replace("^,*,", "^,-,", 1), MONITORING_IP, False)
+    assert clock["tracks_reference"] is False and clock["ok"] is False
+    missing = collect.clock_against_reference(CLIENT, MONITORING_IP, False)
+    assert missing["offset_ms"] is None and missing["tracks_reference"] is False and missing["ok"] is False
+
+
+def test_monitoring_is_the_reference_and_its_utc_offset_is_not_counted():
+    clock = collect.clock_against_reference(LOCAL, MONITORING_IP, True)
+    assert clock["basis"] == "reference" and clock["offset_ms"] == 0.0
+    assert clock["system_offset_ms"] == pytest.approx(31.0)
+    assert clock["local_reference"] is True and clock["ok"] is True
+    assert collect.clock_against_reference(POOL, MONITORING_IP, True)["local_reference"] is False
+    assert collect.clock_against_reference("506 Cannot talk to chronyd", MONITORING_IP, True) is None
+
+
 def test_parse_chrony():
     parsed = collect.parse_chrony(CHRONY_OK)
     assert parsed["offset_ms"] == pytest.approx(0.2)

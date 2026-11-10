@@ -22,6 +22,9 @@ REPO = EXPERIMENTS.parent
 LABEL_HEADER = "run_id,device_id,ts,seq,kind,field,episode\n"
 LAST_OVER_TIME = re.compile(r"last_over_time\((?P<selector>[a-z_]+\{[^}]*\})\[(?P<seconds>[0-9]+)s\]\)")
 CHRONY_OK = "A,ntp,3,1790000000.0,0.0002,0.0001,0.0001,1.0,0.0,0.01,0.001,0.001,64.0,Normal\n"
+LOCAL_TRACKING = "7F7F0101,,8,1790000000.0,{system},0.0,0.0,1.0,0.0,0.01,0.0,0.0,64.0,Normal\n"
+CLIENT_TRACKING = "0A14000A,{reference},9,1790000000.0,{system},0.0001,0.0001,1.0,0.0,0.01,0.001,0.001,64.0,Normal\n"
+SOURCE_LINE = "^,{state},{address},8,6,377,20,{offset},{offset},0.00005\n"
 
 
 def base_env_data(tmp_path: Path, edges: int = 2) -> dict:
@@ -107,6 +110,12 @@ class Testbed:
         self.old_labels: set[str] = set()
         self.router_unreadable = False
         self.chrony_unreadable = False
+        self.monitoring_ip = env.host_of("monitoring")
+        self.monitoring_tracking: str | None = None
+        self.monitoring_system_s = 0.030
+        self.source_offsets: dict[str, float] = {}
+        self.client_system_s: dict[str, float] = {}
+        self.client_reference: dict[str, str] = {}
         self.outage_result = None
         self.router_clock_shift = 0.7
         self.interrupt_outage = False
@@ -201,7 +210,7 @@ class Testbed:
         if argv[0] == "cat":
             return self._labels(command.vm)
         if argv[0] == "chronyc":
-            return Result(1) if self.chrony_unreadable else Result(0, CHRONY_OK)
+            return Result(1) if self.chrony_unreadable else Result(0, self._chrony(command.vm))
         if "traffic-counters.sh" in text:
             return self._counters()
         if argv[0] == "git":
@@ -229,6 +238,14 @@ class Testbed:
             run_id=settings["RUN_ID"],
             devices=int(settings["EXPERIMENT_DEVICES"]),
         )
+
+    def _chrony(self, vm: str) -> str:
+        if vm == "monitoring":
+            return self.monitoring_tracking or LOCAL_TRACKING.format(system=self.monitoring_system_s)
+        reference = self.client_reference.get(vm, self.monitoring_ip)
+        tracking = CLIENT_TRACKING.format(reference=reference, system=self.client_system_s.get(vm, 0.0002))
+        state = "*" if reference == self.monitoring_ip else "-"
+        return tracking + SOURCE_LINE.format(state=state, address=self.monitoring_ip, offset=self.source_offsets.get(vm, 0.00015))
 
     def _labels(self, vm: str) -> Result:
         if vm in self.labels_missing:

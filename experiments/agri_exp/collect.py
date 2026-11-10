@@ -27,6 +27,7 @@ INDEX_COLUMNS = [
     "store_forward", "status", "window_start", "window_end", "results", "gaps", "warnings",
 ]
 CHRONY_TARGET_MS = 1.0
+LOCAL_REFERENCE_ID = "7F7F0101"
 WAN_LINE = re.compile(r'^agri_wan_(tx|rx)_bytes_total\{iface="(wan-[ab])"\}\s+(\d+)\s*$')
 OUTAGE_LINE = re.compile(r"^wan_state=(down|up) ts=(\d+(?:\.\d+)?)\s*$")
 TABLE_VMS = ("edge", "fog", "cloud")
@@ -109,6 +110,7 @@ def parse_chrony(text: str) -> dict[str, Any] | None:
             continue
         leap = row[13].strip()
         return {
+            "reference_id": row[0],
             "reference": row[1],
             "stratum": stratum,
             "offset_ms": system_s * 1000,
@@ -119,6 +121,54 @@ def parse_chrony(text: str) -> dict[str, Any] | None:
             "ok": stratum < 16 and leap == "Normal" and abs(system_s) * 1000 < CHRONY_TARGET_MS,
         }
     return None
+
+
+def parse_chrony_sources(text: str) -> dict[str, dict[str, Any]]:
+    sources: dict[str, dict[str, Any]] = {}
+    for row in csv.reader(io.StringIO(text.strip())):
+        if len(row) != 10 or len(row[0]) != 1:
+            continue
+        try:
+            stratum = int(row[3])
+            reach = int(row[5])
+            adjusted_s = float(row[7])
+            error_s = float(row[9])
+        except ValueError:
+            continue
+        sources[row[2]] = {"state": row[1], "stratum": stratum, "reach": reach, "offset_ms": adjusted_s * 1000, "error_ms": error_s * 1000}
+    return sources
+
+
+def clock_against_reference(text: str, reference: str, is_reference: bool) -> dict[str, Any] | None:
+    tracking = parse_chrony(text)
+    if tracking is None:
+        return None
+    synchronised = tracking["stratum"] < 16 and tracking["leap"] == "Normal"
+    entry = {
+        "reference_id": tracking["reference_id"],
+        "reference": tracking["reference"],
+        "stratum": tracking["stratum"],
+        "leap": tracking["leap"],
+        "system_offset_ms": tracking["offset_ms"],
+        "last_offset_ms": tracking["last_offset_ms"],
+        "rms_offset_ms": tracking["rms_offset_ms"],
+        "max_error_ms": tracking["max_error_ms"],
+    }
+    if is_reference:
+        local = tracking["reference_id"].upper() == LOCAL_REFERENCE_ID
+        entry.update(basis="reference", offset_ms=0.0, source=None, local_reference=local, ok=synchronised)
+        return entry
+    source = parse_chrony_sources(text).get(reference)
+    tracks = tracking["reference"] == reference and source is not None and source["state"] == "*"
+    offset = source["offset_ms"] if source is not None else None
+    entry.update(
+        basis="source",
+        offset_ms=offset,
+        source=source,
+        tracks_reference=tracks,
+        ok=synchronised and tracks and offset is not None and abs(offset) < CHRONY_TARGET_MS,
+    )
+    return entry
 
 
 def _time_ms(number: str, unit: str) -> float:

@@ -579,7 +579,11 @@ class Orchestrator:
         return dict(self._versions)
 
     def _read_clocks(self) -> dict[str, Any]:
-        return {vm: collect.parse_chrony(self.executor.run(self.commands.chrony(vm)).stdout) for vm in self.env.clock_vms()}
+        reference = self.env.host_of(MONITORING)
+        return {
+            vm: collect.clock_against_reference(self.executor.run(self.commands.chrony(vm)).stdout, reference, vm == MONITORING)
+            for vm in self.env.clock_vms()
+        }
 
     def _read_router(self, phase: str, condition: Condition, meta: dict[str, Any], moment: float) -> dict[str, dict[str, int]]:
         result = self.executor.run(self.commands.counters_show())
@@ -647,9 +651,19 @@ class Orchestrator:
                 if value is None:
                     self._gap(meta, "clock_offset", f"{vm}: chronyc unreadable at {moment}")
                     continue
-                offsets.append(abs(value["offset_ms"]))
-                if not value["ok"]:
-                    meta["warnings"].append(f"clock: {vm} at {moment} offset {value['offset_ms']:.3f} ms, stratum {value['stratum']}, leap {value['leap']}")
+                if value["offset_ms"] is not None:
+                    offsets.append(abs(value["offset_ms"]))
+                if vm == MONITORING:
+                    if not value["ok"]:
+                        meta["warnings"].append(f"clock: monitoring at {moment} not synchronised, stratum {value['stratum']}, leap {value['leap']}")
+                    if not value["local_reference"]:
+                        meta["warnings"].append(f"clock: monitoring at {moment} follows {value['reference'] or value['reference_id']}, not its local clock")
+                elif not value["tracks_reference"]:
+                    meta["warnings"].append(f"clock: {vm} at {moment} does not track monitoring, reference {value['reference']}, stratum {value['stratum']}")
+                elif not value["ok"]:
+                    meta["warnings"].append(f"clock: {vm} at {moment} offset to monitoring {value['offset_ms']:.3f} ms, stratum {value['stratum']}, leap {value['leap']}")
+        meta["clock_offset"]["reference"] = MONITORING
+        meta["clock_offset"]["threshold_ms"] = collect.CHRONY_TARGET_MS
         meta["clock_offset"]["max_abs_offset_ms"] = round(max(offsets), 4) if offsets else None
 
     def _collect_resources(self, condition, run_dir, meta, expected, window_start, window_end) -> None:

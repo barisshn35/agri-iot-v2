@@ -84,6 +84,10 @@ def test_compose_commands_use_bash_in_the_compose_folder(env):
     assert commands.switch_reset("edge1", "fog").shell() == "cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh fog --vm edge --reset-state --no-up"
 
 
+def test_clock_command_reads_tracking_and_sources_without_name_lookups(env):
+    assert Commands(env).chrony("edge1").shell() == "chronyc -n -c -m tracking sources"
+
+
 def test_failure_raises_with_exit_code_and_stderr(ssh):
     with pytest.raises(CommandError) as caught:
         ssh.run(RemoteCmd("fog", ("fail",), "broken"))
