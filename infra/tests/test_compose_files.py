@@ -1,6 +1,8 @@
 import re
 import shutil
 import subprocess
+import time
+import uuid
 
 import pytest
 import yaml
@@ -123,6 +125,95 @@ def test_healthcheck(vm, name):
     else:
         assert check["test"][0] == "CMD"
         assert "interval" in check and "retries" in check
+
+
+PROC_NET_TCP = (
+    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+    "   0: 00000000:22B3 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1883        0 1234 1\n"
+)
+PROC_NET_TCP6 = (
+    "  sl  local_address                         remote_address                        st tx_queue rx_queue\n"
+    "   0: 00000000000000000000000000000000:22B3 00000000000000000000000000000000:0000 0A 00000000:00000000\n"
+)
+NOT_LISTENING = (
+    "   1: 0100007F:22B3 0100007F:D431 01 00000000:00000000 00:00000000 00000000  1883\n"
+    "   2: 00000000:075B 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1883\n"
+)
+
+
+def listener_pattern(check):
+    assert check["test"][:3] == ["CMD", "sh", "-c"]
+    command = check["test"][3]
+    assert command.startswith("cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -qE ")
+    return re.compile(command.split("grep -qE ", 1)[1].strip("'"))
+
+
+def test_cloud_broker_healthcheck_opens_no_connection_to_the_tls_listener():
+    check = services("cloud")["mosquitto"]["healthcheck"]
+    text = " ".join(check["test"])
+    assert "nc" not in check["test"] and "127.0.0.1" not in text and "mosquitto_sub" not in text
+    assert "PASSWORD" not in text.upper()
+    pattern = listener_pattern(check)
+    assert pattern.search(PROC_NET_TCP)
+    assert pattern.search(PROC_NET_TCP6)
+    assert not pattern.search(NOT_LISTENING)
+    assert f"{8883:04X}" == "22B3"
+
+
+def test_no_healthcheck_connects_to_a_tls_listener():
+    for vm in ("cloud", "hub"):
+        check = services(vm)["mosquitto"]["healthcheck"]["test"]
+        assert not ("nc" in check and "8883" in check), vm
+
+
+def test_cloud_broker_publishes_only_its_tls_port():
+    assert services("cloud")["mosquitto"]["ports"] == ["10.10.3.1:8883:8883", "10.20.0.11:8883:8883"]
+    assert "expose" not in services("cloud")["mosquitto"]
+    listeners = re.findall(r"^listener\s+(\S+)", (REPO / "broker" / "cloud" / "mosquitto.conf").read_text(encoding="utf-8"), re.M)
+    assert listeners == ["8883"]
+
+
+def docker_works():
+    if not shutil.which("docker"):
+        return False
+    return subprocess.run(["docker", "info"], capture_output=True, timeout=60).returncode == 0
+
+
+def docker(*args, timeout=120):
+    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+
+
+def start_broker(name, image, port):
+    config = f'printf "listener {port}\\nallow_anonymous true\\nconnection_messages true\\nlog_type all\\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf'
+    result = docker("run", "-d", "--name", name, image, "sh", "-c", config, timeout=300)
+    assert result.returncode == 0, result.stderr
+    pattern = f":{port:04X} [0-9A-F]+:0000 0A "
+    for _ in range(40):
+        probe = docker("exec", name, "sh", "-c", f"cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -qE '{pattern}'")
+        if probe.returncode == 0:
+            return
+        time.sleep(0.5)
+    raise AssertionError(f"{image} did not listen on {port}: {docker('logs', name).stdout}")
+
+
+@pytest.mark.skipif(not docker_works(), reason="docker not available, CI runs this")
+def test_cloud_broker_healthcheck_in_the_real_image():
+    check = services("cloud")["mosquitto"]["healthcheck"]["test"]
+    image = services("cloud")["mosquitto"]["image"]
+    listening, other = f"agri-hc-{uuid.uuid4().hex[:8]}", f"agri-hc-{uuid.uuid4().hex[:8]}"
+    try:
+        start_broker(listening, image, 8883)
+        start_broker(other, image, 1883)
+        tools = docker("exec", listening, "sh", "-c", 'for t in sh cat grep; do readlink -f "$(command -v $t)"; done')
+        assert tools.stdout.split() == ["/bin/busybox"] * 3, tools.stdout
+        for _ in range(3):
+            assert docker("exec", listening, *check[1:]).returncode == 0
+        assert docker("exec", other, *check[1:]).returncode == 1
+        logs = docker("logs", listening)
+        text = logs.stdout + logs.stderr
+        assert "New connection" not in text and "Client connection" not in text and "SSL" not in text, text
+    finally:
+        docker("rm", "-f", listening, other)
 
 
 @pytest.mark.parametrize("vm,name", ALL)

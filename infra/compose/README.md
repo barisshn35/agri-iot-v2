@@ -52,6 +52,8 @@ Exceptions to the common rules, both unavoidable:
 - `cadvisor` runs as root, because it reads `/var/lib/docker` and cgroups. Its mounts are read-only and its port reaches only the Monitoring VM.
 - `mosquitto-exporter` has `healthcheck: disable`, because the image has no shell. Prometheus `up{job="mosquitto-exporter"}` is its check.
 
+The Cloud broker healthcheck opens no connection. A TCP connect to the TLS listener without a handshake made Mosquitto log `Client connection from 127.0.0.1 failed: error:0A000126:SSL routines::unexpected eof while reading` every 15 s, which hid real TLS errors. It reads `/proc/net/tcp` and `/proc/net/tcp6` of the container instead and passes when a socket listens on 8883 (`22B3`, state `0A`). It needs no password, no extra listener and no new port. The Fog and hub brokers are probed on their plain 1883 listener with `nc -z`, which causes no TLS error; the hub 8883 listener is not probed.
+
 ## Limits and restart
 
 | Service | Limit | Restart |
