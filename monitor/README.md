@@ -5,7 +5,7 @@ Login-protected observation layer for the edge, fog and cloud experiment on the 
 The panel does not interfere with a measurement and computes no results. During any run it holds no broker connection. It has no write API other than login and logout.
 
 ```
-Internet :443 -> NSX DNAT -> Monitoring VM
+Internet 195.155.128.158:9443 -> NSX DNAT -> Monitoring VM 10.20.0.10:443
   nginx       TLS, HSTS, login rate limit, 80 to 443
   monitor     FastAPI, SQLite, static interface
               -> Prometheus API, fixed queries only
@@ -32,7 +32,7 @@ Run from `monitor/` in a checkout of the repository. The build context is the re
 
 The password is asked twice and is never an argument. It has at least 12 characters and is stored with scrypt. `--list` and `--delete <username>` manage users. A changed password ends the sessions of that user.
 
-NSX-T: DNAT 443 to the Monitoring VM, as in `docs/testbed.md`.
+NSX-T: DNAT 195.155.128.158:9443 to 10.20.0.10:443, as in `docs/testbed.md`. External 443 belongs to another server, so the panel address is `https://195.155.128.158:9443/`.
 
 ## Ports
 

@@ -28,7 +28,7 @@ def hub_dry(*args):
 
 
 def forward_dry(*args):
-    result = run_script(FORWARD, "--mgmt-if", "ens192", "--dry-run", *args)
+    result = run_script(FORWARD, "--mgmt-if", "ens160", "--dry-run", *args)
     assert result.returncode == 0, result.stderr
     return result.stdout
 
@@ -63,7 +63,7 @@ def test_hub_client_example_routes_only_the_two_networks():
 def test_monitoring_has_a_persistent_route_to_the_vpn_through_access():
     inv = inventory.load()
     data = yaml.safe_load(netplan.render(netplan.host_vars(inv, inv.hosts["monitoring"])))
-    routes = data["network"]["ethernets"]["ens192"]["routes"]
+    routes = data["network"]["ethernets"]["ens160"]["routes"]
     assert {"to": "10.30.0.0/24", "via": "10.20.0.5"} in routes
     assert {"to": "default", "via": "10.20.0.1"} in routes
 
@@ -187,7 +187,7 @@ def test_forward_only_from_monitoring_to_the_hub_on_the_listed_ports():
     output = forward_dry()
     found = re.findall(r"ufw route allow in on (\S+) out on (\S+) from (\S+) to (\S+) port (\d+) proto tcp", output)
     assert [item[4] for item in found] == TUNNEL_PORTS
-    assert {item[:4] for item in found} == {("ens192", "wg0", MONITORING, HUB)}
+    assert {item[:4] for item in found} == {("ens160", "wg0", MONITORING, HUB)}
     assert "ufw default deny routed" in output
 
 
@@ -218,7 +218,7 @@ def forward_with_before_rules(tmp_path, before_rules, runs=1):
     command = f'export PATH="{folder}:$PATH" UFW_BEFORE_RULES="{posix(rules)}"; "$@"'
     env = {**os.environ, "PYTHON": sys.executable}
     results = [
-        subprocess.run([BASH, "-c", command, "run", "bash", posix(FORWARD), "--mgmt-if", "ens192"], capture_output=True, text=True, env=env, timeout=120)
+        subprocess.run([BASH, "-c", command, "run", "bash", posix(FORWARD), "--mgmt-if", "ens160"], capture_output=True, text=True, env=env, timeout=120)
         for _ in range(runs)
     ]
     return results, rules, tools / "calls.log"
@@ -312,7 +312,7 @@ def test_forward_refuses_nat_towards_the_tunnel(tmp_path):
     fake_tool(tools, "id", body="echo 0")
     fake_tool(tools, "ufw")
     fake_tool(tools, "iptables", body='echo "-A POSTROUTING -o wg0 -j MASQUERADE"')
-    result = run_with_tools(tools, FORWARD, "--mgmt-if", "ens192")
+    result = run_with_tools(tools, FORWARD, "--mgmt-if", "ens160")
     assert result.returncode == 1
     assert "Monitoring address" in result.stderr
     assert "ufw route" not in (tools / "calls.log").read_text()
@@ -327,8 +327,8 @@ def test_forward_applies_rules_with_fake_tools(tmp_path, monkeypatch):
     tools.mkdir()
     fake_tool(tools, "id", body="echo 0")
     fake_tool(tools, "ufw")
-    fake_tool(tools, "iptables", body='echo "-A POSTROUTING -s 10.30.0.0/24 -o ens192 -j MASQUERADE"')
-    result = run_with_tools(tools, FORWARD, "--mgmt-if", "ens192")
+    fake_tool(tools, "iptables", body='echo "-A POSTROUTING -s 10.30.0.0/24 -o ens160 -j MASQUERADE"')
+    result = run_with_tools(tools, FORWARD, "--mgmt-if", "ens160")
     assert result.returncode == 0, result.stderr
     assert (tools / "calls.log").read_text().count("ufw route allow") == len(TUNNEL_PORTS)
 

@@ -8,6 +8,7 @@ All scripts run with `bash <script>`, take `--dry-run` and return 2 on bad argum
 |---|---|
 | `inventory.yml` | VMs, networks, interface names, Edge count, `access_host`, ports, sizing |
 | `template/prepare.sh` | Template VM: Docker, chrony client, node_exporter with textfile collector, ufw, key-only SSH. Idempotent. `--seal` for the last run |
+| `textfile-writer.sh` | Monitoring: lets the orchestrator user write the node_exporter textfile folder |
 | `netplan/render.sh`, `netplan/install.sh`, `netplan/templates/` | Persistent netplan files per role |
 | `firewall-role.sh <role>` | Role rules after cloning |
 | `chrony/setup.sh`, `chrony/skew.sh` | chrony server or client, offset check, target below 1 ms |
@@ -20,18 +21,26 @@ All scripts run with `bash <script>`, take `--dry-run` and return 2 on bad argum
 ## Order of work
 
 1. Template VM: `sudo bash infra/template/prepare.sh --ntp-server 10.20.0.10 --mgmt-cidr 10.20.0.0/24 --ssh-pubkey-file <key>`, then again with `--seal`, then add it to the catalog.
-2. Clone the VMs. Check `ip -br a`: interface names are not fixed, adjust `interfaces` in `inventory.yml`, per role or per VM.
+2. Clone the VMs. Check `ip -br a`: interface names are not fixed, adjust `interfaces` in `inventory.yml`, per role or per VM. In the vCD environment NIC0 is `ens160` (mgmt), NIC1 `ens192`, NIC2 `ens224`; the table per role is in `docs/testbed.md`.
 3. On each VM, from the console: `bash infra/netplan/render.sh <vm>`, `sudo bash infra/netplan/install.sh infra/out/netplan/<vm>.yaml`. Set the host name. Edge VMs use `sudo bash infra/edge-new.sh <k> --apply` instead.
-4. Monitoring: `sudo bash infra/chrony/setup.sh server --allow 10.20.0.0/24`. Check on Monitoring and on each cloned VM, also after a reboot: `systemctl is-enabled chrony` prints `enabled`, `systemctl is-active chrony` prints `active`, and on the clients `chronyc sources` lists Monitoring (10.20.0.10) with `^*`.
+4. Monitoring: `sudo bash infra/chrony/setup.sh server --allow 10.20.0.0/24` and `sudo bash infra/textfile-writer.sh --user <ssh.user>`. Check on Monitoring and on each cloned VM, also after a reboot: `systemctl is-enabled chrony` prints `enabled`, `systemctl is-active chrony` prints `active`, and on the clients `chronyc sources` lists Monitoring (10.20.0.10) with `^*`.
 5. Access VM: see below.
 6. Each VM: `sudo bash infra/firewall-role.sh <role>`. This removes the temporary SSH rule, so have the VPN working first.
 7. Router: `router/setup-router.sh`.
 8. Brokers: `broker/README.md`. Stacks: `compose/README.md`.
 9. Each VM: `bash infra/verify.sh`. Start `iperf3 -s -D` on Fog and Cloud first, or pass `--no-iperf`.
 
+## Docker image store
+
+Docker 29 makes the containerd image store (`containerd-snapshotter`) the default on a fresh install. cAdvisor v0.49.1 cannot find the read-write layer of a container in that store (`failed to identify the read-write layer ID ... /var/lib/docker/image/overlayfs/layerdb/mounts/<id>/mount-id: no such file or directory`), so it exports no CPU or memory series per container and the orchestrator records a `container_series` gap. `prepare.sh` therefore merges `"features": {"containerd-snapshotter": false}` into `/etc/docker/daemon.json`, keeping every key already there (`log-driver` `json-file` and `log-opts` `max-size` 10m, `max-file` 3 are added only when missing), and restarts Docker when it is running and the file changed. The storage driver is then `overlay2`. Images built under the containerd store are not listed after the switch, so build the stacks again. `verify.sh` checks `docker info` for `overlay2` on Edge, Fog and Cloud.
+
+## Orchestrator textfile on Monitoring
+
+`prepare.sh` creates `/var/lib/node_exporter/textfile_collector` as `root:node_exporter 0755`, so the orchestrator, which runs as `ssh.user`, cannot write `agri_orchestrator.prom`. `textfile-writer.sh --user <name> [--group <group>]` makes the folder `root:<group>` mode 2775 and adds the user to the group; the group defaults to the user's primary group. node_exporter reads it through the other bits (`r-x`), and the orchestrator writes its file with mode 0644. A later `prepare.sh` keeps an existing folder as it is. `verify.sh` on Monitoring checks for `root:<group> 2775`, with a group other than `root` and `node_exporter`.
+
 ## NSX Edge gateway, by hand
 
-Documented in `docs/testbed.md`: SNAT mgmt-net; DNAT 443 to monitoring; DNAT 8883 to 10.20.0.11:8883; DNAT UDP 51820 to the access host.
+Documented in `docs/testbed.md`: SNAT mgmt-net; DNAT 195.155.128.158:9443 to 10.20.0.10:443 (panel on Monitoring, external 443 is another server); DNAT 8883 to 10.20.0.11:8883; DNAT UDP 51820 to the access host.
 
 ## Firewall
 

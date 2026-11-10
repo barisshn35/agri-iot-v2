@@ -18,6 +18,8 @@ from .inventory import Host, Inventory, InventoryError, load, load_raw
 
 PASS, FAIL, SKIP, DRY = "PASS", "FAIL", "SKIP", "DRY"
 LABELS_DIR = "/var/lib/agri-iot/vsensors"
+TEXTFILE_DIR = "/var/lib/node_exporter/textfile_collector"
+DOCKER_ROLES = ("edge", "fog", "cloud")
 
 Runner = Callable[[list[str], float], tuple[int, str]]
 Fetcher = Callable[[str, float], tuple[int, str]]
@@ -189,6 +191,22 @@ def eval_labels_dir(rc, out):
     return Result("labels-dir", LABELS_DIR, _ok(rc == 0 and value == "10001"), value or "missing", "owner must be uid 10001")
 
 
+def eval_docker_driver(rc, out):
+    value = out.strip()
+    if rc != 0:
+        return Result("docker-driver", "docker info", FAIL, "", value[:120])
+    return Result("docker-driver", "docker info", _ok(value == "overlay2"), value or "-",
+                  "must be overlay2; cAdvisor v0.49.1 cannot read containers from the containerd image store")
+
+
+def eval_textfile_dir(rc, out):
+    value = out.strip()
+    group = value.split(" ")[0].partition(":")[2]
+    ok = rc == 0 and value.startswith("root:") and value.endswith(" 2775") and group not in ("", "root", "node_exporter")
+    return Result("textfile-dir", TEXTFILE_DIR, _ok(ok), value or "missing",
+                  "root:<writer group> 2775 so the orchestrator can write agri_orchestrator.prom; run textfile-writer.sh")
+
+
 def eval_iperf(label: str, ip: str, min_mbps: float):
     def ev(rc, out):
         try:
@@ -233,6 +251,10 @@ def build_checks(inv: Inventory, h: Host, opt) -> list[Check]:
     fog = inv.by_role("fog")[0] if inv.by_role("fog") else None
     router = inv.by_role("router")[0] if inv.by_role("router") else None
     cloud = inv.by_role("cloud")[0] if inv.by_role("cloud") else None
+    if h.role in DOCKER_ROLES:
+        checks.append(Check("docker-driver", "docker info", ["docker", "info", "--format", "{{.Driver}}"], eval_docker_driver))
+    if h.role == "monitoring":
+        checks.append(Check("textfile-dir", TEXTFILE_DIR, ["stat", "-c", "%U:%G %a", TEXTFILE_DIR], eval_textfile_dir))
     if h.role == "edge":
         checks.append(Check("labels-dir", LABELS_DIR, ["stat", "-c", "%u", LABELS_DIR], eval_labels_dir))
     if h.role == "edge" and fog:

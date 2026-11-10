@@ -33,6 +33,12 @@ elif [ "$VM" = edge ]; then
 fi
 if [ -f "$DIRECTORY/.env" ]; then
   ARGUMENTS+=(--env-file "$DIRECTORY/.env")
+  if [ "$VM" = edge ]; then
+    IDENTITY_IN_ENV="$(sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?(EDGE_ID|NODE_ID|MQTT_HOST|MQTT_PORT|FIELD_IP|MGMT_IP)[[:space:]]*=.*/\2/p' "$DIRECTORY/.env" | sort -u | tr '\n' ' ')"
+    if [ -n "$IDENTITY_IN_ENV" ]; then
+      echo "warning: $DIRECTORY/.env sets ${IDENTITY_IN_ENV% }; it is read after $EDGE_ENV and overrides the identity of this VM, remove these lines" >&2
+    fi
+  fi
 else
   echo "warning: $DIRECTORY/.env not found, copy .env.example" >&2
 fi

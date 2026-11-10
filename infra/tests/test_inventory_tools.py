@@ -98,15 +98,15 @@ def test_netplan_is_valid_yaml_for_every_vm():
 def test_netplan_cloud_routes_reach_wan_a_and_field():
     inv = inventory.load()
     data = yaml.safe_load(netplan.render(netplan.host_vars(inv, inv.hosts["cloud"])))
-    routes = data["network"]["ethernets"]["ens224"]["routes"]
+    routes = data["network"]["ethernets"]["ens192"]["routes"]
     assert routes == [{"to": "10.10.2.0/24", "via": "10.10.3.254"}, {"to": "10.10.1.0/24", "via": "10.10.3.254"}]
 
 
 def test_netplan_fog_has_no_default_on_experiment_networks():
     inv = inventory.load()
     data = yaml.safe_load(netplan.render(netplan.host_vars(inv, inv.hosts["fog"])))
-    assert data["network"]["ethernets"]["ens256"]["routes"] == [{"to": "10.10.3.0/24", "via": "10.10.2.254"}]
-    assert "routes" not in data["network"]["ethernets"]["ens224"]
+    assert data["network"]["ethernets"]["ens224"]["routes"] == [{"to": "10.10.3.0/24", "via": "10.10.2.254"}]
+    assert "routes" not in data["network"]["ethernets"]["ens192"]
 
 
 def test_netplan_cli_writes_files(tmp_path):

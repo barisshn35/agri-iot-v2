@@ -11,10 +11,24 @@ VMS = ("edge", "fog", "cloud", "hub")
 TOOLS = {"cadvisor", "mosquitto-exporter"}
 BASE_IMAGES = {"agri-iot/gateway:0.1.0", "agri-iot/decision:0.1.0", "agri-iot/vsensors:0.1.0", "agri-iot/nodewatch:0.1.0"}
 ARCHITECTURE = (REPO / "docs" / "architecture.md").read_text(encoding="utf-8")
+EDGE_ENV_FIXTURE = INFRA / "tests" / "fixtures" / "edge1.env"
+IDENTITY_KEYS = {"EDGE_ID", "NODE_ID", "MQTT_HOST", "MQTT_PORT", "FIELD_IP", "MGMT_IP"}
+
+
+def env_files(vm):
+    files = [EDGE_ENV_FIXTURE] if vm == "edge" else []
+    return [*files, COMPOSE / vm / ".env.example"]
+
+
+def example_env(vm):
+    env = {}
+    for path in env_files(vm):
+        env.update(read_env_file(path))
+    return env
 
 
 def stack(vm, overrides=None):
-    env = {**read_env_file(COMPOSE / vm / ".env.example"), **(overrides or {})}
+    env = {**example_env(vm), **(overrides or {})}
     text = (COMPOSE / vm / "docker-compose.yml").read_text(encoding="utf-8")
     return yaml.safe_load(interpolate(text, env))
 
@@ -37,10 +51,36 @@ def test_project_names():
 @pytest.mark.parametrize("vm", VMS)
 def test_required_variables_have_values_in_the_example(vm):
     text = (COMPOSE / vm / "docker-compose.yml").read_text(encoding="utf-8")
-    env = read_env_file(COMPOSE / vm / ".env.example")
+    env = example_env(vm)
     for name in re.findall(r"\$\{([A-Z_0-9]+):\?", text):
         assert env.get(name), f"{vm}: {name} must be non-empty"
     interpolate(text, env)
+
+
+def test_edge_identity_comes_only_from_edge_env():
+    example = read_env_file(COMPOSE / "edge" / ".env.example")
+    assert not IDENTITY_KEYS & set(example)
+    assert set(read_env_file(EDGE_ENV_FIXTURE)) == IDENTITY_KEYS
+
+
+def test_edge_env_fixture_is_what_edge_new_writes():
+    from agri_infra import edge
+
+    _, _, files = edge.plan(1, str(INFRA / "inventory.yml"))
+    assert EDGE_ENV_FIXTURE.read_text(encoding="utf-8") == files["edge.env"]
+
+
+def test_edge2_keeps_its_identity_with_the_example_env():
+    from agri_infra import edge
+
+    _, _, files = edge.plan(2, str(INFRA / "inventory.yml"))
+    edge2 = dict(line.split("=", 1) for line in files["edge.env"].splitlines())
+    env = {**edge2, **read_env_file(COMPOSE / "edge" / ".env.example")}
+    text = (COMPOSE / "edge" / "docker-compose.yml").read_text(encoding="utf-8")
+    data = yaml.safe_load(interpolate(text, env))["services"]
+    assert data["vsensors"]["environment"]["EDGE_ID"] == "edge2"
+    assert data["gateway"]["environment"]["NODE_ID"] == "edge2"
+    assert data["vsensors"]["ports"] == ["10.20.0.22:9109:9109"]
 
 
 @pytest.mark.parametrize("vm", VMS)
@@ -248,7 +288,7 @@ def test_no_exporter_on_edge():
 ])
 def test_metrics_are_published_on_the_management_address_only(vm, name, port):
     service = services(vm)[name]
-    address = read_env_file(COMPOSE / vm / ".env.example")["MGMT_IP"]
+    address = example_env(vm)["MGMT_IP"]
     assert service["ports"] == [f"{address}:{port}:{port}"]
     assert service["environment"]["METRICS_PORT"] == str(port)
 
@@ -320,8 +360,9 @@ def test_service_and_port_names_are_the_defined_ones():
 @pytest.mark.parametrize("vm", VMS)
 def test_docker_compose_config(vm):
     directory = COMPOSE / vm
+    env_arguments = [argument for path in env_files(vm) for argument in ("--env-file", str(path))]
     result = subprocess.run(
-        ["docker", "compose", "--env-file", str(directory / ".env.example"), "-f", str(directory / "docker-compose.yml"), "--profile", "metrics", "config", "--quiet"],
+        ["docker", "compose", *env_arguments, "-f", str(directory / "docker-compose.yml"), "--profile", "metrics", "config", "--quiet"],
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr

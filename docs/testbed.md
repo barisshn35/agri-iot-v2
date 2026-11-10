@@ -13,11 +13,19 @@ Two Edge VMs at the start. `infra/inventory.yml` and `infra/edge-new.sh` add mor
 
 ## Networks
 
-mgmt-net is 10.20.0.0/24 with gateway 10.20.0.1 (NSX Edge gateway). SSH, NTP, Prometheus and updates use it. Experiment networks have no gateway, only persistent netplan routes. Fog does not forward IP. Edge VMs reach the cloud only through the Fog broker. Interface names are not fixed in code (typical: ens192 mgmt, ens224, ens256).
+mgmt-net is 10.20.0.0/24 with gateway 10.20.0.1 (NSX Edge gateway). SSH, NTP, Prometheus and updates use it. Experiment networks have no gateway, only persistent netplan routes. Fog does not forward IP. Edge VMs reach the cloud only through the Fog broker. Interface names are not fixed in code; `interfaces` in `infra/inventory.yml` maps each network to a name. In this vCD environment the names follow the NIC order:
+
+| NIC | Name | access, monitoring | cloud | fog | router | edge*k* |
+|---|---|---|---|---|---|---|
+| NIC0 | `ens160` | mgmt | mgmt | mgmt | mgmt | mgmt |
+| NIC1 | `ens192` | – | wan-b | field-net | wan-a | field-net |
+| NIC2 | `ens224` | – | – | wan-a | wan-b | – |
+
+Check with `ip -br a` after cloning; if the order differs, change `interfaces` in the inventory.
 
 ## Common VM setup
 
-Ubuntu Server 24.04 LTS from one template, with Docker and the compose plugin, chrony client (server 10.20.0.10), node_exporter with the textfile collector, ufw, and key-only SSH. Monitoring is the chrony server (`allow 10.20.0.0/24`), target offset below 1 ms. The decision container on an Edge VM is limited to 0.25 CPU and 256 MB.
+Ubuntu Server 24.04 LTS from one template, with Docker and the compose plugin (classic `overlay2` image store, `containerd-snapshotter` off, because cAdvisor v0.49.1 cannot see containers in the containerd store that Docker 29 uses by default; see `infra/README.md`), chrony client (server 10.20.0.10), node_exporter with the textfile collector, ufw, and key-only SSH. Monitoring is the chrony server (`allow 10.20.0.0/24`), target offset below 1 ms. The decision container on an Edge VM is limited to 0.25 CPU and 256 MB.
 
 ## SSH access
 
@@ -28,7 +36,7 @@ SSH is allowed only from the access VM and the Monitoring VM. The access VM is t
 | Rule | Target | Note |
 |---|---|---|
 | SNAT | mgmt-net | outbound updates |
-| DNAT 443 | monitoring | panel |
+| DNAT 195.155.128.158:9443 | 10.20.0.10:443 (monitoring) | panel, `https://195.155.128.158:9443/`. External 443 belongs to another server |
 | DNAT 8883 | 10.20.0.11:8883 | no source restriction because the hub address can change; protected by TLS, user and password, ACL, connection limit |
 | DNAT UDP 51820 | access | WireGuard |
 

@@ -38,8 +38,12 @@ jobs:
         run: |
           for vm in edge fog cloud hub; do
             dir="infra/compose/$vm"
+            identity=()
+            if [ "$vm" = edge ]; then
+              identity=(--env-file infra/tests/fixtures/edge1.env)
+            fi
             if [ -f "$dir/docker-compose.yml" ]; then
-              docker compose --env-file "$dir/.env.example" -f "$dir/docker-compose.yml" --profile metrics config --quiet
+              docker compose "${identity[@]}" --env-file "$dir/.env.example" -f "$dir/docker-compose.yml" --profile metrics config --quiet
             fi
           done
 

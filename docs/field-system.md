@@ -76,7 +76,7 @@ The firmware connects to `192.168.50.1` and verifies the name `hub.agri-field`, 
 ### Access VM forwarding rules
 
 ```
-sudo infra/access/forward-hub.sh --mgmt-if ens192
+sudo infra/access/forward-hub.sh --mgmt-if ens160
 sudo ufw status numbered
 ```
 
