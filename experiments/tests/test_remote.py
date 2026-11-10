@@ -80,7 +80,11 @@ def test_compose_commands_use_bash_in_the_compose_folder(env):
     commands = Commands(env)
     assert commands.fleet_start("edge1").shell() == "cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge up -d vsensors"
     assert commands.fleet_stop("edge1").shell() == "cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge stop vsensors"
-    assert commands.stack_stop("edge1").shell() == "cd ~/agri-iot-v2/infra/compose && env AGRI_ALL_PROFILES=1 bash compose.sh --vm edge stop"
+    assert commands.stack_stop("edge1").shell() == "cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm edge"
+    assert "--no-infra" in commands.switch_up("fog", "fog", "good", "direct", "off", {}).argv
+    assert commands.infra_status("edge2").argv == (
+        "docker", "ps", "-a", "--filter", "label=com.docker.compose.project=agri-edge", "--format", "{{.Names}}\t{{.State}}\t{{.Status}}",
+    )
     assert commands.switch_reset("edge1", "fog").shell() == "cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh fog --vm edge --reset-state --no-up"
 
 

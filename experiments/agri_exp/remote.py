@@ -243,7 +243,7 @@ class Commands:
 
     def switch_up(self, vm: str, arch: str, profile: str, publisher: str, store_forward: str, settings: Mapping[str, str]) -> RemoteCmd:
         arguments = [
-            "bash", "switch-placement.sh", arch, "--vm", self.env.role_of(vm), "--metrics", "--no-fleet",
+            "bash", "switch-placement.sh", arch, "--vm", self.env.role_of(vm), "--metrics", "--no-fleet", "--no-infra",
             "--net-profile", profile, "--gateway-publisher", publisher, "--store-and-forward", store_forward,
         ]
         for key, value in settings.items():
@@ -260,11 +260,19 @@ class Commands:
     def stack_stop(self, vm: str) -> RemoteCmd:
         return RemoteCmd(
             vm,
-            ("bash", "compose.sh", "--vm", self.env.role_of(vm), "stop"),
-            "stop services",
+            ("bash", "stop-services.sh", "--vm", self.env.role_of(vm)),
+            "stop placement services",
             cwd=self.compose_dir,
-            env=(("AGRI_ALL_PROFILES", "1"),),
             timeout_s=300,
+            check=False,
+        )
+
+    def infra_status(self, vm: str) -> RemoteCmd:
+        return RemoteCmd(
+            vm,
+            ("docker", "ps", "-a", "--filter", f"label=com.docker.compose.project=agri-{self.env.role_of(vm)}", "--format", "{{.Names}}\t{{.State}}\t{{.Status}}"),
+            "infrastructure containers",
+            timeout_s=30,
             check=False,
         )
 

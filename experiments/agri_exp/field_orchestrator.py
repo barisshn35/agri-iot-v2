@@ -92,7 +92,7 @@ class FieldCommands:
         return RemoteCmd(CLOUD, tuple(arguments), f"start cloud, {arch}", cwd=self.cloud_compose, timeout_s=300)
 
     def cloud_stop(self) -> RemoteCmd:
-        return RemoteCmd(CLOUD, ("bash", "compose.sh", "--vm", "cloud", "stop"), "stop cloud", cwd=self.cloud_compose, env=(("AGRI_ALL_PROFILES", "1"),), timeout_s=300, check=False)
+        return RemoteCmd(CLOUD, ("bash", "stop-services.sh", "--vm", "cloud"), "stop cloud placement services", cwd=self.cloud_compose, timeout_s=300, check=False)
 
     def wan_start(self, run_id: str) -> RemoteCmd:
         return RemoteCmd(HUB, (f"{self.local}/field/wan-counter.sh", "start", run_id, "--force"), "start WAN counter", sudo=True, timeout_s=60)

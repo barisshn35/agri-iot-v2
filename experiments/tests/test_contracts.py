@@ -88,3 +88,17 @@ def test_compose_project_names_match_the_container_pattern():
         text = (REPO / "infra" / "compose" / role / "docker-compose.yml").read_text(encoding="utf-8")
         assert f"name: agri-{role}\n" in text
         assert prom.split_container(f"agri-{role}-decision-1") == "decision"
+
+
+def test_infrastructure_lists_match_the_stacks():
+    import yaml
+
+    from agri_exp.orchestrator import INFRA_BY_ROLE, INFRA_HEALTHCHECKED, INFRA_SERVICES
+
+    for role, expected in INFRA_BY_ROLE.items():
+        stack = yaml.safe_load((REPO / "infra" / "compose" / role / "docker-compose.yml").read_text(encoding="utf-8"))
+        assert set(expected) == INFRA_SERVICES & set(stack["services"]), role
+        for service in expected:
+            check = stack["services"][service].get("healthcheck") or {}
+            enabled = bool(check) and not check.get("disable")
+            assert enabled == (service in INFRA_HEALTHCHECKED), (role, service)

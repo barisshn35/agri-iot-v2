@@ -46,6 +46,8 @@ PANEL_CHECK_ATTEMPTS = 5
 PANEL_CHECK_WAIT_S = 2.0
 RAW_BROKERS = ("fog", "cloud")
 INFRA_SERVICES = frozenset({"mosquitto", "mosquitto-exporter", "cadvisor"})
+INFRA_HEALTHCHECKED = frozenset({"mosquitto", "cadvisor"})
+INFRA_BY_ROLE = {"edge": ("cadvisor",), "fog": ("mosquitto", "mosquitto-exporter", "cadvisor"), "cloud": ("mosquitto", "mosquitto-exporter", "cadvisor")}
 PhaseListener = Callable[[str, str, float], None]
 
 
@@ -304,6 +306,7 @@ class Orchestrator:
             "panel_check": None,
             "profile_check": {"status": "skipped", "detail": "the run ended before the check"},
             "expected_containers": [],
+            "infra_check": {"status": "skipped", "containers": {}, "problems": []},
             "placement_check": {"status": "skipped", "running": {}, "unexpected": [], "problems": []},
             "missing_containers": [],
             "unexpected_containers": [],
@@ -358,6 +361,9 @@ class Orchestrator:
         for vm in self.env.edges:
             if self.executor.run(self.commands.labels_present(vm)).rc == 0:
                 meta["warnings"].append(f"labels: old labels.csv still present on {vm} after the reset")
+        meta["infra_check"] = self._check_infra()
+        if meta["infra_check"]["status"] == "fail":
+            raise RunFailed("infrastructure not running before the services: " + "; ".join(meta["infra_check"]["problems"]))
 
         self._phase(condition, meta, "services")
         self._start_services(condition, per_edge)
@@ -452,6 +458,35 @@ class Orchestrator:
                     return record
             if attempt < PANEL_CHECK_ATTEMPTS:
                 self.clock.sleep(PANEL_CHECK_WAIT_S)
+        return record
+
+    def _check_infra(self) -> dict[str, Any]:
+        record: dict[str, Any] = {"status": "skipped", "containers": {}, "problems": []}
+        answers = {vm: self.executor.run(self.commands.infra_status(vm)) for vm in self.env.stack_vms()}
+        if self.dry:
+            return record
+        for vm, result in answers.items():
+            if result.rc != 0:
+                record["problems"].append(f"{vm}: docker ps failed with exit {result.rc}")
+                continue
+            states = {}
+            for line in result.stdout.splitlines():
+                fields = line.split("\t")
+                if len(fields) != 3:
+                    continue
+                service = prom.split_container(fields[0])
+                if service in INFRA_SERVICES:
+                    states[service] = {"state": fields[1], "status": fields[2]}
+            record["containers"][vm] = states
+            for service in INFRA_BY_ROLE[self.env.role_of(vm)]:
+                found = states.get(service)
+                if found is None:
+                    record["problems"].append(f"{vm}/{service} missing")
+                elif found["state"] != "running":
+                    record["problems"].append(f"{vm}/{service} {found['state']}: {found['status']}")
+                elif "(unhealthy)" in found["status"] or (service in INFRA_HEALTHCHECKED and "(healthy)" not in found["status"]):
+                    record["problems"].append(f"{vm}/{service} not healthy: {found['status']}")
+        record["status"] = "fail" if record["problems"] else "pass"
         return record
 
     def _check_placement(self, expected: list[tuple[str, str]], containers: dict[str, Result]) -> dict[str, Any]:

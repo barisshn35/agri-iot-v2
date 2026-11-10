@@ -39,7 +39,7 @@ The orchestrator connects directly to the mgmt address of each VM. `infra/firewa
 | `textfile_dir` | empty, no file | node_exporter textfile folder. The example has `/var/lib/node_exporter/textfile_collector` |
 | `panel_internal_url` | empty, check skipped | Full URL of the panel endpoint. The example has `http://127.0.0.1:8081/api/internal/broker-state` |
 
-Unknown keys are refused. A real run refuses to start when a broker password file is missing or empty. MQTT client ids are `orchestrator-fog` and `orchestrator-cloud`, with persistent sessions; the reset of each run removes them from the brokers.
+Unknown keys are refused. A real run refuses to start when a broker password file is missing or empty. MQTT client ids are `orchestrator-fog` and `orchestrator-cloud`, with persistent sessions. The brokers are infrastructure and are never restarted by a run, so these sessions, and those of the services, carry over between runs: a message queued for them after one run is delivered in the next and is counted there as `foreign_run`.
 
 ## Command line
 
@@ -109,8 +109,8 @@ The phases below are the only states of the run loop, apart from `idle` in `stat
 |---|---|
 | `versions` | Git heads, hashes of the files installed under `paths.router_dir`, first clock offsets |
 | `profile` | `sudo -n wan-profile.sh <profile>`, then `sudo -n wan-profile.sh --status` is compared to `router/profiles.conf`. A mismatch fails the run here, before `reset` |
-| `reset` | Edge VMs, Fog, Cloud: `bash switch-placement.sh <P> --vm <role> --reset-state --no-up`. Removes volumes, broker sessions and `labels.csv`, and removes by name every architecture service of that VM outside placement `P` |
-| `services` | Cloud, Fog, Edge VMs: `bash switch-placement.sh <P> --vm <role> --metrics --no-fleet --net-profile --gateway-publisher --store-and-forward --set ... --wait`. Then `docker ps` on each of them, filtered on the `agri-<role>` project: a container that is neither in `placement.tsv` for `P` and that VM nor an infrastructure container (`mosquitto`, `mosquitto-exporter`, `cadvisor`) fails the run before the capture and the fleet start, and so does an unreadable `docker ps`. The result is `placement_check` |
+| `reset` | Edge VMs, Fog, Cloud: `bash switch-placement.sh <P> --vm <role> --reset-state --no-up`. Removes by name every architecture service of that VM (`vsensors`, `gateway`, `decision`), their `/data` volumes (`gateway-data`, `decision-data`) and `labels.csv`. `mosquitto`, `mosquitto-exporter` and `cadvisor` are never named, stopped or removed. Then `docker ps -a` on each VM: every infrastructure container of that stack (Edge: `cadvisor`; Fog, Cloud: `mosquitto`, `mosquitto-exporter`, `cadvisor`) must be `running` and `(healthy)`, otherwise the run fails before `services`. The result is `infra_check` |
+| `services` | Cloud, Fog, Edge VMs: `bash switch-placement.sh <P> --vm <role> --metrics --no-fleet --net-profile --gateway-publisher --store-and-forward --set ... --no-infra --wait`, which starts only the architecture services of `P` (`up -d --no-deps`). Then `docker ps` on each of them, filtered on the `agri-<role>` project: a container that is neither in `placement.tsv` for `P` and that VM nor an infrastructure container (`mosquitto`, `mosquitto-exporter`, `cadvisor`) fails the run before the capture and the fleet start, and so does an unreadable `docker ps`. The result is `placement_check` |
 | `capture` | Subscribes to both brokers before any reading exists |
 | `fleet` | `bash compose.sh --vm edge up -d vsensors` on each Edge VM |
 | `warmup` | Waits `warmup_s`, and asks the panel for its broker state before it ends |
@@ -120,7 +120,7 @@ The phases below are the only states of the run loop, apart from `idle` in `stat
 | `fleet_stop` | Window end, reads router counters, `compose.sh --vm edge stop vsensors`. The 30 s stop grace lets SIGTERM flush `labels.csv` |
 | `drain` | Waits `drain_s`. Its end is the `final` moment of `service_metrics.csv` |
 | `capture_stop` | Leaves both brokers |
-| `teardown` | `AGRI_ALL_PROFILES=1 bash compose.sh --vm <role> stop`, then `cooldown_s` |
+| `teardown` | `bash stop-services.sh --vm <role>`: stops the architecture services of that VM by name, never the infrastructure. Then `cooldown_s` |
 | `collect` | Writes the data files and decides the status |
 
 Devices are split evenly over the Edge VMs in inventory order, earlier VMs taking the remainder. Store-and-forward on is `--gateway-publisher sf_queue --store-and-forward on`; off is `direct` and `off` on every VM.
@@ -141,7 +141,7 @@ Outage times come only from the stdout of `outage.sh`, `wan_state=down ts=<epoch
 
 ### Stopping
 
-Ctrl+C and SIGTERM: if an outage runs, it gets TERM through `sudo -n pkill -TERM -x outage.sh`, because `outage.sh` ignores a closed SSH session. Then the capture stops, `wan-profile.sh clear` (retried on exit 3), the fleets stop and all stacks stop. The run gets status `interrupted` and runs again on the next start. A failed run takes the same reset. Three `failed` runs in a row stop the campaign. The end of a campaign also resets.
+Ctrl+C and SIGTERM: if an outage runs, it gets TERM through `sudo -n pkill -TERM -x outage.sh`, because `outage.sh` ignores a closed SSH session. Then the capture stops, `wan-profile.sh clear` (retried on exit 3), the fleets stop and the architecture services of every VM stop (`stop-services.sh`); the infrastructure keeps running. The run gets status `interrupted` and runs again on the next start. A failed run takes the same reset. Three `failed` runs in a row stop the campaign. The end of a campaign also resets.
 
 A killed orchestrator cannot reset. On the next start the run found as `running` becomes `interrupted` and runs again. Its `reset` phase cleans the stacks; `outage.sh` restores the link by itself when its time ends.
 
@@ -336,6 +336,7 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `expected_containers` | list | `<vm>/<service>` from `placement.tsv`, without hub rows |
 | `missing_containers` | list | `<vm>/<service>/<cpu_cores or memory_bytes>` |
 | `unexpected_containers` | list | `<vm>/<service>` seen but not expected, from the cAdvisor series of the window |
+| `infra_check` | object | Infrastructure containers after `reset`, before `services`: `status` (`pass`, `fail`, `skipped`), `containers` (VM to service to `state` and `status` from `docker ps -a`), `problems`. `fail` makes the run `failed` |
 | `placement_check` | object | Running containers after the `services` phase, before the measurement: `status` (`pass`, `fail`, `skipped` in a dry run or when the run ended earlier), `running` (VM to service names from `docker ps`), `unexpected` (`<vm>/<service>`), `problems` (unreadable `docker ps`). `fail` makes the run `failed` |
 | `gaps` | list | `{"kind", "detail"}` |
 | `warnings` | list | Text |
