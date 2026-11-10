@@ -342,3 +342,13 @@ Tests: router 208 passed, experiments 312 passed.
 PR #2 (`feature/profile-validation`) is merged into `main` as `2e96329`. On `main`: router 208 passed, experiments 312 passed.
 
 Next steps, in this order: set up the VMs, run `router/validate-profiles.sh` on the real path, then run `experiments/matrices/pilot.yml`.
+
+## chrony stays enabled
+
+Before: `infra/chrony/setup.sh` ran `systemctl enable chrony` and then `timedatectl set-ntp false`. With chrony installed, the NTP service `timedatectl` manages is chrony, so that command stopped and disabled it. Seen on a real VM: after `prepare.sh`, `chrony.service` was `disabled` and `inactive`, and the journal showed `chronyd exiting` 2 s after the restart. The same happens on Monitoring in server mode and on the hub.
+
+Done: the `timedatectl set-ntp` line is gone. `systemd-timesyncd` is disabled on its own, with `systemctl disable --now systemd-timesyncd`, only when its unit exists. The config is installed, chrony is restarted when the config changed, and the last step is `systemctl enable --now chrony`, in client and server mode. `--dry-run` now prints these commands with a `[dry-run]` prefix instead of stopping after the config. `infra/README.md` gives the check after setup: `systemctl is-enabled chrony` is `enabled` and `chronyc sources` lists Monitoring.
+
+Tests: infra 392 passed and 4 skipped. New: the dry-run in client and server mode has no `timedatectl set-ntp`, ends with `systemctl enable --now chrony`, and no command after it stops or disables chrony. The script text has no `timedatectl` and disables only `systemd-timesyncd`. These three tests fail on the old script.
+
+Not run: the script on a real VM. Run `prepare.sh` again on the template and check `systemctl is-enabled chrony` and `chronyc sources` after a reboot.
