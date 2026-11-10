@@ -78,7 +78,10 @@ def test_services_per_placement(compose_copy, tools, placement, vm, up, down):
     assert result.returncode == 0, result.stderr
     log = calls(tools)
     if down:
-        assert f"--profile * rm --stop --force {down}" in log[0]
+        assert log[0].endswith(f"rm --stop --force {down}")
+        for service in down.split():
+            assert f"--profile {service}" in log[0]
+        assert "--profile *" not in log[0]
     last = log[-1]
     assert f"{vm}/docker-compose.yml" in last and last.endswith("up -d --remove-orphans")
     for service in up.split():
@@ -121,9 +124,73 @@ def test_reset_state_removes_sessions_and_queues_then_starts(compose_copy, tools
     result = switch(compose_copy, tools, "fog", "--vm", "fog", "--reset-state")
     assert result.returncode == 0, result.stderr
     log = calls(tools)
-    assert "--profile * down --volumes --remove-orphans" in log[0]
+    assert log[0].endswith("--profile decision --profile gateway --profile metrics down --volumes --remove-orphans")
     assert log[-1].endswith("up -d --remove-orphans")
     assert not any("labels.csv" in line for line in log)
+
+
+def stack_profiles(vm):
+    stack = yaml.safe_load((COMPOSE / vm / "docker-compose.yml").read_text(encoding="utf-8"))
+    return sorted({profile for service in stack["services"].values() for profile in service.get("profiles", [])})
+
+
+@needs_bash
+@pytest.mark.parametrize("vm", ["edge", "fog", "cloud", "hub"])
+def test_all_profiles_are_listed_by_name_not_by_wildcard(compose_copy, tools, vm):
+    env = {**path_env(posix(tools)), "AGRI_EDGE_ENV": posix(tools / "edge.env"), "AGRI_ALL_PROFILES": "1"}
+    result = run_script(compose_copy / "compose.sh", "--dry-run", "--vm", vm, "stop", env=env)
+    assert result.returncode == 0, result.stderr
+    line = result.stdout.strip()
+    assert "--profile *" not in line
+    assert re.findall(r"--profile (\S+)", line) == stack_profiles(vm)
+    assert line.endswith(" stop")
+
+
+ARCHITECTURE = {"vsensors", "gateway", "decision", "nodewatch"}
+
+
+def reset_then_up(compose_copy, tools, placement, vm):
+    (tools / "calls.log").unlink(missing_ok=True)
+    reset = switch(compose_copy, tools, placement, "--vm", vm, "--reset-state", "--no-up")
+    assert reset.returncode == 0, reset.stderr
+    reset_calls = calls(tools)
+    (tools / "calls.log").unlink(missing_ok=True)
+    up = switch(compose_copy, tools, placement, "--vm", vm, "--metrics", "--no-fleet", "--wait")
+    assert up.returncode == 0, up.stderr
+    return reset_calls, calls(tools)
+
+
+def removed_by_name(line):
+    services = line.split("rm --stop --force ", 1)[1].split()
+    profiles = re.findall(r"--profile (\S+)", line)
+    return services, profiles
+
+
+@needs_bash
+@pytest.mark.parametrize("before,after", [("cloud", "fog"), ("edge", "cloud")])
+@pytest.mark.parametrize("vm", ["edge", "fog", "cloud"])
+def test_reset_removes_every_service_outside_the_next_placement(compose_copy, tools, before, after, vm):
+    rows = table_rows()
+    reset_then_up(compose_copy, tools, before, vm)
+    reset_calls, up_calls = reset_then_up(compose_copy, tools, after, vm)
+    stale = [service for service in rows[(before, vm)] if service in ARCHITECTURE and service not in rows[(after, vm)]]
+    outside = sorted(ARCHITECTURE & set(rows[(before, vm)] + rows[("edge", vm)] + rows[("fog", vm)] + rows[("cloud", vm)]) - set(rows[(after, vm)]))
+    assert "down --volumes --remove-orphans" in reset_calls[0]
+    removals = [line for line in reset_calls if "rm --stop --force" in line]
+    if outside:
+        assert len(removals) == 1
+        services, profiles = removed_by_name(removals[0])
+        assert sorted(services) == outside
+        assert set(stale) <= set(services)
+        assert set(services) <= set(profiles)
+        assert "*" not in profiles
+    else:
+        assert removals == []
+    start = up_calls[-1]
+    assert start.endswith("up -d --remove-orphans --wait --wait-timeout 120")
+    started = set(re.findall(r"--profile (\S+)", start)) - {"metrics"}
+    assert started == set(rows[(after, vm)]) - {"mosquitto", "vsensors"}
+    assert not started & set(stale)
 
 
 @needs_bash

@@ -155,6 +155,16 @@ compose_all() {
   fi
 }
 
+compose_only() {
+  local profiles="$1"
+  shift
+  if [ "$DRY_RUN" -eq 1 ]; then
+    AGRI_PROFILES="$profiles" bash "$HERE/compose.sh" --vm "$VM" --dry-run "$@" 2>/dev/null | sed 's/^/  would run: /'
+  else
+    AGRI_PROFILES="$profiles" bash "$HERE/compose.sh" --vm "$VM" "$@"
+  fi
+}
+
 echo "$VM -> PLACEMENT=$PLACEMENT"
 echo "  up:      ${UP_LIST:- (none)}"
 echo "  down:    ${DOWN_LIST:- (none)}"
@@ -171,8 +181,11 @@ if [ "$RESET" -eq 1 ]; then
   case " $ALL_SERVICES " in
     *" vsensors "*) compose_all run --rm --no-deps -T --entrypoint rm vsensors -f /data/labels.csv ;;
   esac
-elif [ -n "$DOWN_LIST" ]; then
-  compose_all rm --stop --force $DOWN_LIST
+fi
+if [ -n "$DOWN_LIST" ]; then
+  echo "  remove: $DOWN_LIST"
+  DOWN_PROFILES="$(echo $DOWN_LIST | tr ' ' ',')"
+  compose_only "$DOWN_PROFILES" rm --stop --force $DOWN_LIST
 fi
 if [ "$NO_UP" -eq 0 ]; then
   if [ "$WAIT" -eq 1 ]; then

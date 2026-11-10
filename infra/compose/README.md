@@ -84,12 +84,14 @@ bash switch-placement.sh <edge|fog|cloud> [--vm edge|fog|cloud|hub] [--net-profi
 | `--set KEY=VALUE` | Run parameters kept in `placement.env`. Allowed: `NET_PROFILE EXPERIMENT_DEVICES DEVICES SENSOR_INTERVAL_S VSENSORS_MODE SEED DURATION_S RUN_ID TIME_SCALE SIM_START_HOUR JITTER RATE_SKEW ANOMALY_RATE ACK_DELAY_MS ACK_TIMEOUT_S GATEWAY_PUBLISHER DECISION_STORE_AND_FORWARD SF_MAX_MESSAGES SCAN_STATION SCAN_START SCAN_END REPLAY_DEVICE LOG_LEVEL DEVICE_FILTER` |
 | `--metrics` | Adds the `metrics` profile |
 | `--no-fleet` | Does not start `vsensors`, and stops it if it runs |
-| `--reset-state` | Stops the whole stack and removes its volumes: `mosquitto-data` (broker sessions and queues), `gateway-data`, `decision-data` (`/data` queues). On Edge it also deletes `labels.csv`. Datasets next to it stay |
+| `--reset-state` | Stops the whole stack and removes its volumes: `mosquitto-data` (broker sessions and queues), `gateway-data`, `decision-data` (`/data` queues). On Edge it also deletes `labels.csv`. Datasets next to it stay. The architecture services of this VM that are not in the placement are then removed again by name, see below |
 | `--no-up` | Stops after the writes and removals, starts nothing |
 | `--wait` | `up --wait --wait-timeout 120` |
 | `--dry-run` | Prints the plan, writes nothing |
 
 Exit code 2 means bad arguments or no table row. Docker errors pass through. `placement.env` is replaced on every call, so pass all parameters each time.
+
+Services outside the placement: every call, with or without `--reset-state`, runs `docker compose --profile <s>... rm --stop --force <s>...` for the architecture services of this VM's rows in `placement.tsv` (`vsensors`, `gateway`, `decision`, `nodewatch`) that the placement does not start. Each profile is named, so a container of a profile that is not active is still found. Infrastructure containers (`mosquitto`, `mosquitto-exporter`, `cadvisor`) are not part of this list. `AGRI_ALL_PROFILES=1 compose.sh` passes every profile of the stack file by name (`--profile decision --profile gateway --profile metrics ...`), not the `*` wildcard, so `down` and `stop` do not depend on the Compose version's handling of `*`.
 
 ### How the orchestrator calls it
 
