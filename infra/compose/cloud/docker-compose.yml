@@ -34,7 +34,7 @@ services:
     networks: [agri]
     logging: *logging
     healthcheck:
-      test: ["CMD", "nc", "-z", "127.0.0.1", "8883"]
+      test: ["CMD", "sh", "-c", "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -qE ':22B3 [0-9A-F]+:0000 0A '"]
       interval: 15s
       timeout: 3s
       retries: 3

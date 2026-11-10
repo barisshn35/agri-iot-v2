@@ -125,6 +125,52 @@ def test_healthcheck(vm, name):
         assert "interval" in check and "retries" in check
 
 
+PROC_NET_TCP = (
+    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+    "   0: 00000000:22B3 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1883        0 1234 1\n"
+)
+PROC_NET_TCP6 = (
+    "  sl  local_address                         remote_address                        st tx_queue rx_queue\n"
+    "   0: 00000000000000000000000000000000:22B3 00000000000000000000000000000000:0000 0A 00000000:00000000\n"
+)
+NOT_LISTENING = (
+    "   1: 0100007F:22B3 0100007F:D431 01 00000000:00000000 00:00000000 00000000  1883\n"
+    "   2: 00000000:075B 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1883\n"
+)
+
+
+def listener_pattern(check):
+    assert check["test"][:3] == ["CMD", "sh", "-c"]
+    command = check["test"][3]
+    assert command.startswith("cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -qE ")
+    return re.compile(command.split("grep -qE ", 1)[1].strip("'"))
+
+
+def test_cloud_broker_healthcheck_opens_no_connection_to_the_tls_listener():
+    check = services("cloud")["mosquitto"]["healthcheck"]
+    text = " ".join(check["test"])
+    assert "nc" not in check["test"] and "127.0.0.1" not in text and "mosquitto_sub" not in text
+    assert "PASSWORD" not in text.upper()
+    pattern = listener_pattern(check)
+    assert pattern.search(PROC_NET_TCP)
+    assert pattern.search(PROC_NET_TCP6)
+    assert not pattern.search(NOT_LISTENING)
+    assert f"{8883:04X}" == "22B3"
+
+
+def test_no_healthcheck_connects_to_a_tls_listener():
+    for vm in ("cloud", "hub"):
+        check = services(vm)["mosquitto"]["healthcheck"]["test"]
+        assert not ("nc" in check and "8883" in check), vm
+
+
+def test_cloud_broker_publishes_only_its_tls_port():
+    assert services("cloud")["mosquitto"]["ports"] == ["10.10.3.1:8883:8883", "10.20.0.11:8883:8883"]
+    assert "expose" not in services("cloud")["mosquitto"]
+    listeners = re.findall(r"^listener\s+(\S+)", (REPO / "broker" / "cloud" / "mosquitto.conf").read_text(encoding="utf-8"), re.M)
+    assert listeners == ["8883"]
+
+
 @pytest.mark.parametrize("vm,name", ALL)
 def test_log_rotation(vm, name):
     logging = services(vm)[name]["logging"]
