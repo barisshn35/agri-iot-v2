@@ -7,7 +7,7 @@ One Docker Compose stack per VM: `edge`, `fog`, `cloud`, `hub`. `placement.tsv` 
 | File | Purpose |
 |---|---|
 | `<vm>/docker-compose.yml` | The stack, project name `agri-<vm>` |
-| `<vm>/.env.example` | Copy to `<vm>/.env` on the VM and fill in the passwords |
+| `<vm>/.env.example` | Copy to `<vm>/.env` on the VM and fill in the passwords. The Edge example holds no identity lines |
 | `<vm>/placement.env` | Written by `switch-placement.sh`, ignored by git |
 | `placement.tsv` | `placement`, `vm`, space separated services. No comments, no header. Rows for `edge`, `fog`, `cloud` follow `docs/placement.md`; `hub` rows are the Fog stack plus `nodewatch`. Metrics services are not listed |
 | `compose.sh` | `docker compose` with the right files, env files and profiles |
@@ -15,6 +15,8 @@ One Docker Compose stack per VM: `edge`, `fog`, `cloud`, `hub`. `placement.tsv` 
 | `Makefile` | `make up|down|logs|ps|metrics-up VM=edge|fog|cloud|hub`, also `config`, `build`. `S=<service>` limits `logs` |
 
 Env files, later wins: `/etc/agri-iot/edge.env` (Edge only), `<vm>/.env`, `<vm>/placement.env`. Shell variables win over all of them.
+
+On an Edge VM the identity (`EDGE_ID`, `NODE_ID`, `MQTT_HOST`, `MQTT_PORT`, `FIELD_IP`, `MGMT_IP`) comes only from `/etc/agri-iot/edge.env`. `edge/.env` is read after it, so an identity line there would override it: an `.env` copied from another Edge VM, or from an old example that still had `EDGE_ID=edge1`, would run Edge2 as edge1. `edge/.env.example` therefore has no identity lines, and `compose.sh` prints a warning naming any identity key it finds in `edge/.env`. Remove those lines.
 
 ## Network
 
@@ -120,11 +122,13 @@ Fog and Cloud do not write `labels.csv`. `prepare.sh` creates the directory on a
 
 ## Validation without Docker
 
-`tests/test_compose_files.py` interpolates each file with its `.env.example` and checks the rules above. CI runs:
+`tests/test_compose_files.py` interpolates each file with its `.env.example` and checks the rules above. For `edge` it first reads `infra/tests/fixtures/edge1.env`, the `edge.env` that `edge-new.sh 1` writes; a test keeps the two equal. CI runs:
 
 ```
 docker compose --env-file infra/compose/<vm>/.env.example -f infra/compose/<vm>/docker-compose.yml --profile metrics config --quiet
 ```
+
+with `--env-file infra/tests/fixtures/edge1.env` in front for `edge`.
 
 ## Hub stack
 

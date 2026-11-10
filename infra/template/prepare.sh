@@ -10,6 +10,7 @@ SSH_PUBKEY_FILE=""
 MGMT_CIDR=""
 NODE_EXPORTER_VERSION="1.9.1"
 TEXTFILE_DIR=/var/lib/node_exporter/textfile_collector
+DOCKER_DAEMON_JSON=/etc/docker/daemon.json
 VSENSORS_DIR=/var/lib/agri-iot/vsensors
 SERVICE_UID=10001
 DRY_RUN=0
@@ -126,11 +127,17 @@ if [ -n "$ADMIN_USER" ] && id "$ADMIN_USER" >/dev/null 2>&1; then
     run usermod -aG docker "$ADMIN_USER"
   fi
 fi
-printf '%s\n' '{' '  "log-driver": "json-file",' '  "log-opts": { "max-size": "10m", "max-file": "3" }' '}' > "$WORK/daemon.json"
-if [ -f /etc/docker/daemon.json ] && ! cmp -s "$WORK/daemon.json" /etc/docker/daemon.json; then
-  info "keeping existing /etc/docker/daemon.json"
-elif install_file "$WORK/daemon.json" /etc/docker/daemon.json 0644; then
-  run systemctl restart docker
+DAEMON_ARGS=(--path "$DOCKER_DAEMON_JSON")
+[ "$DRY_RUN" -eq 0 ] || DAEMON_ARGS+=(--dry-run)
+DAEMON_RESULT="$(PYTHONPATH="$INFRA" "${PYTHON:-python3}" -m agri_infra.docker_daemon "${DAEMON_ARGS[@]}")"
+printf '%s\n' "$DAEMON_RESULT" | sed 's/^/    /'
+if printf '%s\n' "$DAEMON_RESULT" | grep -q '^writing:'; then
+  if [ "$DRY_RUN" -eq 1 ] || systemctl is-active --quiet docker; then
+    run systemctl restart docker
+    info "image store is now overlay2: images built under the containerd store are not listed any more, build them again"
+  else
+    info "docker is not running, the setting applies when it starts"
+  fi
 fi
 
 step "4/9 chrony client, server $NTP_SERVER"
@@ -159,7 +166,11 @@ if id node_exporter >/dev/null 2>&1; then
 else
   run useradd --system --no-create-home --shell /usr/sbin/nologin node_exporter
 fi
-run install -d -m 0755 -o root -g node_exporter "$TEXTFILE_DIR"
+if [ -d "$TEXTFILE_DIR" ]; then
+  info "keeping $TEXTFILE_DIR as it is, textfile-writer.sh may have opened it for a writer"
+else
+  run install -d -m 0755 -o root -g node_exporter "$TEXTFILE_DIR"
+fi
 if install_file "$HERE/node_exporter.service" /etc/systemd/system/node_exporter.service 0644; then
   run systemctl daemon-reload
   run systemctl restart node_exporter

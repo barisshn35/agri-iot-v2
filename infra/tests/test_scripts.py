@@ -25,6 +25,7 @@ INVALID = {
     "access/forward-hub.sh": ["--bogus"],
     "compose/compose.sh": [],
     "compose/switch-placement.sh": [],
+    "textfile-writer.sh": ["--user", "Bad Name"],
 }
 VALID = {
     "firewall-role.sh": ["fog"],
@@ -36,12 +37,13 @@ VALID = {
     "quota.sh": ["--edges", "2"],
     "netplan/render.sh": ["fog"],
     "prometheus/gen-targets.sh": [],
-    "access/setup-access.sh": ["--mgmt-if", "ens192"],
+    "access/setup-access.sh": ["--mgmt-if", "ens160"],
     "access/add-peer.sh": ["laptop", "A" * 43 + "=", "10.30.0.2"],
     "access/gen-client-key.sh": ["laptop"],
-    "access/forward-hub.sh": ["--mgmt-if", "ens192"],
+    "access/forward-hub.sh": ["--mgmt-if", "ens160"],
     "compose/compose.sh": ["--vm", "fog", "ps"],
     "compose/switch-placement.sh": ["fog", "--vm", "fog"],
+    "textfile-writer.sh": ["--user", "agri"],
 }
 
 
@@ -110,6 +112,31 @@ def test_prepare_dry_run_prints_plan(tmp_path):
     assert "install -d -m 0755 -o 10001 -g 10001 /var/lib/agri-iot/vsensors" in result.stdout
     assert "allow from 10.20.0.0/24 to any port 22" in result.stdout
     assert "nothing was changed" in result.stdout
+
+
+@needs_bash
+@pytest.mark.parametrize("args,group", [(["--user", "agri"], "agri"), (["--user", "agri", "--group", "agri-textfile"], "agri-textfile")])
+def test_textfile_writer_opens_the_folder_to_the_writer_group(args, group):
+    result = run_script(INFRA / "textfile-writer.sh", *args, "--dry-run", env={"SUDO_USER": ""})
+    assert result.returncode == 0, result.stderr
+    assert f"[dry-run] usermod -aG {group} agri" in result.stdout
+    assert f"[dry-run] chown root:{group} /var/lib/node_exporter/textfile_collector" in result.stdout
+    assert "[dry-run] chmod 2775 /var/lib/node_exporter/textfile_collector" in result.stdout
+
+
+@needs_bash
+@pytest.mark.parametrize("args", [[], ["--user", "root"], ["--user", "agri", "--group", "node_exporter"], ["--user", "agri", "--group", "Bad"]])
+def test_textfile_writer_rejects(args):
+    result = run_script(INFRA / "textfile-writer.sh", *args, "--dry-run", env={"SUDO_USER": ""})
+    assert result.returncode == 2, (args, result.stdout, result.stderr)
+
+
+def test_textfile_writer_uses_the_node_exporter_folder():
+    script = (INFRA / "textfile-writer.sh").read_text(encoding="utf-8")
+    prepare = (INFRA / "template" / "prepare.sh").read_text(encoding="utf-8")
+    directory = re.search(r"^TEXTFILE_DIR=(\S+)$", prepare, re.M).group(1)
+    assert re.search(r"^TEXTFILE_DIR=(\S+)$", script, re.M).group(1) == directory
+    assert 'if [ -d "$TEXTFILE_DIR" ]; then' in prepare
 
 
 def test_node_exporter_uses_the_router_textfile_directory():
@@ -204,12 +231,12 @@ def test_access_only_has_examples():
 
 @needs_bash
 def test_access_setup_dry_run_is_role_independent():
-    result = run_script(INFRA / "access" / "setup-access.sh", "--mgmt-if", "ens192", "--dry-run")
+    result = run_script(INFRA / "access" / "setup-access.sh", "--mgmt-if", "ens160", "--dry-run")
     assert result.returncode == 0, result.stderr
     assert "10.30.0.1/24" in result.stdout
-    assert "-s 10.30.0.0/24 -o ens192 -j MASQUERADE" in result.stdout
+    assert "-s 10.30.0.0/24 -o ens160 -j MASQUERADE" in result.stdout
     assert "ListenPort = 51820" in result.stdout
-    assert "ufw route allow in on wg0 out on ens192" in result.stdout
+    assert "ufw route allow in on wg0 out on ens160" in result.stdout
     assert "role" not in (INFRA / "access" / "setup-access.sh").read_text(encoding="utf-8").replace("ACCESS_ROLE", "")
 
 

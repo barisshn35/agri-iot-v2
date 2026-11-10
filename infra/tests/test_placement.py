@@ -167,6 +167,28 @@ def test_compose_wrapper_order_of_env_files(compose_copy, tools):
 
 
 @needs_bash
+def test_compose_wrapper_warns_about_identity_lines_in_edge_env(compose_copy, tools):
+    (tools / "edge.env").write_text("EDGE_ID=edge2\nNODE_ID=edge2\n")
+    (compose_copy / "edge" / ".env").write_text("EDGE_ID=edge1\nVSENSORS_MQTT_PASSWORD=\nexport MGMT_IP=10.20.0.21\r\n", newline="")
+    env = {**path_env(posix(tools)), "AGRI_EDGE_ENV": posix(tools / "edge.env")}
+    result = run_script(compose_copy / "compose.sh", "--dry-run", "--vm", "edge", "ps", env=env)
+    assert result.returncode == 0, result.stderr
+    assert "sets EDGE_ID MGMT_IP;" in result.stderr
+    assert "overrides the identity" in result.stderr
+
+
+@needs_bash
+@pytest.mark.parametrize("vm,text", [("edge", "VSENSORS_MQTT_PASSWORD=\n"), ("fog", "MGMT_IP=10.20.0.12\n")])
+def test_compose_wrapper_is_quiet_without_identity_lines_on_edge(compose_copy, tools, vm, text):
+    (tools / "edge.env").write_text("EDGE_ID=edge2\n")
+    (compose_copy / vm / ".env").write_text(text)
+    env = {**path_env(posix(tools)), "AGRI_EDGE_ENV": posix(tools / "edge.env")}
+    result = run_script(compose_copy / "compose.sh", "--dry-run", "--vm", vm, "ps", env=env)
+    assert result.returncode == 0, result.stderr
+    assert "identity" not in result.stderr
+
+
+@needs_bash
 def test_role_comes_from_the_host_name_variable(compose_copy, tools):
     env = {**path_env(posix(tools)), "AGRI_VM": "edge12", "AGRI_EDGE_ENV": posix(tools / "edge.env")}
     result = run_script(compose_copy / "switch-placement.sh", "fog", "--no-up", env=env)

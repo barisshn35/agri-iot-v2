@@ -18,12 +18,12 @@ addresses:
   cloud: {wan_b: 1}
 
 interfaces:
-  access: {mgmt: ens192}
-  monitoring: {mgmt: ens192}
-  cloud: {mgmt: ens192, wan_b: ens224}
-  fog: {mgmt: ens192, field: ens224, wan_a: ens256}
-  router: {mgmt: ens192, wan_a: ens224, wan_b: ens256}
-  edge: {mgmt: ens192, field: ens224}
+  access: {mgmt: ens160}
+  monitoring: {mgmt: ens160}
+  cloud: {mgmt: ens160, wan_b: ens192}
+  fog: {mgmt: ens160, field: ens192, wan_a: ens224}
+  router: {mgmt: ens160, wan_a: ens192, wan_b: ens224}
+  edge: {mgmt: ens160, field: ens192}
 
 edges:
   count: 2
