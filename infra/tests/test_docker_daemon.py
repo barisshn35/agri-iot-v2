@@ -91,3 +91,33 @@ def test_prepare_merges_daemon_json_and_restarts_docker(tmp_path):
     assert '"log-driver": "json-file"' in result.stdout
     assert "[dry-run] systemctl restart docker" in result.stdout
     assert "keeping existing /etc/docker/daemon.json" not in result.stdout
+
+
+SAME_CONTENT_OTHER_LAYOUT = (
+    '{"features":{"containerd-snapshotter":false},\n'
+    '        "log-opts": {"max-file": "3",   "max-size": "10m"},\n'
+    '  "log-driver":"json-file"}'
+)
+
+
+def test_same_content_in_another_layout_is_unchanged(tmp_path, capsys):
+    path = tmp_path / "daemon.json"
+    path.write_text(SAME_CONTENT_OTHER_LAYOUT, encoding="utf-8")
+    code, out = run(path, capsys=capsys)
+    assert code == 0 and out.out.startswith("unchanged:")
+    assert path.read_text(encoding="utf-8") == SAME_CONTENT_OTHER_LAYOUT
+
+
+@needs_bash
+def test_prepare_does_not_restart_docker_for_the_same_content(tmp_path):
+    path = tmp_path / "daemon.json"
+    path.write_text(SAME_CONTENT_OTHER_LAYOUT, encoding="utf-8")
+    work = tmp_path / "work"
+    work.mkdir()
+    result = run_script(INFRA / "template" / "prepare.sh", "--ntp-server", "10.20.0.10", "--mgmt-cidr", "10.20.0.0/24", "--dry-run",
+                        env={"AGRI_DOCKER_DAEMON_JSON": str(path)}, cwd=work)
+    assert result.returncode == 0, result.stderr
+    assert "unchanged:" in result.stdout and "daemon.json" in result.stdout
+    assert "systemctl restart docker" not in result.stdout
+    assert "writing: " + str(path) not in result.stdout
+    assert path.read_text(encoding="utf-8") == SAME_CONTENT_OTHER_LAYOUT
