@@ -10,9 +10,9 @@ import pytest
 
 from conftest import REPO, ROUTER, Lab
 
-RURAL = "qdisc netem 8001: root delay 60ms 15ms distribution normal loss 1% rate 2mbit"
-POOR = "qdisc netem 8001: root delay 150ms 40ms distribution normal loss 5% rate 512kbit"
-GOOD = "qdisc netem 8001: root delay 10ms 2ms"
+RURAL = "netem delay 60ms 15ms distribution normal loss 1% rate 2mbit"
+POOR = "netem delay 150ms 40ms distribution normal loss 5% rate 512kbit"
+GOOD = "netem delay 10ms 2ms"
 STATUS_SCHEMA = REPO / "services" / "common" / "agri_common" / "schemas" / "status.json"
 
 
@@ -180,7 +180,7 @@ def test_loss_mode_uses_one_netem_and_never_touches_the_link(lab: Lab):
     lab.run("wan-profile.sh", "rural")
     assert lab.run("outage.sh", "1", "loss").rc == 0
     events = lab.events()
-    assert f"tc qdisc replace dev {lab.wan_b} root netem loss 100%" in events
+    assert f"tc qdisc add dev {lab.wan_b} root netem loss 100%" in events
     assert not [e for e in events if e.startswith("ip link")]
     assert not [e for e in events if lab.wan_a in e and "netem loss 100%" in e]
 

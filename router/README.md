@@ -44,6 +44,16 @@ netem shapes egress only, so a round trip through the router sees twice the dela
 
 The last profile applied is saved in `STATE_DIR/profile`. The boot unit resets it to `clear`.
 
+### Delete, then add
+
+Every profile change starts from an empty exit. On each exit `wan-profile.sh` runs `tc qdisc del dev <exit> root`, ignoring the error when there is nothing to delete, then `tc qdisc add dev <exit> root netem <every option of the profile>`. `clear` only deletes. `outage.sh` does the same: the `loss` cut deletes the root and adds `netem loss 100%`, and the restore, in both modes, deletes again and adds the saved profile in full.
+
+The scripts used `tc qdisc replace` before. On an exit that already has netem, the kernel treats `replace` as a change of that qdisc (`netem_change`). It sets the fields that `tc` always sends (delay, jitter, loss, limit) but keeps the rate, the delay distribution table and the correlations when the new command leaves them out. `poor` followed by `good` therefore kept 512 kbit/s and the normal table on both exits, and the pilot's `profile_check` saw `rate_kbit 512.0, expected None`. `router/tests/test_real_kernel.py` shows this on a real kernel.
+
+After each add, `STATE_DIR/netem.<exit>` holds `<handle> <profile> <distribution>`, for example `8003: poor normal`. The kernel does not report the distribution table, so this record is how the distribution is checked: a root qdisc with the recorded handle is the one added last, with exactly that profile. A delete removes the record.
+
+`wan-profile.sh --status` changes nothing and prints, for both exits, the root qdisc from `tc -j qdisc show dev <exit> root` and the record, as one JSON object. The orchestrator's `profile_check` reads it, see `experiments/README.md`.
+
 ## Outage
 
 `outage.sh <seconds> [link|loss]` acts on wan-b only.

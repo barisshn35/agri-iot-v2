@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shlex
 import shutil
@@ -23,51 +24,7 @@ echo 0
 """
 
 FAKE_TC = r"""#!/usr/bin/env bash
-printf 'tc %s\n' "$*" >> "$FAKE_DIR/events.log"
-[[ -z ${FAKE_TC_FAIL:-} ]] || exit 1
-[[ $1 == qdisc ]] || { echo "unsupported" >&2; exit 1; }
-action=$2
-[[ $3 == dev ]] || { echo "expected dev" >&2; exit 1; }
-iface=$4
-state=$FAKE_DIR/qdisc.$iface
-case $action in
-  show)
-    if [[ -f $state ]]; then cat "$state"; else echo "qdisc fq_codel 0: root"; fi
-    exit 0 ;;
-  del)
-    [[ -f $state ]] || { echo "Error: Cannot delete qdisc with handle of zero." >&2; exit 2; }
-    rm -f "$state"
-    exit 0 ;;
-  replace) ;;
-  *) echo "unsupported action" >&2; exit 1 ;;
-esac
-[[ $5 == root && $6 == netem ]] || { echo "only root netem" >&2; exit 1; }
-shift 6
-args="$*"
-time_re='^[0-9]+(\.[0-9]+)?(us|ms|s)$'
-seen_delay=0
-seen_jitter=0
-while (( $# > 0 )); do
-  case $1 in
-    delay)
-      (( $# >= 2 )) && [[ $2 =~ $time_re ]] || { echo "bad delay" >&2; exit 1; }
-      seen_delay=1
-      shift 2
-      if (( $# > 0 )) && [[ $1 =~ $time_re ]]; then seen_jitter=1; shift; fi ;;
-    distribution)
-      (( seen_delay == 1 && seen_jitter == 1 )) || { echo "distribution needs delay and jitter" >&2; exit 1; }
-      [[ ${2:-} =~ ^(uniform|normal|pareto|paretonormal)$ ]] || { echo "bad distribution" >&2; exit 1; }
-      shift 2 ;;
-    loss)
-      [[ ${2:-} =~ ^[0-9]+(\.[0-9]+)?%$ ]] || { echo "bad loss" >&2; exit 1; }
-      shift 2 ;;
-    rate)
-      [[ ${2:-} =~ ^[0-9]+(\.[0-9]+)?(bit|kbit|mbit|gbit)$ ]] || { echo "bad rate" >&2; exit 1; }
-      shift 2 ;;
-    *) echo "What is \"$1\"?" >&2; exit 1 ;;
-  esac
-done
-printf 'qdisc netem 8001: root %s\n' "$args" > "$state"
+exec python3 "$FAKE_TC_PY" "$@"
 """
 
 FAKE_IP = r"""#!/usr/bin/env bash
@@ -90,7 +47,7 @@ if [[ $5 == up ]]; then
       exit 1
     fi
   fi
-  if [[ -n ${FAKE_IP_UP_WIPES_QDISC:-} ]]; then rm -f "$FAKE_DIR/qdisc.$4"; fi
+  if [[ -n ${FAKE_IP_UP_WIPES_QDISC:-} ]]; then rm -f "$FAKE_DIR/netem.$4.json"; fi
 fi
 if [[ $5 == down && -n ${FAKE_IP_DOWN_FAIL:-} ]]; then exit 1; fi
 printf '%s %s\n' "$5" "$(date +%s.%3N)" > "$FAKE_DIR/link.$4"
@@ -269,6 +226,7 @@ class Lab:
             "FAKE_WAN_A_IF": self.wan_a,
             "FAKE_WAN_B_IF": self.wan_b,
             "FAKE_MGMT_IF": "enp3s0",
+            "FAKE_TC_PY": posix(Path(__file__).resolve().parent / "fake_tc.py"),
         }
         for name, body in {
             "id": FAKE_ID, "tc": FAKE_TC, "ip": FAKE_IP, "mosquitto_pub": FAKE_MOSQUITTO_PUB, "nft": FAKE_NFT,
@@ -333,8 +291,28 @@ class Lab:
         path = self.tmp / "events.log"
         return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
+    def netem(self, iface: str) -> dict | None:
+        path = self.tmp / f"netem.{iface}.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
     def qdisc(self, iface: str) -> str | None:
-        path = self.tmp / f"qdisc.{iface}"
+        state = self.netem(iface)
+        if state is None:
+            return None
+        parts = ["netem"]
+        if state["delay"]:
+            parts += ["delay", state["delay"]]
+        if state["jitter"]:
+            parts.append(state["jitter"])
+        for key in ("distribution", "loss", "rate"):
+            if state[key]:
+                parts += [key, state[key]]
+        if state["limit"] != 1000:
+            parts += ["limit", str(state["limit"])]
+        return " ".join(parts)
+
+    def record(self, iface: str) -> str | None:
+        path = self.state / f"netem.{iface}"
         return path.read_text(encoding="utf-8").strip() if path.exists() else None
 
     def link_state(self, iface: str) -> str | None:
