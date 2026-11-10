@@ -86,7 +86,7 @@ def real_inventory():
 def compose_copy(tmp_path):
     root = tmp_path / "compose"
     root.mkdir()
-    for name in ("compose.sh", "switch-placement.sh", "placement.tsv"):
+    for name in ("compose.sh", "switch-placement.sh", "stop-services.sh", "placement.tsv"):
         shutil.copy(COMPOSE / name, root / name)
     for vm in ("edge", "fog", "cloud", "hub"):
         (root / vm).mkdir()

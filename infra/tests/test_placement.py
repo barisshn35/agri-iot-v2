@@ -61,32 +61,86 @@ def calls(tools):
     return log.read_text().splitlines() if log.exists() else []
 
 
+ARCHITECTURE = {"vsensors", "gateway", "decision", "nodewatch"}
+INFRA = ("mosquitto", "mosquitto-exporter", "cadvisor")
+
+
+def stack_infra(vm):
+    stack = yaml.safe_load((COMPOSE / vm / "docker-compose.yml").read_text(encoding="utf-8"))
+    return [service for service in INFRA if service in stack["services"]]
+
+
+def stack_profiles(vm):
+    stack = yaml.safe_load((COMPOSE / vm / "docker-compose.yml").read_text(encoding="utf-8"))
+    return sorted({profile for service in stack["services"].values() for profile in service.get("profiles", [])})
+
+
+def named_services(line):
+    words = line.split()
+    for verb in ("rm", "stop", "up", "run", "down", "start", "restart", "kill"):
+        if verb in words:
+            rest = words[words.index(verb) + 1:]
+            return [word for word in rest if not word.startswith("-") and word not in ("120",)]
+    return []
+
+
+def touches_infra(line):
+    if line.startswith("docker volume"):
+        return "mosquitto-data" in line
+    if " down" in line:
+        return True
+    words = line.split()
+    if "up" in words and "--no-recreate" in words:
+        return False
+    return bool(set(named_services(line)) & set(INFRA))
+
+
 @needs_bash
 @pytest.mark.parametrize("placement,vm,up,down", [
     ("edge", "edge", "vsensors gateway decision", ""),
     ("fog", "edge", "vsensors", "gateway decision"),
     ("cloud", "edge", "vsensors", "gateway decision"),
-    ("edge", "fog", "mosquitto", "gateway decision"),
-    ("fog", "fog", "mosquitto gateway decision", ""),
-    ("cloud", "fog", "mosquitto gateway", "decision"),
-    ("edge", "cloud", "mosquitto", "decision"),
-    ("cloud", "cloud", "mosquitto decision", ""),
-    ("fog", "hub", "mosquitto gateway decision nodewatch", ""),
+    ("edge", "fog", "", "gateway decision"),
+    ("fog", "fog", "gateway decision", ""),
+    ("cloud", "fog", "gateway", "decision"),
+    ("edge", "cloud", "", "decision"),
+    ("cloud", "cloud", "decision", ""),
+    ("fog", "hub", "gateway decision nodewatch", ""),
 ])
 def test_services_per_placement(compose_copy, tools, placement, vm, up, down):
     result = switch(compose_copy, tools, placement, "--vm", vm)
     assert result.returncode == 0, result.stderr
     log = calls(tools)
+    removals = [line for line in log if "rm --stop --force" in line]
     if down:
-        assert log[0].endswith(f"rm --stop --force {down}")
+        assert len(removals) == 1 and removals[0].endswith(f"rm --stop --force {down}")
         for service in down.split():
-            assert f"--profile {service}" in log[0]
-        assert "--profile *" not in log[0]
-    last = log[-1]
-    assert f"{vm}/docker-compose.yml" in last and last.endswith("up -d --remove-orphans")
-    for service in up.split():
-        if service != "mosquitto":
-            assert f"--profile {service}" in last
+            assert f"--profile {service}" in removals[0]
+    else:
+        assert removals == []
+    infra_up = [line for line in log if "up -d --no-recreate" in line]
+    assert len(infra_up) == 1 and infra_up[0].endswith("up -d --no-recreate " + " ".join(stack_infra(vm)))
+    starts = [line for line in log if "up -d --no-deps" in line]
+    if up:
+        assert len(starts) == 1
+        assert sorted(starts[0].split("up -d --no-deps ", 1)[1].split()) == sorted(up.split())
+        assert f"{vm}/docker-compose.yml" in starts[0]
+        for service in up.split():
+            assert f"--profile {service}" in starts[0]
+    else:
+        assert starts == []
+    assert not [line for line in log if touches_infra(line)]
+
+
+@needs_bash
+@pytest.mark.parametrize("vm", ["edge", "fog", "cloud", "hub"])
+def test_no_infra_starts_only_architecture_services(compose_copy, tools, vm):
+    placement = "fog"
+    result = switch(compose_copy, tools, placement, "--vm", vm, "--metrics", "--no-fleet", "--no-infra", "--wait")
+    assert result.returncode == 0, result.stderr
+    log = calls(tools)
+    assert not [line for line in log if set(named_services(line)) & set(INFRA)]
+    assert not [line for line in log if "--no-recreate" in line or " down" in line]
 
 
 @needs_bash
@@ -115,23 +169,23 @@ def test_dry_run_changes_nothing(compose_copy, tools):
     assert calls(tools) == []
     assert not (compose_copy / "fog" / "placement.env").exists()
     assert "would run: docker compose" in result.stdout
-    assert "down --volumes --remove-orphans" in result.stdout
-    assert "up -d --remove-orphans" in result.stdout
+    assert "rm --stop --force gateway decision" in result.stdout
+    assert "would run: docker volume rm -f agri-fog_gateway-data" in result.stdout
+    assert "up -d --no-deps gateway" in result.stdout
+    assert not [line for line in result.stdout.splitlines() if "would run" in line and " down" in line]
 
 
 @needs_bash
-def test_reset_state_removes_sessions_and_queues_then_starts(compose_copy, tools):
+def test_reset_state_removes_services_and_their_queues_but_not_the_infrastructure(compose_copy, tools):
     result = switch(compose_copy, tools, "fog", "--vm", "fog", "--reset-state")
     assert result.returncode == 0, result.stderr
     log = calls(tools)
-    assert log[0].endswith("--profile decision --profile gateway --profile metrics down --volumes --remove-orphans")
-    assert log[-1].endswith("up -d --remove-orphans")
+    assert log[0].endswith("rm --stop --force gateway decision")
+    assert log[1:3] == ["docker volume rm -f agri-fog_gateway-data", "docker volume rm -f agri-fog_decision-data"]
+    assert log[-1].endswith("up -d --no-deps gateway decision")
+    assert not [line for line in log if touches_infra(line)]
+    assert not [line for line in log if "mosquitto-data" in line]
     assert not any("labels.csv" in line for line in log)
-
-
-def stack_profiles(vm):
-    stack = yaml.safe_load((COMPOSE / vm / "docker-compose.yml").read_text(encoding="utf-8"))
-    return sorted({profile for service in stack["services"].values() for profile in service.get("profiles", [])})
 
 
 @needs_bash
@@ -146,7 +200,19 @@ def test_all_profiles_are_listed_by_name_not_by_wildcard(compose_copy, tools, vm
     assert line.endswith(" stop")
 
 
-ARCHITECTURE = {"vsensors", "gateway", "decision", "nodewatch"}
+WILDCARD = re.compile(r"""--profile[ =]+["']?\*|PROFILES=["']?\*|COMPOSE_PROFILES=["']?\*|"--profile",\s*"\*"|profile=\*""")
+
+
+def test_no_wildcard_profile_is_left_in_code_or_scripts():
+    found = []
+    for folder in ("infra", "field", "experiments/agri_exp", "router", "monitor/app", "tools"):
+        for path in (REPO / folder).rglob("*"):
+            if not path.is_file() or path.suffix not in (".sh", ".py", ".yml", ".yaml", ".env", ".example") or ".venv" in path.parts or "tests" in path.parts:
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if WILDCARD.search(line):
+                    found.append(f"{path.relative_to(REPO)}:{number}: {line.strip()}")
+    assert found == []
 
 
 def reset_then_up(compose_copy, tools, placement, vm):
@@ -155,7 +221,7 @@ def reset_then_up(compose_copy, tools, placement, vm):
     assert reset.returncode == 0, reset.stderr
     reset_calls = calls(tools)
     (tools / "calls.log").unlink(missing_ok=True)
-    up = switch(compose_copy, tools, placement, "--vm", vm, "--metrics", "--no-fleet", "--wait")
+    up = switch(compose_copy, tools, placement, "--vm", vm, "--metrics", "--no-fleet", "--no-infra", "--wait")
     assert up.returncode == 0, up.stderr
     return reset_calls, calls(tools)
 
@@ -169,28 +235,27 @@ def removed_by_name(line):
 @needs_bash
 @pytest.mark.parametrize("before,after", [("cloud", "fog"), ("edge", "cloud")])
 @pytest.mark.parametrize("vm", ["edge", "fog", "cloud"])
-def test_reset_removes_every_service_outside_the_next_placement(compose_copy, tools, before, after, vm):
+def test_reset_removes_every_architecture_service_and_starts_only_the_next_placement(compose_copy, tools, before, after, vm):
     rows = table_rows()
     reset_then_up(compose_copy, tools, before, vm)
     reset_calls, up_calls = reset_then_up(compose_copy, tools, after, vm)
+    every = sorted(ARCHITECTURE & set(rows[("edge", vm)] + rows[("fog", vm)] + rows[("cloud", vm)]))
     stale = [service for service in rows[(before, vm)] if service in ARCHITECTURE and service not in rows[(after, vm)]]
-    outside = sorted(ARCHITECTURE & set(rows[(before, vm)] + rows[("edge", vm)] + rows[("fog", vm)] + rows[("cloud", vm)]) - set(rows[(after, vm)]))
-    assert "down --volumes --remove-orphans" in reset_calls[0]
     removals = [line for line in reset_calls if "rm --stop --force" in line]
-    if outside:
-        assert len(removals) == 1
-        services, profiles = removed_by_name(removals[0])
-        assert sorted(services) == outside
-        assert set(stale) <= set(services)
-        assert set(services) <= set(profiles)
-        assert "*" not in profiles
+    assert len(removals) == 1
+    services, profiles = removed_by_name(removals[0])
+    assert sorted(services) == every
+    assert set(stale) <= set(services)
+    assert set(services) <= set(profiles) and "*" not in profiles
+    assert not [line for line in reset_calls + up_calls if touches_infra(line)]
+    starts = [line for line in up_calls if "up -d --no-deps" in line]
+    wanted = [service for service in rows[(after, vm)] if service not in ("mosquitto", "vsensors")]
+    if wanted:
+        assert len(starts) == 1
+        assert starts[0].endswith("up -d --no-deps --wait --wait-timeout 120 " + " ".join(wanted))
     else:
-        assert removals == []
-    start = up_calls[-1]
-    assert start.endswith("up -d --remove-orphans --wait --wait-timeout 120")
-    started = set(re.findall(r"--profile (\S+)", start)) - {"metrics"}
-    assert started == set(rows[(after, vm)]) - {"mosquitto", "vsensors"}
-    assert not started & set(stale)
+        assert starts == []
+    assert not [line for line in up_calls if set(named_services(line)) & set(stale) and "rm" not in line.split()]
 
 
 @needs_bash
@@ -198,15 +263,18 @@ def test_reset_state_on_edge_clears_old_labels_but_not_the_data_directory(compos
     result = switch(compose_copy, tools, "edge", "--vm", "edge", "--reset-state", "--no-up")
     assert result.returncode == 0, result.stderr
     log = calls(tools)
-    assert "down --volumes" in log[0]
-    assert "run --rm --no-deps -T --entrypoint rm vsensors -f /data/labels.csv" in log[1]
-    assert len(log) == 2
+    assert log[0].endswith("rm --stop --force vsensors gateway decision")
+    assert log[1:3] == ["docker volume rm -f agri-edge_gateway-data", "docker volume rm -f agri-edge_decision-data"]
+    assert "run --rm --no-deps -T --entrypoint rm vsensors -f /data/labels.csv" in log[3]
+    assert len(log) == 4
 
 
 def test_stack_volumes_hold_only_run_state():
     for vm in ("edge", "fog", "cloud", "hub"):
         stack = yaml.safe_load((COMPOSE / vm / "docker-compose.yml").read_text(encoding="utf-8"))
         assert set(stack["volumes"]) <= {"mosquitto-data", "gateway-data", "decision-data"}
+        for name, value in stack["volumes"].items():
+            assert not (value or {}).get("name"), (vm, name)
 
 
 @needs_bash
@@ -215,13 +283,56 @@ def test_no_fleet_keeps_the_sensors_off(compose_copy, tools):
     assert result.returncode == 0, result.stderr
     assert "rm --stop --force vsensors gateway decision" in calls(tools)[0]
     assert read_env_file(compose_copy / "edge" / "placement.env")["AGRI_COMPOSE_PROFILES"] == ""
-    assert "--profile vsensors" not in calls(tools)[-1]
+    assert not [line for line in calls(tools) if "up -d --no-deps" in line]
 
 
 @needs_bash
 def test_wait_option(compose_copy, tools):
     assert switch(compose_copy, tools, "fog", "--vm", "fog", "--wait").returncode == 0
-    assert calls(tools)[-1].endswith("up -d --remove-orphans --wait --wait-timeout 120")
+    log = calls(tools)
+    assert [line for line in log if line.endswith("up -d --no-recreate --wait --wait-timeout 120 mosquitto mosquitto-exporter cadvisor")]
+    assert log[-1].endswith("up -d --no-deps --wait --wait-timeout 120 gateway decision")
+
+
+def stop_services(compose_copy, tools, vm, *extra):
+    env = {**path_env(posix(tools)), "AGRI_EDGE_ENV": posix(tools / "edge.env")}
+    return run_script(compose_copy / "stop-services.sh", "--vm", vm, *extra, env=env)
+
+
+@needs_bash
+@pytest.mark.parametrize("vm,services", [("edge", "vsensors gateway decision"), ("fog", "gateway decision"), ("cloud", "decision"), ("hub", "gateway nodewatch decision")])
+def test_stop_services_stops_placement_services_by_name_only(compose_copy, tools, vm, services):
+    result = stop_services(compose_copy, tools, vm)
+    assert result.returncode == 0, result.stderr
+    log = calls(tools)
+    assert len(log) == 1
+    assert log[0].endswith(f"stop {services}")
+    for service in services.split():
+        assert f"--profile {service}" in log[0]
+    assert not touches_infra(log[0])
+    assert "--profile metrics" not in log[0]
+
+
+@needs_bash
+def test_stop_services_dry_run_and_bad_role(compose_copy, tools):
+    result = stop_services(compose_copy, tools, "fog", "--dry-run")
+    assert result.returncode == 0 and calls(tools) == []
+    assert "would run: docker compose" in result.stdout and result.stdout.rstrip().endswith("stop gateway decision")
+    assert stop_services(compose_copy, tools, "router").returncode == 2
+
+
+@needs_bash
+@pytest.mark.parametrize("vm", ["edge", "fog", "cloud"])
+def test_three_placements_in_a_row_never_touch_the_infrastructure(compose_copy, tools, vm):
+    every = []
+    for placement in ("cloud", "fog", "edge"):
+        reset_calls, up_calls = reset_then_up(compose_copy, tools, placement, vm)
+        (tools / "calls.log").unlink(missing_ok=True)
+        assert stop_services(compose_copy, tools, vm).returncode == 0
+        every += reset_calls + up_calls + calls(tools)
+    assert every
+    assert not [line for line in every if touches_infra(line)]
+    assert not [line for line in every if "AGRI_ALL_PROFILES" in line]
 
 
 @needs_bash

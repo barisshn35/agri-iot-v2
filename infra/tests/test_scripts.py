@@ -25,6 +25,7 @@ INVALID = {
     "access/forward-hub.sh": ["--bogus"],
     "compose/compose.sh": [],
     "compose/switch-placement.sh": [],
+    "compose/stop-services.sh": ["--vm", "router"],
     "textfile-writer.sh": ["--user", "Bad Name"],
 }
 VALID = {
@@ -43,6 +44,7 @@ VALID = {
     "access/forward-hub.sh": ["--mgmt-if", "ens160"],
     "compose/compose.sh": ["--vm", "fog", "ps"],
     "compose/switch-placement.sh": ["fog", "--vm", "fog"],
+    "compose/stop-services.sh": ["--vm", "fog"],
     "textfile-writer.sh": ["--user", "agri"],
 }
 

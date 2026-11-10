@@ -8,7 +8,7 @@ usage() {
   cat >&2 <<'USAGE'
 usage: switch-placement.sh <edge|fog|cloud> [--vm edge|fog|cloud|hub] [--net-profile good|rural|poor|bad|clear]
                            [--gateway-publisher auto|sf_queue|direct] [--store-and-forward on|off]
-                           [--set KEY=VALUE]... [--metrics] [--no-fleet] [--reset-state] [--no-up] [--wait] [--dry-run]
+                           [--set KEY=VALUE]... [--metrics] [--no-fleet] [--reset-state] [--no-up] [--no-infra] [--wait] [--dry-run]
 USAGE
 }
 
@@ -21,6 +21,7 @@ METRICS=0
 NO_FLEET=0
 RESET=0
 NO_UP=0
+NO_INFRA=0
 WAIT=0
 DRY_RUN=0
 SETTINGS=()
@@ -35,6 +36,7 @@ while [ $# -gt 0 ]; do
     --no-fleet) NO_FLEET=1; shift ;;
     --reset-state) RESET=1; shift ;;
     --no-up) NO_UP=1; shift ;;
+    --no-infra) NO_INFRA=1; shift ;;
     --wait) WAIT=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -147,14 +149,6 @@ compose() {
   fi
 }
 
-compose_all() {
-  if [ "$DRY_RUN" -eq 1 ]; then
-    AGRI_ALL_PROFILES=1 bash "$HERE/compose.sh" --vm "$VM" --dry-run "$@" 2>/dev/null | sed 's/^/  would run: /'
-  else
-    AGRI_ALL_PROFILES=1 bash "$HERE/compose.sh" --vm "$VM" "$@"
-  fi
-}
-
 compose_only() {
   local profiles="$1"
   shift
@@ -175,23 +169,65 @@ else
   write_env
 fi
 
+STACK_FILE="$HERE/$VM/docker-compose.yml"
+INFRA=""
+for service in mosquitto mosquitto-exporter cadvisor; do
+  if grep -q "^  $service:" "$STACK_FILE"; then
+    INFRA="$INFRA $service"
+  fi
+done
+ARCH_ALL=""
+for service in $ALL_SERVICES; do
+  [ "$service" = mosquitto ] || ARCH_ALL="$ARCH_ALL $service"
+done
+START_LIST=""
+for service in $UP_LIST; do
+  [ "$service" = mosquitto ] || START_LIST="$START_LIST $service"
+done
+
+profiles_of() {
+  echo "$@" | tr -s ' ' ',' | sed 's/^,//; s/,$//'
+}
+
+remove_services() {
+  [ $# -gt 0 ] || return 0
+  compose_only "$(profiles_of "$@")" rm --stop --force "$@"
+}
+
+remove_volumes() {
+  local service volume
+  for service in "$@"; do
+    volume="$service-data"
+    grep -q "^  $volume:" "$STACK_FILE" || continue
+    if [ "$DRY_RUN" -eq 1 ]; then
+      echo "  would run: docker volume rm -f agri-${VM}_$volume"
+    else
+      docker volume rm -f "agri-${VM}_$volume" >/dev/null
+    fi
+  done
+}
+
 if [ "$RESET" -eq 1 ]; then
-  echo "  reset: broker sessions and /data queues"
-  compose_all down --volumes --remove-orphans
+  echo "  reset: removes$ARCH_ALL, their /data volumes and labels.csv; infrastructure untouched"
+  remove_services $ARCH_ALL
+  remove_volumes $ARCH_ALL
   case " $ALL_SERVICES " in
-    *" vsensors "*) compose_all run --rm --no-deps -T --entrypoint rm vsensors -f /data/labels.csv ;;
+    *" vsensors "*) compose_only vsensors run --rm --no-deps -T --entrypoint rm vsensors -f /data/labels.csv ;;
   esac
-fi
-if [ -n "$DOWN_LIST" ]; then
+elif [ -n "$DOWN_LIST" ]; then
   echo "  remove: $DOWN_LIST"
-  DOWN_PROFILES="$(echo $DOWN_LIST | tr ' ' ',')"
-  compose_only "$DOWN_PROFILES" rm --stop --force $DOWN_LIST
+  remove_services $DOWN_LIST
 fi
 if [ "$NO_UP" -eq 0 ]; then
+  WAIT_ARGS=()
   if [ "$WAIT" -eq 1 ]; then
-    compose up -d --remove-orphans --wait --wait-timeout 120
-  else
-    compose up -d --remove-orphans
+    WAIT_ARGS=(--wait --wait-timeout 120)
+  fi
+  if [ "$NO_INFRA" -eq 0 ] && [ -n "$INFRA" ]; then
+    compose_only metrics up -d --no-recreate "${WAIT_ARGS[@]+"${WAIT_ARGS[@]}"}" $INFRA
+  fi
+  if [ -n "$START_LIST" ]; then
+    compose_only "$(profiles_of $START_LIST)" up -d --no-deps "${WAIT_ARGS[@]+"${WAIT_ARGS[@]}"}" $START_LIST
   fi
 fi
 echo "done"

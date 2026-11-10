@@ -73,8 +73,11 @@ Container names are `agri-<vm>-<service>-1`, the `name` label in cAdvisor metric
 ```
 bash switch-placement.sh <edge|fog|cloud> [--vm edge|fog|cloud|hub] [--net-profile good|rural|poor|bad|clear]
      [--gateway-publisher auto|sf_queue|direct] [--store-and-forward on|off] [--set KEY=VALUE]...
-     [--metrics] [--no-fleet] [--reset-state] [--no-up] [--wait] [--dry-run]
+     [--metrics] [--no-fleet] [--reset-state] [--no-up] [--no-infra] [--wait] [--dry-run]
+bash stop-services.sh [--vm edge|fog|cloud|hub] [--dry-run]
 ```
+
+Infrastructure and placement services are handled apart. Infrastructure is `mosquitto`, `mosquitto-exporter` and `cadvisor` (Edge has only `cadvisor`). Placement services, also called architecture services, are the services of this VM's rows in `placement.tsv` other than `mosquitto`: `vsensors`, `gateway`, `decision`, and `nodewatch` on the hub. `switch-placement.sh` and `stop-services.sh` stop, remove and start placement services by name only, with each profile named. They never stop, remove or take down an infrastructure container, and neither runs `docker compose down`.
 
 | Option | Effect |
 |---|---|
@@ -82,16 +85,23 @@ bash switch-placement.sh <edge|fog|cloud> [--vm edge|fog|cloud|hub] [--net-profi
 | `--net-profile` | `NET_PROFILE`, the `profile` label in results |
 | `--gateway-publisher`, `--store-and-forward` | `GATEWAY_PUBLISHER`, `DECISION_STORE_AND_FORWARD`. "Without store-and-forward" means `direct` and `off` together |
 | `--set KEY=VALUE` | Run parameters kept in `placement.env`. Allowed: `NET_PROFILE EXPERIMENT_DEVICES DEVICES SENSOR_INTERVAL_S VSENSORS_MODE SEED DURATION_S RUN_ID TIME_SCALE SIM_START_HOUR JITTER RATE_SKEW ANOMALY_RATE ACK_DELAY_MS ACK_TIMEOUT_S GATEWAY_PUBLISHER DECISION_STORE_AND_FORWARD SF_MAX_MESSAGES SCAN_STATION SCAN_START SCAN_END REPLAY_DEVICE LOG_LEVEL DEVICE_FILTER` |
-| `--metrics` | Adds the `metrics` profile |
+| `--metrics` | Adds the `metrics` profile to `placement.env` |
 | `--no-fleet` | Does not start `vsensors`, and stops it if it runs |
-| `--reset-state` | Stops the whole stack and removes its volumes: `mosquitto-data` (broker sessions and queues), `gateway-data`, `decision-data` (`/data` queues). On Edge it also deletes `labels.csv`. Datasets next to it stay. The architecture services of this VM that are not in the placement are then removed again by name, see below |
+| `--reset-state` | Removes every placement service of this VM by name (`rm --stop --force`), then their volumes `gateway-data` and `decision-data` (`docker volume rm -f agri-<vm>_<volume>`, the `/data` queues). On Edge it also deletes `labels.csv`. Datasets next to it stay. `mosquitto-data` is not removed, so broker sessions and queued messages stay |
 | `--no-up` | Stops after the writes and removals, starts nothing |
-| `--wait` | `up --wait --wait-timeout 120` |
+| `--no-infra` | Does not start missing infrastructure. The orchestrator uses it and checks the infrastructure itself |
+| `--wait` | `--wait --wait-timeout 120` on the start commands |
 | `--dry-run` | Prints the plan, writes nothing |
+
+Without `--reset-state`, the placement services that the placement does not start are removed by name: `docker compose --profile <s>... rm --stop --force <s>...`.
+
+Start, unless `--no-up`: first `docker compose --profile metrics up -d --no-recreate <infrastructure>`, which starts a missing infrastructure container and never recreates a running one (skipped with `--no-infra`); then `docker compose --profile <s>... up -d --no-deps <s>...` for the placement services of `P`, so `depends_on` cannot touch `mosquitto`.
 
 Exit code 2 means bad arguments or no table row. Docker errors pass through. `placement.env` is replaced on every call, so pass all parameters each time.
 
-Services outside the placement: every call, with or without `--reset-state`, runs `docker compose --profile <s>... rm --stop --force <s>...` for the architecture services of this VM's rows in `placement.tsv` (`vsensors`, `gateway`, `decision`, `nodewatch`) that the placement does not start. Each profile is named, so a container of a profile that is not active is still found. Infrastructure containers (`mosquitto`, `mosquitto-exporter`, `cadvisor`) are not part of this list. `AGRI_ALL_PROFILES=1 compose.sh` passes every profile of the stack file by name (`--profile decision --profile gateway --profile metrics ...`), not the `*` wildcard, so `down` and `stop` do not depend on the Compose version's handling of `*`.
+`stop-services.sh` stops every placement service of the VM by name (`docker compose --profile <s>... stop <s>...`) and nothing else. Teardown and the end of a campaign use it.
+
+`AGRI_ALL_PROFILES=1 compose.sh <command>` passes every profile of the stack file by name (`--profile decision --profile gateway --profile metrics ...`), never the `*` wildcard. It reaches every service, the infrastructure included: `mosquitto` has no profile and is always in the project, and `mosquitto-exporter` and `cadvisor` are in `metrics`. So `AGRI_ALL_PROFILES=1 compose.sh stop` or `down` also stops the brokers and the metrics. Use it only to take a whole stack down by hand. The orchestrator no longer uses it; the field orchestrator still uses it for the hub.
 
 ### How the orchestrator calls it
 
@@ -99,19 +109,32 @@ Call with `bash`, in `infra/compose` on each VM, over SSH:
 
 ```
 for vm in <edge VMs> fog cloud:   bash switch-placement.sh <P> --vm <role> --reset-state --no-up
-for vm in cloud fog <edge VMs>:   bash switch-placement.sh <P> --vm <role> --metrics --no-fleet --net-profile <profile> \
+for vm in cloud fog <edge VMs>:   docker ps -a --filter label=com.docker.compose.project=agri-<role>   (infra_check)
+for vm in cloud fog <edge VMs>:   bash switch-placement.sh <P> --vm <role> --metrics --no-fleet --no-infra --net-profile <profile> \
                                        --gateway-publisher <pub> --store-and-forward <on|off> \
                                        --set EXPERIMENT_DEVICES=<n> --set DEVICES=<per edge> --set RUN_ID=<id> --set SEED=<seed> \
                                        --set ANOMALY_RATE=<rate> --set SENSOR_INTERVAL_S=<s> --wait
 on each Edge VM, start fleet:     bash compose.sh --vm edge up -d vsensors
 on each Edge VM, stop fleet:      bash compose.sh --vm edge stop vsensors
 after the stop, read:             /var/lib/agri-iot/vsensors/labels.csv
-at the end:                       AGRI_ALL_PROFILES=1 bash compose.sh --vm <role> stop
+teardown and at the end:          bash stop-services.sh --vm <role>
 ```
 
-The reset needs two passes. A single pass would let clients still running on another VM reconnect and create a session right after the broker was cleaned. Stop clients first (Edge), brokers last, then start in the reverse order.
+The reset needs two passes. A single pass would let clients still running on another VM reconnect and create a session right after the cleanup. Stop clients first (Edge), brokers' VMs last, then start in the reverse order.
 
-`--wait` covers the services the placement starts on that VM, with their healthchecks. `mosquitto-exporter` has none, so it counts as started.
+`--wait` covers the services named in each start command, with their healthchecks. `mosquitto-exporter` has its healthcheck disabled, so it counts as started.
+
+### Starting and checking the infrastructure by hand
+
+```
+cd infra/compose
+AGRI_PROFILES=metrics bash compose.sh --vm fog up -d --no-recreate --wait --wait-timeout 120 mosquitto mosquitto-exporter cadvisor
+AGRI_PROFILES=metrics bash compose.sh --vm cloud up -d --no-recreate --wait --wait-timeout 120 mosquitto mosquitto-exporter cadvisor
+AGRI_PROFILES=metrics bash compose.sh --vm edge up -d --no-recreate --wait --wait-timeout 120 cadvisor
+docker ps -a --filter label=com.docker.compose.project=agri-<role> --format '{{.Names}}\t{{.State}}\t{{.Status}}'
+```
+
+`mosquitto` and `cadvisor` must show `running` and `(healthy)`, `mosquitto-exporter` `running`.
 
 ## Paths on the VMs
 
