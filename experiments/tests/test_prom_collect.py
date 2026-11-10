@@ -19,6 +19,13 @@ def test_cpu_query_uses_a_60_second_rate_and_memory_is_working_set():
     assert 'job="cadvisor"' in prom.CONTAINER_QUERIES["memory_bytes"]
 
 
+def test_service_metric_query_wraps_only_the_moments_with_a_since():
+    plain = prom.service_metric_query("vs_messages_published_total", 1000.0)
+    assert plain == 'vs_messages_published_total{job=~"decision|gateway|vsensors",vm!="hub"}'
+    wrapped = prom.service_metric_query("vs_messages_published_total", 1000.0, 879.4)
+    assert wrapped == f"last_over_time({plain}[{121 + prom.LAST_SAMPLE_PAD_S}s])"
+
+
 def test_real_http_client_against_a_local_fake_prometheus(tmp_path):
     rig = Rig(tmp_path)
     rig.testbed.config = {"arch": "fog", "publisher": "direct", "store_forward": "off"}

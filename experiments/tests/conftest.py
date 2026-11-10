@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.parse
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from agri_exp.remote import CommandError, Result
 EXPERIMENTS = Path(__file__).resolve().parents[1]
 REPO = EXPERIMENTS.parent
 LABEL_HEADER = "run_id,device_id,ts,seq,kind,field,episode\n"
+LAST_OVER_TIME = re.compile(r"last_over_time\((?P<selector>[a-z_]+\{[^}]*\})\[(?P<seconds>[0-9]+)s\]\)")
 CHRONY_OK = "A,ntp,3,1790000000.0,0.0002,0.0001,0.0001,1.0,0.0,0.01,0.001,0.001,64.0,Normal\n"
 
 
@@ -93,6 +95,8 @@ class Testbed:
         self.log: list = []
         self.config: dict = {}
         self.fleet: set[str] = set()
+        self.fleet_spans: dict[str, list[float]] = {}
+        self.service_queries: list[str] = []
         self.seq = 0
         self.router_bytes = 1000
         self.table = collect.load_placement(env.placement_table)
@@ -183,9 +187,12 @@ class Testbed:
         if "compose.sh" in argv and "vsensors" in argv:
             if "up" in argv:
                 self.fleet.add(command.vm)
+                self.fleet_spans[command.vm] = [self.clock.now(), float("inf")]
                 self.tick()
             else:
                 self.fleet.discard(command.vm)
+                if command.vm in self.fleet_spans:
+                    self.fleet_spans[command.vm][1] = self.clock.now()
             return Result(0)
         if "compose.sh" in argv:
             return Result(0)
@@ -289,7 +296,13 @@ class Testbed:
     def _instant(self, query: str, at: float) -> list[dict]:
         if query.startswith("sum("):
             return self._live_instant(query, at)
+        lookback = 0.0
+        wrapped = LAST_OVER_TIME.fullmatch(query)
+        if wrapped:
+            query, lookback = wrapped.group("selector"), float(wrapped.group("seconds"))
         name = query.split("{", 1)[0]
+        if name in prom.SERVICE_METRICS:
+            self.service_queries.append(f"{name} {lookback:g}")
         rows = []
         for vm, service in self.services():
             if service not in ("gateway", "decision", "vsensors"):
@@ -304,8 +317,18 @@ class Testbed:
                 wanted = 1.0 if self.config["store_forward"] == "on" else 0.0
                 rows.append({"metric": base, "value": [at, str(self.forced_enabled.get((vm, service), wanted))]})
             elif name in prom.SERVICE_METRICS and name not in self.missing_metrics and _metric_job(name, service):
-                rows.append({"metric": base, "value": [at, str(self.metric_values.get(name, 0.0))]})
+                if service == "vsensors" and not self._fleet_scraped(vm, at - lookback, at):
+                    continue
+                value = self.metric_values.get(name, 0.0)
+                if service == "vsensors" and name == "vs_messages_published_total" and name not in self.metric_values:
+                    start, stop = self.fleet_spans[vm]
+                    value = float(round(min(at, stop) - start))
+                rows.append({"metric": base, "value": [at, str(value)]})
         return rows
+
+    def _fleet_scraped(self, vm: str, since: float, at: float) -> bool:
+        span = self.fleet_spans.get(vm)
+        return span is not None and span[0] <= at and span[1] >= since
 
 
     def _live_value(self, query: str, at: float):

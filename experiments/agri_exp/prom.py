@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import urllib.parse
 import urllib.request
@@ -21,6 +22,7 @@ VM_QUERIES = {
     "vm_net_tx_bytes_per_s": f'sum by (vm) (rate(node_network_transmit_bytes_total{{job="node",vm!="hub",{NET_DEVICES}}}[{RATE_WINDOW}]))',
 }
 SERVICE_JOBS = "decision|gateway|vsensors"
+LAST_SAMPLE_PAD_S = 60
 SERVICE_METRICS = (
     "decision_anomaly_dropped_total",
     "decision_ack_timeouts_total",
@@ -144,11 +146,25 @@ def collect_resources(prometheus: Prometheus, run_id: str, start: float, end: fl
     return rows, seen
 
 
-def collect_service_metrics(prometheus: Prometheus, run_id: str, moments: Mapping[str, float]) -> list[dict[str, Any]]:
+def service_metric_query(metric: str, at: float, last_sample_since: float | None = None) -> str:
+    selector = f'{metric}{{job=~"{SERVICE_JOBS}",vm!="hub"}}'
+    if last_sample_since is None:
+        return selector
+    seconds = max(0, math.ceil(at - last_sample_since)) + LAST_SAMPLE_PAD_S
+    return f"last_over_time({selector}[{seconds}s])"
+
+
+def collect_service_metrics(
+    prometheus: Prometheus,
+    run_id: str,
+    moments: Mapping[str, float],
+    last_sample_since: Mapping[str, float] | None = None,
+) -> list[dict[str, Any]]:
     rows = []
+    since = last_sample_since or {}
     for phase, at in moments.items():
         for metric in SERVICE_METRICS:
-            for labels, value in prometheus.query(f'{metric}{{job=~"{SERVICE_JOBS}",vm!="hub"}}', at):
+            for labels, value in prometheus.query(service_metric_query(metric, at, since.get(phase)), at):
                 extra = ",".join(f"{key}={labels[key]}" for key in sorted(labels) if key not in LABEL_IGNORED)
                 rows.append(
                     {

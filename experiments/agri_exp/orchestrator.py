@@ -616,7 +616,7 @@ class Orchestrator:
         self.prometheus.reset()
         self._collect_resources(condition, run_dir, meta, expected, window_start, window_end)
         moments = {"start": window_start, "end": window_end, "final": final_moment}
-        rows = prom.collect_service_metrics(self.prometheus, run_id, moments)
+        rows = prom.collect_service_metrics(self.prometheus, run_id, moments, {"final": window_start})
         collect.write_csv(run_dir / "service_metrics.csv", collect.SERVICE_METRIC_COLUMNS, rows)
         missing = prom.missing_service_metrics(rows, expected)
         if missing:

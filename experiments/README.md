@@ -175,7 +175,7 @@ Gap kinds, each `{"kind", "detail"}` in `meta.json`:
 | `broker` | A broker never connected, or was not connected at the end. Disconnects with a working end are only warnings, since the session is persistent |
 | `container_series` | A container from `placement.tsv` has no CPU or no memory series. `missing_containers` lists them |
 | `prometheus` | A query failed twice |
-| `service_counters` | A required metric is missing at the `final` moment, see below |
+| `service_counters` | A required metric has no sample between the window start and the `final` moment, see below |
 | `router_counters` | `traffic-counters.sh show` unreadable, or a counter went backwards |
 | `clock_offset` | `chronyc` unreadable on a VM |
 | `outage_times` | `outage.sh` printed no times |
@@ -183,7 +183,7 @@ Gap kinds, each `{"kind", "detail"}` in `meta.json`:
 
 These are warnings, and do not change the status: missing labels from an Edge VM, dropped anomaly scoring, clock offset above 1 ms, no result records, unknown containers, missing overhead series, an old `labels.csv` after the reset.
 
-Required metrics: on each `decision`, `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `sf_drain_seconds`; on each `gateway`, the three `sf_` ones; on each `vsensors`, `vs_messages_published_total`.
+Required metrics: on each `decision`, `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `sf_drain_seconds`; on each `gateway`, the three `sf_` ones; on each `vsensors`, `vs_messages_published_total`. At `final` each is the last sample since the window start, so a `vsensors` container stopped in `fleet_stop` still counts.
 
 ## Profile check
 
@@ -334,7 +334,7 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `clock_offset` | object | `start`, `end`: VM to null or `reference`, `stratum`, `offset_ms`, `last_offset_ms`, `rms_offset_ms`, `max_error_ms`, `leap`, `ok`. `max_abs_offset_ms` |
 | `versions` | object | `orchestrator` (`package`, `commit`, `date`), `vms` (VM to `commit`, `date`), `router_scripts` (`sha256sum` lines), `images` (VM to `<name> <image>` lines) |
 | `router_wan` | object | `wan-a`, `wan-b`, each `tx_bytes`, `rx_bytes`: end minus start of the window |
-| `counters` | object | At the `final` moment, summed over VMs: `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `vs_messages_published_total` |
+| `counters` | object | The `final` rows of `service_metrics.csv` (last sample since the window start), summed over VMs: `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `vs_messages_published_total` |
 
 A run with dropped scoring stays `ok`. M6 must report `counters.decision_anomaly_dropped_total`, because the anomaly metrics of that run cover fewer readings.
 
@@ -421,7 +421,7 @@ run_id,series,vm,service,ts,value
 
 ### service_metrics.csv
 
-Instant queries at three moments: `start` and `end` of the window, `final` at the end of `drain`. Long format, one row per series.
+Instant queries at three moments: `start` and `end` of the window, `final` at the end of `drain`. At `start` and `end` the query is the plain series. At `final` it is `last_over_time(<series>[<s>s])` with `<s>` = final minus window start, rounded up, plus 60, so each series gives its last sample since the window start. The `vsensors` containers stop in `fleet_stop`, before `final`, and Prometheus marks their series stale; a plain query at `final` returns nothing for them. `ts` is the query moment, not the time of that sample. Long format, one row per series.
 
 ```
 run_id,phase,ts,job,vm,metric,labels,value
@@ -431,7 +431,7 @@ run_id,phase,ts,job,vm,metric,labels,value
 
 Metrics: `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `decision_messages_total`, `decision_commands_total`, `decision_results_total`, `decision_outputs_total`, `decision_anomalies_total`, `decision_inference_seconds_sum`, `decision_inference_seconds_count`, `gw_received_messages_total`, `gw_routed_messages_total`, `gw_invalid_messages_total`, `sf_queue_length`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `sf_drain_seconds`, `sf_drains_total`, `vs_messages_published_total`, `vs_publish_errors_total`, `vs_skipped_ticks_total`.
 
-Services restart in every run, so counters start near 0 when the fleet starts. `sf_drain_seconds` is a gauge and holds the last completed drain, so read it at `final`. A store-and-forward-off run counts its losses in `sf_lost_messages_total` of each service.
+Services restart in every run, so counters start near 0 when the fleet starts. A counter at `final` is the total since the service started: for `decision` and `gateway`, which run until `teardown`, the value at the end of `drain`; for `vsensors`, the last scrape before its container stopped, so up to one scrape interval (10 s) of the last messages can be missing; `end` minus `start` is the count inside the window. `sf_drain_seconds` is a gauge and holds the last completed drain, so read it at `final`. A store-and-forward-off run counts its losses in `sf_lost_messages_total` of each service.
 
 ### mqtt_fog.jsonl.gz and mqtt_cloud.jsonl.gz
 
