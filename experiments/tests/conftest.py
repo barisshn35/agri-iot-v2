@@ -20,6 +20,7 @@ from agri_exp.remote import CommandError, Result
 EXPERIMENTS = Path(__file__).resolve().parents[1]
 REPO = EXPERIMENTS.parent
 LABEL_HEADER = "run_id,device_id,ts,seq,kind,field,episode\n"
+IMAGES = {"mosquitto": "eclipse-mosquitto:2.0", "cadvisor": "gcr.io/cadvisor/cadvisor:v0.49.1", "mosquitto-exporter": "sapcc/mosquitto-exporter:0.8.0"}
 LAST_OVER_TIME = re.compile(r"last_over_time\((?P<selector>[a-z_]+\{[^}]*\})\[(?P<seconds>[0-9]+)s\]\)")
 CHRONY_OK = "A,ntp,3,1790000000.0,0.0002,0.0001,0.0001,1.0,0.0,0.01,0.001,0.001,64.0,Normal\n"
 LOCAL_TRACKING = "7F7F0101,,8,1790000000.0,{system},0.0,0.0,1.0,0.0,0.01,0.0,0.0,64.0,Normal\n"
@@ -137,6 +138,8 @@ class Testbed:
         self.source_offsets: dict[str, float] = {}
         self.client_system_s: dict[str, float] = {}
         self.client_reference: dict[str, str] = {}
+        self.running: dict[str, set[str]] = {}
+        self.leftover: set[tuple[str, str]] = set()
         self.outage_result = None
         self.router_clock_shift = 0.7
         self.interrupt_outage = False
@@ -212,19 +215,23 @@ class Testbed:
             self.applied_profile = argv[1]
             return Result(0)
         if "switch-placement.sh" in argv:
-            self._switch(argv)
+            self._switch(argv, command.vm)
             return Result(0)
         if "compose.sh" in argv and "vsensors" in argv:
             if "up" in argv:
                 self.fleet.add(command.vm)
                 self.fleet_spans[command.vm] = [self.clock.now(), float("inf")]
+                self.running.setdefault(command.vm, set()).add("vsensors")
                 self.tick()
             else:
                 self.fleet.discard(command.vm)
                 if command.vm in self.fleet_spans:
                     self.fleet_spans[command.vm][1] = self.clock.now()
+                self._remove(command.vm, {"vsensors"})
             return Result(0)
         if "compose.sh" in argv:
+            if "stop" in argv:
+                self._remove(command.vm, set(self.running.get(command.vm, set())))
             return Result(0)
         if argv[:2] == ("test", "-e"):
             return Result(0 if command.vm in self.old_labels else 1)
@@ -239,17 +246,29 @@ class Testbed:
         if argv[0] == "sha256sum":
             return Result(0, "abc  /opt/agri-router/outage.sh\n")
         if argv[0] == "docker":
-            return Result(0, f"agri-{self.env.role_of(command.vm)}-mosquitto-1 eclipse-mosquitto:2.0\n")
+            role = self.env.role_of(command.vm)
+            lines = [f"agri-{role}-{service}-1 {IMAGES.get(service, f'agri-iot/{service}:0.1.0')}\n" for service in sorted(self.running.get(command.vm, set()))]
+            return Result(0, "".join(lines))
         if argv[0] == "pkill":
             return Result(0)
         raise AssertionError(f"unexpected command: {text}")
 
-    def _switch(self, argv) -> None:
+    def _remove(self, vm: str, services: set[str]) -> None:
+        kept = {service for service in services if (vm, service) in self.leftover}
+        self.running[vm] = (self.running.get(vm, set()) - services) | kept
+
+    def _switch(self, argv, vm: str) -> None:
         arguments = list(argv)
         arch = arguments[2]
+        role = self.env.role_of(vm)
         if "--reset-state" in arguments:
+            self._remove(vm, set(self.running.get(vm, set())))
             self.config = {"arch": arch}
             return
+        wanted = set(self.table[(arch, role)]) - {"vsensors"}
+        wanted |= {"cadvisor", "mosquitto-exporter"} if role in ("fog", "cloud") else {"cadvisor"}
+        self._remove(vm, self.running.get(vm, set()) - wanted)
+        self.running[vm] = self.running.get(vm, set()) | wanted
         settings = dict(arguments[index + 1].split("=", 1) for index, value in enumerate(arguments) if value == "--set")
         self.config.update(
             arch=arch,
@@ -414,6 +433,7 @@ class Rig:
         self.unreachable: set[str] = set()
         self.output: list[str] = []
         self.phases: list[tuple[str, str]] = []
+        self.running_at_measure: dict[str, dict[str, set[str]]] = {}
         self.campaign_dir = tmp_path / "campaign"
         self.panel_answers: list = []
         self.panel_calls: list[str] = []
@@ -425,6 +445,11 @@ class Rig:
         if isinstance(answer, Exception):
             raise answer
         return answer if isinstance(answer, str) else json.dumps(answer)
+
+    def on_phase(self, run_id: str, phase: str, moment: float) -> None:
+        self.phases.append((run_id, phase))
+        if phase == "measure":
+            self.running_at_measure[run_id] = {vm: set(services) for vm, services in self.testbed.running.items()}
 
     def client_factory(self, settings):
         connected = settings.host not in self.unreachable
@@ -443,7 +468,7 @@ class Rig:
             state=state,
             clock=self.testbed.clock,
             out=self.output.append,
-            on_phase=lambda run_id, phase, moment: self.phases.append((run_id, phase)),
+            on_phase=self.on_phase,
             publisher=self.publisher,
             panel_get=self.panel_get,
             live_interval_s=3600.0,

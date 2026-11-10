@@ -345,7 +345,70 @@ def test_clock_offset_and_versions_recorded(rig):
     assert set(meta["clock_offset"]["start"]) == {"cloud", "fog", "edge1", "edge2", "router", "monitoring"}
     assert meta["clock_offset"]["max_abs_offset_ms"] == pytest.approx(0.15)
     assert meta["versions"]["vms"]["fog"]["commit"] == "0123456789012345678901234567890123456789"
-    assert meta["versions"]["images"]["fog"] == ["agri-fog-mosquitto-1 eclipse-mosquitto:2.0"]
+    assert "agri-fog-mosquitto-1 eclipse-mosquitto:2.0" in meta["versions"]["images"]["fog"]
+
+
+def expected_running(rig, arch):
+    running = {}
+    for vm in rig.env.stack_vms():
+        role = rig.env.role_of(vm)
+        services = set(rig.testbed.table[(arch, role)]) | {"cadvisor"}
+        if role in ("fog", "cloud"):
+            services.add("mosquitto-exporter")
+        running[vm] = services
+    return running
+
+
+def run_in_order(rig, first, second):
+    matrix = one_run_matrix(arch=[first, second])
+    by_arch = {condition.arch: condition.run_id for condition in matrix.conditions}
+    report = rig.orchestrator(matrix).run([by_arch[first], by_arch[second]])
+    metas = {arch: json.loads((rig.campaign_dir / run_id / "meta.json").read_text(encoding="utf-8")) for arch, run_id in by_arch.items()}
+    return report, by_arch, metas
+
+
+@pytest.mark.parametrize("first,second", [("cloud", "fog"), ("edge", "cloud")])
+def test_only_the_placement_runs_when_the_measurement_starts(rig, first, second):
+    report, run_ids, metas = run_in_order(rig, first, second)
+    assert report.statuses == {run_ids[first]: "ok", run_ids[second]: "ok"}
+    for arch in (first, second):
+        assert rig.running_at_measure[run_ids[arch]] == expected_running(rig, arch)
+        assert metas[arch]["placement_check"]["status"] == "pass"
+        assert metas[arch]["placement_check"]["unexpected"] == []
+        assert not [warning for warning in metas[arch]["warnings"] if "outside the placement" in warning]
+    stale = {(vm, service) for vm, services in expected_running(rig, first).items() for service in services} - {
+        (vm, service) for vm, services in expected_running(rig, second).items() for service in services
+    }
+    assert stale
+    for vm, service in stale:
+        assert service not in rig.running_at_measure[run_ids[second]][vm]
+
+
+@pytest.mark.parametrize("first,second,leftover", [("cloud", "fog", ("cloud", "decision")), ("edge", "cloud", ("edge1", "gateway"))])
+def test_a_leftover_container_stops_the_run_before_the_measurement(rig, first, second, leftover):
+    rig.testbed.leftover = {leftover}
+    report, run_ids, metas = run_in_order(rig, first, second)
+    second_id = run_ids[second]
+    assert report.statuses[second_id] == "failed"
+    meta = metas[second]
+    vm, service = leftover
+    assert meta["placement_check"]["status"] == "fail"
+    assert meta["placement_check"]["unexpected"] == [f"{vm}/{service}"]
+    assert service in meta["placement_check"]["running"][vm]
+    assert f"containers outside the placement: {vm}/{service}" in meta["error"]
+    phases = [phase for run_id, phase in rig.phases if run_id == second_id]
+    assert phases[-1] == "services"
+    assert second_id not in rig.running_at_measure
+    assert meta["window"] is None
+
+
+def test_unreadable_container_list_stops_the_run(rig):
+    rig.testbed.fail_on["docker ps"] = Result(1, "", "Cannot connect to the Docker daemon")
+    status, _, meta = rig.run_single(one_run_matrix())
+    assert status == "failed"
+    assert meta["placement_check"]["status"] == "fail"
+    assert "docker ps failed with exit 1" in meta["error"]
+    assert not [phase for _, phase in rig.phases if phase in ("fleet", "measure")]
 
 
 def test_clock_check_is_relative_to_monitoring_not_utc(rig):

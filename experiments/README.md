@@ -109,8 +109,8 @@ The phases below are the only states of the run loop, apart from `idle` in `stat
 |---|---|
 | `versions` | Git heads, hashes of the files installed under `paths.router_dir`, first clock offsets |
 | `profile` | `sudo -n wan-profile.sh <profile>`, then `sudo -n wan-profile.sh --status` is compared to `router/profiles.conf`. A mismatch fails the run here, before `reset` |
-| `reset` | Edge VMs, Fog, Cloud: `bash switch-placement.sh <P> --vm <role> --reset-state --no-up`. Removes volumes, broker sessions and `labels.csv` |
-| `services` | Cloud, Fog, Edge VMs: `bash switch-placement.sh <P> --vm <role> --metrics --no-fleet --net-profile --gateway-publisher --store-and-forward --set ... --wait` |
+| `reset` | Edge VMs, Fog, Cloud: `bash switch-placement.sh <P> --vm <role> --reset-state --no-up`. Removes volumes, broker sessions and `labels.csv`, and removes by name every architecture service of that VM outside placement `P` |
+| `services` | Cloud, Fog, Edge VMs: `bash switch-placement.sh <P> --vm <role> --metrics --no-fleet --net-profile --gateway-publisher --store-and-forward --set ... --wait`. Then `docker ps` on each of them, filtered on the `agri-<role>` project: a container that is neither in `placement.tsv` for `P` and that VM nor an infrastructure container (`mosquitto`, `mosquitto-exporter`, `cadvisor`) fails the run before the capture and the fleet start, and so does an unreadable `docker ps`. The result is `placement_check` |
 | `capture` | Subscribes to both brokers before any reading exists |
 | `fleet` | `bash compose.sh --vm edge up -d vsensors` on each Edge VM |
 | `warmup` | Waits `warmup_s`, and asks the panel for its broker state before it ends |
@@ -335,7 +335,8 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `panel_check` | object or null | `status` (`skipped`, `clear`, `connected`, `unreachable`), `url`, `checked_at`, `attempts`, `brokers` (panel answer), `detail` |
 | `expected_containers` | list | `<vm>/<service>` from `placement.tsv`, without hub rows |
 | `missing_containers` | list | `<vm>/<service>/<cpu_cores or memory_bytes>` |
-| `unexpected_containers` | list | `<vm>/<service>` seen but not expected |
+| `unexpected_containers` | list | `<vm>/<service>` seen but not expected, from the cAdvisor series of the window |
+| `placement_check` | object | Running containers after the `services` phase, before the measurement: `status` (`pass`, `fail`, `skipped` in a dry run or when the run ended earlier), `running` (VM to service names from `docker ps`), `unexpected` (`<vm>/<service>`), `problems` (unreadable `docker ps`). `fail` makes the run `failed` |
 | `gaps` | list | `{"kind", "detail"}` |
 | `warnings` | list | Text |
 | `brokers` | object | `fog`, `cloud`, each `address`, `tls`, `user`, `ever_connected`, `connected_at_stop`, `disconnects`, `messages` |

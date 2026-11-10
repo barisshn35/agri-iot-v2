@@ -45,6 +45,7 @@ META_FORMAT = 1
 PANEL_CHECK_ATTEMPTS = 5
 PANEL_CHECK_WAIT_S = 2.0
 RAW_BROKERS = ("fog", "cloud")
+INFRA_SERVICES = frozenset({"mosquitto", "mosquitto-exporter", "cadvisor"})
 PhaseListener = Callable[[str, str, float], None]
 
 
@@ -303,6 +304,7 @@ class Orchestrator:
             "panel_check": None,
             "profile_check": {"status": "skipped", "detail": "the run ended before the check"},
             "expected_containers": [],
+            "placement_check": {"status": "skipped", "running": {}, "unexpected": [], "problems": []},
             "missing_containers": [],
             "unexpected_containers": [],
             "gaps": [],
@@ -359,7 +361,16 @@ class Orchestrator:
 
         self._phase(condition, meta, "services")
         self._start_services(condition, per_edge)
-        meta["versions"]["images"] = {vm: self.executor.run(self.commands.images(vm)).stdout.splitlines() for vm in self.env.stack_vms()}
+        containers = {vm: self.executor.run(self.commands.images(vm)) for vm in self.env.stack_vms()}
+        meta["versions"]["images"] = {vm: result.stdout.splitlines() for vm, result in containers.items()}
+        meta["placement_check"] = self._check_placement(expected, containers)
+        if meta["placement_check"]["status"] == "fail":
+            check = meta["placement_check"]
+            details = []
+            if check["unexpected"]:
+                details.append("containers outside the placement: " + ", ".join(check["unexpected"]))
+            details.extend(check["problems"])
+            raise RunFailed("placement check before the measurement failed, " + "; ".join(details))
 
         self._phase(condition, meta, "capture")
         self._start_monitor(condition, expected)
@@ -441,6 +452,22 @@ class Orchestrator:
                     return record
             if attempt < PANEL_CHECK_ATTEMPTS:
                 self.clock.sleep(PANEL_CHECK_WAIT_S)
+        return record
+
+    def _check_placement(self, expected: list[tuple[str, str]], containers: dict[str, Result]) -> dict[str, Any]:
+        record: dict[str, Any] = {"status": "skipped", "running": {}, "unexpected": [], "problems": []}
+        if self.dry:
+            return record
+        wanted = set(expected)
+        for vm, result in containers.items():
+            if result.rc != 0:
+                record["problems"].append(f"{vm}: docker ps failed with exit {result.rc}")
+                continue
+            services = sorted(prom.split_container(line.split()[0]) or line.split()[0] for line in result.stdout.splitlines() if line.strip())
+            record["running"][vm] = services
+            record["unexpected"].extend(f"{vm}/{service}" for service in services if service not in INFRA_SERVICES and (vm, service) not in wanted)
+        record["unexpected"].sort()
+        record["status"] = "fail" if record["unexpected"] or record["problems"] else "pass"
         return record
 
     def _start_services(self, condition: Condition, per_edge: list[int]) -> None:
