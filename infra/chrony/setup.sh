@@ -40,26 +40,48 @@ else
   sed -e "s|@ALLOW_CIDR@|$allow_lines|" -e "s|@UPSTREAM@|$upstream|" "$HERE/server.conf.tmpl" > "$work"
 fi
 target=/etc/chrony/chrony.conf
+run() {
+  if [ "$dry_run" -eq 1 ]; then
+    echo "[dry-run] $*"
+  else
+    "$@"
+  fi
+}
+timesyncd_present() {
+  command -v systemctl >/dev/null 2>&1 && [ -n "$(systemctl list-unit-files --no-legend systemd-timesyncd.service 2>/dev/null)" ]
+}
 echo "chrony $mode config: $target"
 if [ "$dry_run" -eq 1 ]; then
   sed 's/^/  | /' "$work"
-  echo "dry-run: not installed"
-  exit 0
+else
+  [ "$EUID" -eq 0 ] || { echo "error: run as root" >&2; exit 1; }
 fi
-[ "$EUID" -eq 0 ] || { echo "error: run as root" >&2; exit 1; }
 if command -v vmware-toolbox-cmd >/dev/null 2>&1 && [ "$(vmware-toolbox-cmd timesync status 2>/dev/null)" = "Enabled" ]; then
-  vmware-toolbox-cmd timesync disable >/dev/null
-  echo "VMware Tools timesync disabled"
+  if [ "$dry_run" -eq 1 ]; then
+    echo "[dry-run] vmware-toolbox-cmd timesync disable"
+  else
+    vmware-toolbox-cmd timesync disable >/dev/null
+    echo "VMware Tools timesync disabled"
+  fi
+fi
+if [ "$dry_run" -eq 1 ]; then
+  echo "[dry-run] if systemd-timesyncd.service exists: systemctl disable --now systemd-timesyncd"
+elif timesyncd_present; then
+  systemctl disable --now systemd-timesyncd >/dev/null 2>&1 || true
+  echo "systemd-timesyncd disabled"
 fi
 if [ -f "$target" ] && cmp -s "$work" "$target"; then
   echo "unchanged"
 else
   if [ -f "$target" ] && [ ! -f "$target.orig" ]; then
-    cp -p "$target" "$target.orig"
+    run cp -p "$target" "$target.orig"
   fi
-  install -m 0644 "$work" "$target"
-  systemctl restart chrony
-  echo "installed, chrony restarted"
+  run install -m 0644 "$work" "$target"
+  run systemctl restart chrony
 fi
-systemctl enable chrony >/dev/null 2>&1 || true
-timedatectl set-ntp false >/dev/null 2>&1 || true
+run systemctl enable --now chrony
+if [ "$dry_run" -eq 1 ]; then
+  echo "dry-run: not installed"
+else
+  echo "chrony enabled and running"
+fi

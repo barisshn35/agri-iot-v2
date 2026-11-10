@@ -129,6 +129,35 @@ def test_chrony_server_config(tmp_path):
     assert "allow 10.20.0.0/24" in result.stdout and "local stratum 10" in result.stdout
 
 
+CHRONY_MODES = {
+    "client": ["client", "--server", "10.20.0.10"],
+    "server": ["server", "--allow", "10.20.0.0/24"],
+}
+STOPS_CHRONY = re.compile(r"timedatectl\s+set-ntp|systemctl\s+(?:\S+\s+)*(?:stop|disable|mask|kill)\s+(?:\S+\s+)*chrony")
+
+
+@needs_bash
+@pytest.mark.parametrize("mode", sorted(CHRONY_MODES))
+def test_chrony_dry_run_enables_chrony_last(mode):
+    result = run_script(INFRA / "chrony" / "setup.sh", *CHRONY_MODES[mode], "--dry-run")
+    assert result.returncode == 0, result.stderr
+    assert "timedatectl set-ntp" not in result.stdout
+    commands = [line.removeprefix("[dry-run] ") for line in result.stdout.splitlines() if line.startswith("[dry-run] ")]
+    assert "systemctl enable --now chrony" in commands
+    enable = commands.index("systemctl enable --now chrony")
+    assert commands.index("systemctl restart chrony") < enable
+    assert [command for command in commands[enable + 1:] if STOPS_CHRONY.search(command)] == []
+    assert [command for command in commands[:enable] if STOPS_CHRONY.search(command)] == []
+    assert commands[-1] == "systemctl enable --now chrony"
+
+
+def test_chrony_setup_only_disables_timesyncd():
+    text = (INFRA / "chrony" / "setup.sh").read_text(encoding="utf-8")
+    assert "timedatectl" not in text
+    disables = re.findall(r"systemctl\s+(?:disable|stop|mask|kill)\b.*", text)
+    assert disables and all("systemd-timesyncd" in line for line in disables)
+
+
 @needs_bash
 def test_edge_new_dry_run_for_a_high_index():
     result = run_script(INFRA / "edge-new.sh", "37", "--dry-run", "--apply")

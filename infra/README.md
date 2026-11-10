@@ -22,7 +22,7 @@ All scripts run with `bash <script>`, take `--dry-run` and return 2 on bad argum
 1. Template VM: `sudo bash infra/template/prepare.sh --ntp-server 10.20.0.10 --mgmt-cidr 10.20.0.0/24 --ssh-pubkey-file <key>`, then again with `--seal`, then add it to the catalog.
 2. Clone the VMs. Check `ip -br a`: interface names are not fixed, adjust `interfaces` in `inventory.yml`, per role or per VM.
 3. On each VM, from the console: `bash infra/netplan/render.sh <vm>`, `sudo bash infra/netplan/install.sh infra/out/netplan/<vm>.yaml`. Set the host name. Edge VMs use `sudo bash infra/edge-new.sh <k> --apply` instead.
-4. Monitoring: `sudo bash infra/chrony/setup.sh server --allow 10.20.0.0/24`.
+4. Monitoring: `sudo bash infra/chrony/setup.sh server --allow 10.20.0.0/24`. Check on Monitoring and on each cloned VM, also after a reboot: `systemctl is-enabled chrony` prints `enabled`, `systemctl is-active chrony` prints `active`, and on the clients `chronyc sources` lists Monitoring (10.20.0.10) with `^*`.
 5. Access VM: see below.
 6. Each VM: `sudo bash infra/firewall-role.sh <role>`. This removes the temporary SSH rule, so have the VPN working first.
 7. Router: `router/setup-router.sh`.
