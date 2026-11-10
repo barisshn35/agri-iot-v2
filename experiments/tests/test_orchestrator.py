@@ -3,11 +3,12 @@ from __future__ import annotations
 import csv
 import gzip
 import json
+import math
 
 import pytest
 from conftest import one_run_matrix
 
-from agri_exp import collect
+from agri_exp import collect, prom
 from agri_exp.orchestrator import PHASES, CampaignAbort
 from agri_exp.remote import Result
 from agri_exp.state import RUNNING, StateFile
@@ -277,6 +278,43 @@ def test_anomaly_drops_stay_ok_and_are_in_the_data(rig):
     assert {row["phase"] for row in rows} == {"start", "end", "final"}
     assert {row["vm"] for row in rows} == {"edge1", "edge2"}
     assert any("anomaly scoring dropped" in warning for warning in meta["warnings"])
+
+
+@pytest.mark.parametrize("arch", ["edge", "fog", "cloud"])
+def test_stopped_vsensors_counters_come_from_their_last_sample(rig, arch):
+    status, run_dir, meta = rig.run_single(one_run_matrix(arch=[arch]))
+    assert status == "ok", meta["gaps"]
+    assert not [gap for gap in meta["gaps"] if gap["kind"] == "service_counters"]
+    rows = [row for row in read_csv(run_dir / "service_metrics.csv") if row["metric"] == "vs_messages_published_total"]
+    by_phase = {(row["phase"], row["vm"]): float(row["value"]) for row in rows}
+    assert {vm for phase, vm in by_phase if phase == "final"} == {"edge1", "edge2"}
+    for vm in ("edge1", "edge2"):
+        assert by_phase[("start", vm)] < by_phase[("end", vm)] == by_phase[("final", vm)]
+    assert meta["counters"]["vs_messages_published_total"] == by_phase[("final", "edge1")] + by_phase[("final", "edge2")] > 0
+
+
+def test_final_moment_asks_for_the_last_sample_since_the_window_start(rig):
+    _, run_dir, meta = rig.run_single(one_run_matrix())
+    final_ts = float(next(row["ts"] for row in read_csv(run_dir / "service_metrics.csv") if row["phase"] == "final"))
+    seconds = math.ceil(final_ts - meta["window"]["start"]) + prom.LAST_SAMPLE_PAD_S
+    queries = rig.testbed.service_queries
+    assert len(queries) == 3 * len(prom.SERVICE_METRICS)
+    assert queries[: 2 * len(prom.SERVICE_METRICS)] == [f"{metric} 0" for metric in prom.SERVICE_METRICS] * 2
+    assert queries[2 * len(prom.SERVICE_METRICS):] == [f"{metric} {seconds}" for metric in prom.SERVICE_METRICS]
+
+
+def test_decision_and_gateway_final_values_are_unchanged(rig):
+    rig.testbed.metric_values = {"sf_lost_messages_total": 3.0, "decision_ack_timeouts_total": 2.0, "gw_routed_messages_total": 9.0}
+    _, run_dir, meta = rig.run_single(one_run_matrix(arch=["edge"]))
+    final = [row for row in read_csv(run_dir / "service_metrics.csv") if row["phase"] == "final" and row["job"] in ("decision", "gateway")]
+    values = {(row["job"], row["vm"], row["metric"]): float(row["value"]) for row in final}
+    for vm in ("edge1", "edge2"):
+        assert values[("decision", vm, "sf_lost_messages_total")] == 3.0
+        assert values[("gateway", vm, "sf_lost_messages_total")] == 3.0
+        assert values[("decision", vm, "decision_ack_timeouts_total")] == 2.0
+        assert values[("gateway", vm, "gw_routed_messages_total")] == 9.0
+    assert meta["counters"]["sf_lost_messages_total"] == 12.0
+    assert meta["counters"]["decision_ack_timeouts_total"] == 4.0
 
 
 def test_missing_required_counter_is_incomplete(rig):
