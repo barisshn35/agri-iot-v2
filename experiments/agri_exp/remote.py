@@ -221,7 +221,7 @@ class Commands:
         return self._router("wan-profile.sh", profile, what=f"wan-profile {profile}")
 
     def netem_show(self) -> RemoteCmd:
-        return RemoteCmd("router", ("tc", "qdisc", "show"), "read netem state", timeout_s=30, check=False)
+        return self._router("wan-profile.sh", "--status", what="read netem state", timeout_s=30, check=False)
 
     def outage(self, seconds: int, mode: str, grace_s: float) -> RemoteCmd:
         return self._router("outage.sh", str(seconds), mode, what=f"outage {seconds} s {mode}", timeout_s=seconds + grace_s, check=False)

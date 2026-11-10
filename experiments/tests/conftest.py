@@ -32,20 +32,41 @@ def base_env_data(tmp_path: Path, edges: int = 2) -> dict:
     return {"inventory": str(path), "state_dir": str(tmp_path / "state"), "textfile_dir": str(tmp_path / "textfile"), "brokers": {"fog": {"user": "orchestrator"}, "cloud": {"user": "orchestrator"}}}
 
 
-NETEM_OPTIONS = {
-    "good": "delay 10ms  2ms",
-    "rural": "delay 60ms  15ms loss 1% rate 2Mbit",
-    "poor": "delay 150ms  40ms loss 5% rate 512Kbit",
+NETEM_VALUES = {
+    "good": {"delay": 0.010, "jitter": 0.002, "distribution": "-", "loss": 0.0, "rate": 0},
+    "rural": {"delay": 0.060, "jitter": 0.015, "distribution": "normal", "loss": 0.01, "rate": 250000},
+    "poor": {"delay": 0.150, "jitter": 0.040, "distribution": "normal", "loss": 0.05, "rate": 64000},
 }
+NETEM_ALIASES = {"bad": "poor"}
+ROUTER_EXIT_DEVICES = ("ens224", "ens256")
 
 
-def netem_lines(profile: str) -> str:
-    return (
-        "qdisc noqueue 0: dev lo root refcnt 2\n"
-        "qdisc fq_codel 0: dev ens192 root refcnt 2 limit 10240p flows 1024 quantum 1514\n"
-        f"qdisc netem 8001: dev ens224 root refcnt 2 limit 1000 {NETEM_OPTIONS[profile]}\n"
-        f"qdisc netem 8002: dev ens256 root refcnt 2 limit 1000 {NETEM_OPTIONS[profile]}\n"
-    )
+def netem_root(handle: str, delay: float, jitter: float, loss: float, rate: int, limit: int = 1000) -> dict:
+    options: dict = {"limit": limit}
+    if delay or jitter:
+        options["delay"] = {"delay": delay, "jitter": jitter, "correlation": 0}
+    if loss:
+        options["loss-random"] = {"loss": loss, "correlation": 0}
+    options["ecn"] = False
+    options["gap"] = 0
+    if rate:
+        options["rate"] = {"rate": rate, "packetoverhead": 0, "cellsize": 0, "cell_overhead": 0}
+    return {"kind": "netem", "handle": handle, "root": True, "refcnt": 2, "options": options}
+
+
+def netem_status_data(profile: str) -> dict:
+    name = NETEM_ALIASES.get(profile, profile)
+    values = NETEM_VALUES[name]
+    status = {}
+    for index, device in enumerate(ROUTER_EXIT_DEVICES):
+        handle = f"800{index + 1}:"
+        root = netem_root(handle, values["delay"], values["jitter"], values["loss"], values["rate"])
+        status[device] = {"record": f"{handle} {name} {values['distribution']}", "qdisc": [root]}
+    return status
+
+
+def netem_status(profile: str) -> str:
+    return json.dumps(netem_status_data(profile))
 
 
 class FakeClock(Clock):
@@ -176,11 +197,11 @@ class Testbed:
             if fragment in text:
                 return result
         argv = command.argv
+        if "wan-profile.sh" in text and "--status" in argv:
+            return self.tc_answer or Result(0, netem_status(self.applied_profile))
         if "wan-profile.sh" in text:
             self.applied_profile = argv[1]
             return Result(0)
-        if argv[:3] == ("tc", "qdisc", "show"):
-            return self.tc_answer or Result(0, netem_lines(self.applied_profile))
         if "switch-placement.sh" in argv:
             self._switch(argv)
             return Result(0)

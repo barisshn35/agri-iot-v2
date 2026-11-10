@@ -75,7 +75,9 @@ Reading the jitter row: mdev is the combined variation of the two directions; wi
 
 The CSV has `profile, metric, target, measured, lower, upper, result`. A 95 % interval also rejects about 1 in 20 correct measurements, so a single loss FAIL close to a bound is a reason to repeat the run before changing anything.
 
-Separately, the orchestrator reads `tc qdisc show` on the router before each run (`profile_check`). It compares the configured delay, jitter, loss and rate, and generates no traffic. netem keeps its default queue and limit of 1000 packets, and `wan-profile.sh` adds neither a limit nor a child qdisc.
+Separately, the orchestrator reads `wan-profile.sh --status` on the router before each run (`profile_check`). It compares delay, jitter, distribution, loss, rate and limit with the profile definition, fails on any other netem parameter, and generates no traffic. netem keeps its default queue and limit of 1000 packets, and `wan-profile.sh` adds neither a limit nor a child qdisc.
+
+Profiles are applied by delete and add, never by `tc qdisc replace`: on each exit the root qdisc is deleted (a missing one is not an error) and netem is added with every option of the profile. `clear` only deletes, and an outage restores the profile in force the same way. `replace` on an existing netem keeps the rate, the distribution table and the correlations that the new command does not name; in the pilot, `good` runs after `poor` kept 512 kbit/s. Details in `router/README.md`, "Delete, then add".
 
 ## Threat model: the field hub on the VPN
 

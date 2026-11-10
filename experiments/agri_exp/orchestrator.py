@@ -347,6 +347,8 @@ class Orchestrator:
             meta["profile_check"] = {"status": "skipped", "detail": "dry run"}
         else:
             meta["profile_check"] = collect.check_profile(condition.profile, answer, self.env.profiles_conf)
+            if meta["profile_check"]["status"] == "fail":
+                raise RunFailed("network profile not as planned before the measurement: " + meta["profile_check"]["detail"])
 
         self._phase(condition, meta, "reset")
         for vm in [*self.env.edges, "fog", "cloud"]:
@@ -684,8 +686,6 @@ class Orchestrator:
         if self.dry:
             return OK
         reasons = []
-        if meta["profile_check"]["status"] == "fail":
-            reasons.append("network profile not as planned: " + meta["profile_check"]["detail"])
         panel = meta["panel_check"]
         if panel["status"] == "connected":
             reasons.append(f"panel holds a broker connection during the run: {panel['brokers']}")
