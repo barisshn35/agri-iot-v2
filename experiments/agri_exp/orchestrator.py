@@ -319,7 +319,7 @@ class Orchestrator:
             "messages": None,
             "labels": None,
             "clock_offset": {"start": {}, "end": {}, "max_abs_offset_ms": None},
-            "clock_window": {"status": "skipped", "threshold_ms": collect.CHRONY_TARGET_MS, "path": [], "vms": {}, "problems": [], "missing": []},
+            "clock_window": {"status": "skipped", "threshold_ms": collect.CHRONY_TARGET_MS, "reference": None, "path": [], "vms": {}, "problems": [], "missing": []},
             "versions": {},
             "router_wan": {},
             "counters": {},
@@ -766,38 +766,51 @@ class Orchestrator:
 
     def _check_clock_window(self, condition: Condition, meta: dict[str, Any], start: float, end: float) -> dict[str, Any]:
         threshold = collect.CHRONY_TARGET_MS
+        reference = self.env.host_of(MONITORING)
         table = collect.load_placement(self.env.placement_table)
         path = collect.timestamp_path(condition.arch, self.env.edges, table, condition.has_outage)
-        record: dict[str, Any] = {"status": "pass", "threshold_ms": threshold, "path": path, "vms": {}, "problems": [], "missing": []}
-        values = prom.clock_window(self.prometheus, start, end)
+        record: dict[str, Any] = {"status": "pass", "threshold_ms": threshold, "reference": reference, "path": path, "vms": {}, "problems": [], "missing": []}
+        timex = prom.clock_window(self.prometheus, start, end)
         for vm in self.env.clock_vms():
-            entry = values.get(vm, {})
             on_path = vm in path
-            if not {"max_offset_s", "min_offset_s", "min_sync_status"} <= set(entry):
-                record["vms"][vm] = {"on_path": on_path}
-                note = f"{vm}: no node_timex series in the window"
-                if on_path:
-                    record["missing"].append(note)
+            entry: dict[str, Any] = {"on_path": on_path}
+            found: list[str] = []
+            missing: list[str] = []
+            if vm == MONITORING:
+                entry["basis"] = "reference"
+            else:
+                entry["basis"] = "tracking.log"
+                result = self.executor.run(self.commands.tracking_log(vm, start, end))
+                if result.rc != 0 or collect.TRACKING_MISSING in result.stdout:
+                    missing.append(f"{vm}: {collect.TRACKING_LOG} not readable")
                 else:
-                    meta["warnings"].append(f"clock window: {note}")
-                continue
-            worst = max(abs(entry["max_offset_s"]), abs(entry["min_offset_s"])) * 1000
-            error = entry.get("max_estimated_error_s")
-            record["vms"][vm] = {
-                "on_path": on_path,
-                "max_abs_offset_ms": round(worst, 4),
-                "sync_status_min": entry["min_sync_status"],
-                "max_estimated_error_ms": round(error * 1000, 4) if error is not None else None,
-            }
-            found = []
-            if worst >= threshold:
-                found.append(f"{vm} offset up to {worst:.3f} ms")
-            if entry["min_sync_status"] < 1:
-                found.append(f"{vm} not synchronised (node_timex_sync_status 0)")
+                    entry.update(collect.tracking_summary(collect.parse_tracking_log(result.stdout, start, end)))
+                    if not entry["updates"]:
+                        missing.append(f"{vm}: no tracking.log update in the window")
+                    else:
+                        others = [address for address in entry["references"] if address != reference]
+                        if others:
+                            found.append(f"{vm} tracked {', '.join(others)}, not {reference}")
+                        if entry["max_abs_offset_ms"] >= threshold:
+                            found.append(f"{vm} offset up to {entry['max_abs_offset_ms']:.3f} ms")
+            series = timex.get(vm, {})
+            if "min_sync_status" in series:
+                entry["sync_status_min"] = series["min_sync_status"]
+                if series["min_sync_status"] < 1:
+                    found.append(f"{vm} not synchronised (node_timex_sync_status 0)")
+            else:
+                missing.append(f"{vm}: no node_timex_sync_status series in the window")
+            if {"max_offset_s", "min_offset_s"} <= set(series):
+                entry["timex_max_abs_offset_ms"] = round(max(abs(series["max_offset_s"]), abs(series["min_offset_s"])) * 1000, 4)
+            error = series.get("max_estimated_error_s")
+            entry["timex_max_estimated_error_ms"] = round(error * 1000, 4) if error is not None else None
+            record["vms"][vm] = entry
             if on_path:
                 record["problems"].extend(found)
+                record["missing"].extend(missing)
             else:
                 meta["warnings"].extend(f"clock window: {item}, off the timestamp path" for item in found)
+                meta["warnings"].extend(f"clock window: {item}" for item in missing)
         if record["missing"]:
             self._gap(meta, "clock_window", "; ".join(record["missing"]))
         record["status"] = "fail" if record["problems"] else ("incomplete" if record["missing"] else "pass")

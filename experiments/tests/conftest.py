@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.parse
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,12 @@ LOCAL_TRACKING = "7F7F0101,,8,1790000000.0,{system},0.0,0.0,1.0,0.0,0.01,0.0,0.0
 CLIENT_TRACKING = "0A14000A,{reference},9,1790000000.0,{system},0.0001,0.0001,1.0,0.0,0.01,0.001,0.001,64.0,Normal\n"
 SOURCE_LINE = "^,{state},{address},8,6,377,20,{offset},{offset},0.00005\n"
 SOURCESTATS_LINE = "{address},12,7,708,0.001,0.034,{offset},{std_dev}\n"
+TRACKING_BANNER = (
+    "=" * 135 + "\n"
+    + "   Date (UTC) Time     IP Address   St   Freq ppm   Skew ppm     Offset L Co  Offset sd Rem. corr. Root delay Root disp. Max. error\n"
+    + "=" * 135 + "\n"
+)
+TRACKING_ROW = "{stamp} {reference:<15}  9     -3.541      0.075 {offset:10.3e} N  1 {sd:10.3e} -2.084e-06  1.534e-04  3.472e-05  8.304e-05\n"
 
 
 def base_env_data(tmp_path: Path, edges: int = 2) -> dict:
@@ -145,6 +153,11 @@ class Testbed:
         self.timex_unsynced: set[str] = set()
         self.timex_missing: set[str] = set()
         self.timex_queries: list[str] = []
+        self.tracking_offsets: dict[str, float] = {}
+        self.tracking_reference: dict[str, str] = {}
+        self.tracking_empty: set[str] = set()
+        self.tracking_missing: set[str] = set()
+        self.tracking_reads: list[tuple[str, str, str]] = []
         self.stale_containers: set[tuple[str, str]] = set()
         self.extra_containers: set[tuple[str, str]] = set()
         self.no_last_seen = False
@@ -254,6 +267,8 @@ class Testbed:
             return Result(0)
         if argv[:2] == ("test", "-e"):
             return Result(0 if command.vm in self.old_labels else 1)
+        if argv[0] == "sh" and collect.TRACKING_LOG in argv[2]:
+            return self._tracking(command.vm, argv[-2], argv[-1])
         if argv[0] == "cat":
             return self._labels(command.vm)
         if argv[0] == "chronyc":
@@ -328,6 +343,23 @@ class Testbed:
             return tracking + source
         stats = SOURCESTATS_LINE.format(address=self.monitoring_ip, offset=self.stats_offsets.get(vm, 0.00012), std_dev=0.000032)
         return tracking + source + stats
+
+    def _tracking(self, vm: str, since: str, until: str) -> Result:
+        self.tracking_reads.append((vm, since, until))
+        if vm in self.tracking_missing:
+            return Result(0, collect.TRACKING_MISSING + "\n")
+        if vm in self.tracking_empty:
+            return Result(0, TRACKING_BANNER)
+        first, last = (datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp() for text in (since, until))
+        reference = self.tracking_reference.get(vm, self.monitoring_ip)
+        rows = [TRACKING_BANNER]
+        moment, index = first + 1, 0
+        while moment < last:
+            offset = self.tracking_offsets.get(vm, 0.000041) if index == 0 else 0.000012 * (-1) ** index
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(moment))
+            rows.append(TRACKING_ROW.format(stamp=stamp, reference=reference, offset=offset, sd=0.0000294 if index else 0.0000351))
+            moment, index = moment + 16, index + 1
+        return Result(0, "".join(rows))
 
     def _labels(self, vm: str) -> Result:
         if vm in self.labels_missing:

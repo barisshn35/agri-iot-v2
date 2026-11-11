@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
@@ -35,6 +36,9 @@ ROUTER_EXITS = 2
 NETEM_DEFAULT_LIMIT = 1000
 NETEM_VALUES = {"delay": ("delay", "jitter"), "loss-random": ("loss",), "rate": ("rate",)}
 NETEM_IGNORED = ("seed",)
+TRACKING_LOG = "/var/log/chrony/tracking.log"
+TRACKING_MISSING = "NO_TRACKING_LOG"
+TRACKING_LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+(\S+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S)\s+(\d+)\s+(\S+)")
 TIME_VALUE = r"(\d+(?:\.\d+)?)(us|ms|s)"
 TIME_MS = {"us": 0.001, "ms": 1.0, "s": 1000.0}
 RATE_KBIT = {"": 0.001, "K": 1.0, "M": 1000.0, "G": 1000000.0}
@@ -196,6 +200,31 @@ def timestamp_path(arch: str, edges: Sequence[str], table: Any, has_outage: bool
     if has_outage:
         path.extend(["router", "monitoring"])
     return path
+
+
+def parse_tracking_log(text: str, start: float, end: float) -> list[dict[str, Any]]:
+    updates = []
+    for line in text.splitlines():
+        match = TRACKING_LINE.match(line.strip())
+        if not match:
+            continue
+        try:
+            moment = datetime.strptime(match[1], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+            entry = {"at": moment, "reference": match[2], "stratum": int(match[3]), "offset_s": float(match[6]), "leap": match[7], "offset_sd_s": float(match[9])}
+        except ValueError:
+            continue
+        if int(start) <= moment <= end:
+            updates.append(entry)
+    return updates
+
+
+def tracking_summary(updates: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    return {
+        "updates": len(updates),
+        "references": sorted({update["reference"] for update in updates}),
+        "max_abs_offset_ms": round(max(abs(update["offset_s"]) for update in updates) * 1000, 4) if updates else None,
+        "max_offset_sd_ms": round(max(update["offset_sd_s"] for update in updates) * 1000, 4) if updates else None,
+    }
 
 
 def _time_ms(number: str, unit: str) -> float:
