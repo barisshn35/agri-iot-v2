@@ -197,17 +197,53 @@ netem_args() {
 
 apply_profile() {
   local iface=$1 p=$2
-  if [[ $p == clear ]]; then
-    run_quiet tc qdisc del dev "$iface" root
-    [[ $DRY_RUN == 1 ]] && return 0
-    if tc qdisc show dev "$iface" | grep -q netem; then
-      warn "netem is still on $iface"
-      return 1
-    fi
-    return 0
+  run_quiet tc qdisc del dev "$iface" root
+  forget_netem "$iface"
+  if [[ $DRY_RUN != 1 ]] && tc qdisc show dev "$iface" | grep -q netem; then
+    warn "netem is still on $iface"
+    return 1
   fi
+  [[ $p != clear ]] || return 0
   netem_args "$p"
-  run tc qdisc replace dev "$iface" root "${NETEM_ARGS[@]}"
+  run tc qdisc add dev "$iface" root "${NETEM_ARGS[@]}" || return 1
+  record_netem "$iface" "$p" "${P_DIST[$p]}"
+}
+
+netem_record_file() {
+  printf '%s/netem.%s\n' "$STATE_DIR" "$1"
+}
+
+root_handle() {
+  tc qdisc show dev "$1" root 2>/dev/null | awk '$1 == "qdisc" && $2 == "netem" { print $3; exit }'
+}
+
+record_netem() {
+  local iface=$1 name=$2 dist=$3 handle
+  [[ $DRY_RUN != 1 ]] || return 0
+  handle=$(root_handle "$iface")
+  [[ -n $handle ]] || { warn "no netem on $iface after the add"; return 1; }
+  printf '%s %s %s\n' "$handle" "$name" "$dist" | write_file "$(netem_record_file "$iface")" 0644
+}
+
+forget_netem() {
+  [[ $DRY_RUN != 1 ]] || return 0
+  rm -f "$(netem_record_file "$1")"
+}
+
+netem_status() {
+  local iface record qdisc first=1
+  printf '{'
+  for iface in "$WAN_A_IF" "$WAN_B_IF"; do
+    record=""
+    if [[ -r $(netem_record_file "$iface") ]]; then read -r record < "$(netem_record_file "$iface")" || true; fi
+    [[ $record =~ ^[0-9a-f]+:\ [a-z0-9_-]+\ (-|normal)$ ]] || record=""
+    qdisc=$(tc -j qdisc show dev "$iface" root 2>/dev/null) || qdisc=null
+    [[ -n $qdisc ]] || qdisc=null
+    (( first == 1 )) || printf ','
+    first=0
+    printf '"%s":{"record":"%s","qdisc":%s}' "$iface" "$record" "$qdisc"
+  done
+  printf '}\n'
 }
 
 saved_profile() {

@@ -25,8 +25,8 @@ def test_profiles_conf_has_the_exact_values():
 def test_dry_run_prints_one_netem_qdisc_per_exit(lab: Lab, name):
     r = lab.run("wan-profile.sh", "--dry-run", name)
     assert r.rc == 0, r.err
-    assert r.has("tc", "qdisc", "replace", "dev", lab.wan_a, "root", *NETEM[name])
-    assert r.has("tc", "qdisc", "replace", "dev", lab.wan_b, "root", *NETEM[name])
+    assert r.has("tc", "qdisc", "add", "dev", lab.wan_a, "root", *NETEM[name])
+    assert r.has("tc", "qdisc", "add", "dev", lab.wan_b, "root", *NETEM[name])
     assert not lab.qdisc(lab.wan_a) and not lab.state.exists()
     assert not [e for e in lab.events() if e.startswith("tc ")]
 
@@ -35,7 +35,7 @@ def test_dry_run_prints_one_netem_qdisc_per_exit(lab: Lab, name):
 def test_profile_is_accepted_by_netem_grammar_and_saved(lab: Lab, name):
     r = lab.run("wan-profile.sh", name)
     assert r.rc == 0, r.err
-    expected = "qdisc netem 8001: root " + " ".join(NETEM[name][1:])
+    expected = "netem " + " ".join(NETEM[name][1:])
     assert lab.qdisc(lab.wan_a) == expected
     assert lab.qdisc(lab.wan_b) == expected
     assert (lab.state / "profile").read_text().strip() == name
@@ -101,7 +101,7 @@ def test_requires_root_without_dry_run(lab: Lab):
 def test_dry_run_without_addresses_uses_placeholders(lab: Lab):
     lab.set_conf(WAN_A_ADDR="10.99.0.1", WAN_B_ADDR="10.99.0.2")
     r = lab.run("wan-profile.sh", "--dry-run", "good")
-    assert r.rc == 0 and r.has("tc", "qdisc", "replace", "dev", "wan-b", "root", *NETEM["good"])
+    assert r.rc == 0 and r.has("tc", "qdisc", "add", "dev", "wan-b", "root", *NETEM["good"])
 
 
 @pytest.mark.parametrize("name", ["good", "rural", "poor", "bad", "clear"])

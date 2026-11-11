@@ -32,11 +32,10 @@ WAN_LINE = re.compile(r'^agri_wan_(tx|rx)_bytes_total\{iface="(wan-[ab])"\}\s+(\
 OUTAGE_LINE = re.compile(r"^wan_state=(down|up) ts=(\d+(?:\.\d+)?)\s*$")
 TABLE_VMS = ("edge", "fog", "cloud")
 ROUTER_EXITS = 2
-NETEM_LINE = re.compile(r"^qdisc netem \S+ dev (\S+) (.*)$")
+NETEM_DEFAULT_LIMIT = 1000
+NETEM_KNOWN_OPTIONS = ("limit", "delay", "loss-random", "rate", "ecn", "gap", "seed")
+NETEM_GROUP_KEYS = {"delay": ("delay", "jitter", "correlation"), "loss-random": ("loss", "correlation"), "rate": ("rate", "packetoverhead", "cellsize", "cell_overhead")}
 TIME_VALUE = r"(\d+(?:\.\d+)?)(us|ms|s)"
-NETEM_DELAY = re.compile(rf"\bdelay\s+{TIME_VALUE}(?:\s+{TIME_VALUE})?")
-NETEM_LOSS = re.compile(r"\bloss\s+(?:random\s+)?(\d+(?:\.\d+)?)%")
-NETEM_RATE = re.compile(r"\brate\s+(\d+(?:\.\d+)?)([KMG]?)bit\b", re.IGNORECASE)
 TIME_MS = {"us": 0.001, "ms": 1.0, "s": 1000.0}
 RATE_KBIT = {"": 0.001, "K": 1.0, "M": 1000.0, "G": 1000000.0}
 
@@ -205,62 +204,102 @@ def load_profiles(path: Path) -> dict[str, dict[str, Any]]:
             continue
         if len(fields) != 6:
             raise ValueError(f"{path}: bad row {line!r}")
-        name, delay, jitter, _distribution, loss, rate = fields
+        name, delay, jitter, distribution, loss, rate = fields
         profiles[name] = {
+            "name": name,
             "delay_ms": _conf_time(delay),
             "jitter_ms": _conf_time(jitter),
+            "distribution": None if distribution == "-" else distribution,
             "loss_pct": 0.0 if loss == "-" else float(loss.rstrip("%")),
             "rate_kbit": _conf_rate(rate),
+            "limit": NETEM_DEFAULT_LIMIT,
         }
     for alias, target in aliases.items():
         profiles[alias] = profiles[target]
     return profiles
 
 
-def parse_netem(text: str) -> dict[str, dict[str, Any]]:
-    found: dict[str, dict[str, Any]] = {}
-    for line in text.splitlines():
-        match = NETEM_LINE.match(line.strip())
-        if not match:
-            continue
-        options = match.group(2)
-        delay = NETEM_DELAY.search(options)
-        loss = NETEM_LOSS.search(options)
-        rate = NETEM_RATE.search(options)
-        found[match.group(1)] = {
-            "delay_ms": _time_ms(delay.group(1), delay.group(2)) if delay else 0.0,
-            "jitter_ms": _time_ms(delay.group(3), delay.group(4)) if delay and delay.group(3) else 0.0,
-            "loss_pct": float(loss.group(1)) if loss else 0.0,
-            "rate_kbit": float(rate.group(1)) * RATE_KBIT[rate.group(2).upper()] if rate else None,
-        }
-    return found
+def _zero(value: Any) -> bool:
+    return value in (None, 0, 0.0, False, "")
+
+
+def netem_observed(root: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    options = root.get("options") or {}
+    extras = [f"option {key}" for key in sorted(options) if key not in NETEM_KNOWN_OPTIONS]
+    delay = options.get("delay") or {}
+    loss = options.get("loss-random") or {}
+    rate = options.get("rate") or {}
+    for group, value in (("delay", delay), ("loss-random", loss), ("rate", rate)):
+        for key in sorted(value):
+            if key not in NETEM_GROUP_KEYS[group]:
+                extras.append(f"{group} {key}")
+    for name, value in (("delay correlation", delay.get("correlation")), ("loss correlation", loss.get("correlation")),
+                        ("rate packetoverhead", rate.get("packetoverhead")), ("rate cellsize", rate.get("cellsize")),
+                        ("rate cell_overhead", rate.get("cell_overhead")), ("ecn", options.get("ecn")), ("gap", options.get("gap"))):
+        if not _zero(value):
+            extras.append(f"{name} {value}")
+    observed = {
+        "delay_ms": float(delay.get("delay") or 0.0) * 1000,
+        "jitter_ms": float(delay.get("jitter") or 0.0) * 1000,
+        "loss_pct": float(loss.get("loss") or 0.0) * 100,
+        "rate_kbit": float(rate["rate"]) * 8 / 1000 if rate.get("rate") else None,
+        "limit": options.get("limit"),
+    }
+    return observed, extras
 
 
 def _close(observed: float | None, wanted: float | None) -> bool:
     if observed is None or wanted is None:
         return observed is None and wanted is None
-    return abs(observed - wanted) <= max(0.01, abs(wanted) * 0.01)
+    return abs(observed - wanted) <= max(0.001, abs(wanted) * 0.001)
 
 
-def check_profile(profile: str, answer: Any, profiles_conf: Path) -> dict[str, str]:
+def check_profile(profile: str, answer: Any, profiles_conf: Path) -> dict[str, Any]:
     try:
         wanted = load_profiles(profiles_conf)[profile]
     except (OSError, ValueError, KeyError) as error:
         return {"status": "fail", "detail": f"expected profile {profile} unknown: {type(error).__name__}: {error}"}
     if answer.rc != 0:
-        return {"status": "fail", "detail": f"tc qdisc show failed with exit {answer.rc}: {answer.stderr.strip()[:200]}"}
-    active = parse_netem(answer.stdout)
-    if len(active) != ROUTER_EXITS:
-        return {"status": "fail", "detail": f"profile {profile}: expected netem on {ROUTER_EXITS} exits, found {sorted(active) or 'none'}"}
-    problems = []
-    for device, observed in sorted(active.items()):
-        for key, value in wanted.items():
-            if not _close(observed[key], value):
-                problems.append(f"{device} {key} {observed[key]}, expected {value}")
+        return {"status": "fail", "detail": f"wan-profile.sh --status failed with exit {answer.rc}: {answer.stderr.strip()[:200]}"}
+    try:
+        status = json.loads(answer.stdout)
+    except ValueError as error:
+        return {"status": "fail", "detail": f"wan-profile.sh --status is not JSON: {error}"}
+    if not isinstance(status, dict) or len(status) != ROUTER_EXITS:
+        found = sorted(status) if isinstance(status, dict) else type(status).__name__
+        return {"status": "fail", "detail": f"profile {profile}: expected {ROUTER_EXITS} exits, found {found}"}
+    problems: list[str] = []
+    exits: dict[str, Any] = {}
+    for device, entry in sorted(status.items()):
+        roots = [item for item in (entry.get("qdisc") or []) if item.get("root")]
+        if len(roots) != 1 or roots[0].get("kind") != "netem":
+            problems.append(f"{device} root qdisc {roots[0].get('kind') if roots else 'missing'}, expected netem")
+            continue
+        root = roots[0]
+        observed, extras = netem_observed(root)
+        record = str(entry.get("record") or "").split()
+        handle, recorded_profile, recorded_distribution = (record + ["", "", ""])[:3]
+        observed["distribution"] = None if recorded_distribution in ("", "-") else recorded_distribution
+        exits[device] = {**observed, "handle": root.get("handle"), "record": " ".join(record)}
+        for key in ("delay_ms", "jitter_ms", "loss_pct", "rate_kbit"):
+            if not _close(observed[key], wanted[key]):
+                problems.append(f"{device} {key} {observed[key]}, expected {wanted[key]}")
+        if observed["limit"] != wanted["limit"]:
+            problems.append(f"{device} limit {observed['limit']}, expected {wanted['limit']}")
+        if not record:
+            problems.append(f"{device} no record of the last add, distribution unknown")
+        elif handle != root.get("handle"):
+            problems.append(f"{device} qdisc {root.get('handle')} is not the one added last ({handle}), distribution unknown")
+        elif recorded_profile != wanted["name"]:
+            problems.append(f"{device} added as {recorded_profile}, expected {wanted['name']}")
+        elif observed["distribution"] != wanted["distribution"]:
+            problems.append(f"{device} distribution {observed['distribution']}, expected {wanted['distribution']}")
+        problems.extend(f"{device} unexpected {extra}" for extra in extras)
     if problems:
-        return {"status": "fail", "detail": f"profile {profile}: " + "; ".join(problems)}
-    values = ", ".join(f"{key} {value}" for key, value in wanted.items())
-    return {"status": "pass", "detail": f"profile {profile} on {', '.join(sorted(active))}: {values}. tc does not show the distribution"}
+        return {"status": "fail", "detail": f"profile {profile}: " + "; ".join(problems), "exits": exits}
+    values = ", ".join(f"{key} {wanted[key]}" for key in ("delay_ms", "jitter_ms", "distribution", "loss_pct", "rate_kbit", "limit"))
+    return {"status": "pass", "detail": f"profile {profile} on {', '.join(sorted(status))}: {values}", "exits": exits}
+
 
 
 def parse_git_head(text: str) -> dict[str, Any]:

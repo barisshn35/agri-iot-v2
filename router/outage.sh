@@ -65,7 +65,9 @@ cut_link() {
   if [[ $MODE == link ]]; then
     run ip link set dev "$IFACE" down
   else
-    run tc qdisc replace dev "$IFACE" root netem loss 100%
+    run_quiet tc qdisc del dev "$IFACE" root
+    forget_netem "$IFACE"
+    run tc qdisc add dev "$IFACE" root netem loss 100%
   fi
 }
 

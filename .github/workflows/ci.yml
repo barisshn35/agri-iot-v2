@@ -18,6 +18,10 @@ jobs:
           python-version: "3.12"
       - name: Install system tools
         run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Load sch_netem for the real tc tests
+        run: |
+          sudo apt-get install -y "linux-modules-extra-$(uname -r)" || echo "no linux-modules-extra for $(uname -r)"
+          sudo modprobe sch_netem || echo "sch_netem not available, router/tests/test_real_kernel.py will skip"
       - name: Install promtool
         run: |
           curl -fsSL -o /tmp/prometheus.tar.gz https://github.com/prometheus/prometheus/releases/download/v3.5.0/prometheus-3.5.0.linux-amd64.tar.gz
