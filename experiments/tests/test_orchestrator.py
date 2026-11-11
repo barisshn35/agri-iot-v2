@@ -98,7 +98,8 @@ def test_results_deduplicated_across_copies_and_foreign_runs_dropped(rig):
     rig.testbed.tick = tick_with_extras
     status, run_dir, meta = rig.run_single(one_run_matrix())
     rows = read_csv(run_dir / "results.csv")
-    assert status == "ok"
+    assert status == "invalid"
+    assert f"{meta['messages']['foreign_run']} messages of another run arrived during this run (foreign_run)" in meta["error"]
     assert len({row["msg_id"] for row in rows}) == len(rows) > 0
     assert meta["messages"]["results"]["duplicates"] == len(rows)
     assert meta["messages"]["foreign_run"] > 0
@@ -154,11 +155,17 @@ def test_overhead_goes_on_separate_rows(rig):
 
 
 @pytest.mark.parametrize("name", ["fog", "cloud"])
-def test_unreadable_broker_is_incomplete(rig, name):
+def test_unreachable_broker_fails_the_run_at_the_session_purge(rig, name):
     rig.unreachable = {rig.env.brokers[name].host}
     status, _, meta = rig.run_single(one_run_matrix())
-    assert status == "incomplete"
-    assert {"kind": "broker", "detail": f"{name}: never connected"} in meta["gaps"]
+    assert status == "failed"
+    purge = meta["session_purge"]
+    assert purge["status"] == "fail"
+    assert purge["purge"]["brokers"][name]["purged"] == 0
+    assert "broker sessions not empty before the services" in meta["error"] and f"{name}: no clean connection for" in meta["error"]
+    assert "services" not in [phase for _, phase in rig.phases]
+    tried = [entry for entry in rig.connections if entry[1] == rig.env.brokers[name].host]
+    assert len(tried) == 1
 
 
 def test_broker_lost_during_run_is_incomplete(rig):

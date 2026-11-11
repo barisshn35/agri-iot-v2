@@ -87,7 +87,7 @@ Infrastructure and placement services are handled apart. Infrastructure is `mosq
 | `--set KEY=VALUE` | Run parameters kept in `placement.env`. Allowed: `NET_PROFILE EXPERIMENT_DEVICES DEVICES SENSOR_INTERVAL_S VSENSORS_MODE SEED DURATION_S RUN_ID TIME_SCALE SIM_START_HOUR JITTER RATE_SKEW ANOMALY_RATE ACK_DELAY_MS ACK_TIMEOUT_S GATEWAY_PUBLISHER DECISION_STORE_AND_FORWARD SF_MAX_MESSAGES SCAN_STATION SCAN_START SCAN_END REPLAY_DEVICE LOG_LEVEL DEVICE_FILTER` |
 | `--metrics` | Adds the `metrics` profile to `placement.env` |
 | `--no-fleet` | Does not start `vsensors`, and stops it if it runs |
-| `--reset-state` | Removes every placement service of this VM by name (`rm --stop --force`), then their volumes `gateway-data` and `decision-data` (`docker volume rm -f agri-<vm>_<volume>`, the `/data` queues). On Edge it also deletes `labels.csv`. Datasets next to it stay. `mosquitto-data` is not removed, so broker sessions and queued messages stay |
+| `--reset-state` | Removes every placement service of this VM by name (`rm --stop --force`), then their volumes `gateway-data` and `decision-data` (`docker volume rm -f agri-<vm>_<volume>`, the `/data` queues). On Edge it also deletes `labels.csv`. Datasets next to it stay. `mosquitto-data` is not removed, so broker sessions and queued messages stay here; the orchestrator empties them with clean MQTT connections afterwards (`experiments/README.md`, "Broker sessions") |
 | `--no-up` | Stops after the writes and removals, starts nothing |
 | `--no-infra` | Does not start missing infrastructure. The orchestrator uses it and checks the infrastructure itself |
 | `--wait` | `--wait --wait-timeout 120` on the start commands |

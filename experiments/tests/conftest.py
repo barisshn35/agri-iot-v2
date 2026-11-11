@@ -156,6 +156,10 @@ class Testbed:
         self.missing_metrics: set[str] = set()
         self.emit_results = True
         self.commands_by_time: dict[float, float] | None = None
+        self.retained = 3
+        self.broker_queries: list[str] = []
+        self.broker_metrics_missing: set[str] = set()
+        self.broker_metrics_lag_s = 0.0
         self.applied_profile = "clear"
         self.tc_answer: Result | None = None
 
@@ -378,7 +382,27 @@ class Testbed:
             return series
         return [{"metric": {"vm": vm}, "values": [[start, "12.5"]]} for vm in self.env.stack_vms()]
 
+    def broker_gauges(self, name: str) -> dict[str, float]:
+        broker = self.brokers[self.env.brokers[name].host]
+        offline = [client for client in broker.sessions.values() if not client.connected and not client.clean_session]
+        queued = sum(len(client.offline) for client in broker.sessions.values())
+        return {"broker_store_messages_count": float(queued + self.retained), "broker_retained_messages_count": float(self.retained), "broker_clients_disconnected": float(len(offline))}
+
+    def _broker_metrics(self, query: str, at: float) -> list[dict]:
+        self.broker_queries.append(query)
+        stamp = query.startswith("timestamp(")
+        name = query.removeprefix("timestamp(").split("{", 1)[0]
+        rows = []
+        for vm in ("fog", "cloud"):
+            if vm in self.broker_metrics_missing:
+                continue
+            value = at - self.broker_metrics_lag_s if stamp else self.broker_gauges(vm)[name]
+            rows.append({"metric": {"job": "mosquitto-exporter", "vm": vm, "role": vm}, "value": [at, str(value)]})
+        return rows
+
     def _instant(self, query: str, at: float) -> list[dict]:
+        if "broker_" in query:
+            return self._broker_metrics(query, at)
         if query.startswith("sum("):
             return self._live_instant(query, at)
         lookback = 0.0
@@ -461,6 +485,7 @@ class Rig:
         self.unreachable: set[str] = set()
         self.output: list[str] = []
         self.phases: list[tuple[str, str]] = []
+        self.connections: list[tuple[str, str, str, bool]] = []
         self.running_at_measure: dict[str, dict[str, set[str]]] = {}
         self.campaign_dir = tmp_path / "campaign"
         self.panel_answers: list = []
@@ -481,6 +506,7 @@ class Rig:
 
     def client_factory(self, settings):
         connected = settings.host not in self.unreachable
+        self.connections.append((self.phases[-1][1] if self.phases else "", settings.host, settings.client_id, settings.clean_session))
         return self.brokers[settings.host].client(settings.client_id, settings.clean_session, connected=connected)
 
     def orchestrator(self, matrix, state=None) -> Orchestrator:

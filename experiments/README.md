@@ -39,7 +39,19 @@ The orchestrator connects directly to the mgmt address of each VM. `infra/firewa
 | `textfile_dir` | empty, no file | node_exporter textfile folder. The example has `/var/lib/node_exporter/textfile_collector` |
 | `panel_internal_url` | empty, check skipped | Full URL of the panel endpoint. The example has `http://127.0.0.1:8081/api/internal/broker-state` |
 
-Unknown keys are refused. A real run refuses to start when a broker password file is missing or empty. MQTT client ids are `orchestrator-fog` and `orchestrator-cloud`, with persistent sessions. The brokers are infrastructure and are never restarted by a run, so these sessions, and those of the services, carry over between runs: a message queued for them after one run is delivered in the next and is counted there as `foreign_run`.
+Unknown keys are refused. A real run refuses to start when a broker password file is missing or empty. MQTT client ids are `orchestrator-fog` and `orchestrator-cloud`, with persistent sessions inside a run. The brokers are infrastructure and are never restarted by a run, so the `reset` phase empties these sessions, and those of the services, before every run (see "Broker sessions"). A message of another run that still arrives is counted as `foreign_run` and makes the run `invalid`.
+
+## Broker sessions
+
+Before `services` the orchestrator empties the broker sessions of every client id the experiment uses, on Fog and on Cloud: `vsensors-<edge>`, `gateway-<node>`, `gateway-<node>-up` and `decision-<node>` for every Edge VM, `fog` and `cloud`, and `orchestrator-fog`, `orchestrator-cloud`. For each id it connects with its own broker user from `brokers`, MQTT 3.1.1 with `clean_session=true`, and disconnects. Mosquitto then discards the stored session of that id with its subscriptions and queued messages. An id without a session gets one that ends with the disconnect, so ids that never use this broker do no harm.
+
+A broker that refuses the first clean connection is not tried further, and any id without a connection within 10 s fails the run before `services`. Mosquitto ties a session to the client id, not to the user, and the ACL does not limit client ids, so the `orchestrator` user can do this. This was not run against a live broker; the check below would show it if it did not work.
+
+Then the queues are checked through Prometheus, which scrapes `mosquitto-exporter` (`$SYS` of each broker, published every 10 s): `broker_store_messages_count - broker_retained_messages_count` must be 0 for `vm` `fog` and `cloud`, from a sample scraped at least 10 s after the purge. Up to 12 attempts are made 5 s apart. Messages left besides the retained ones fail the run. No fresh sample is the gap `session_queue_unverified`. `broker_clients_disconnected` above 0 means persistent sessions of clients outside this list, for example the hub, and is only a warning.
+
+Sessions stay persistent during a run. A service that loses its broker during an outage keeps its session, and messages queued for it are delivered when it comes back. The purge only runs in `reset`, so store-and-forward inside a run is unchanged.
+
+At the end, `messages.foreign_run` counts messages whose `msg_id` belongs to another run. Above 0 makes the run `invalid`, with the count in `error`.
 
 ## Command line
 
@@ -109,7 +121,7 @@ The phases below are the only states of the run loop, apart from `idle` in `stat
 |---|---|
 | `versions` | Git heads, hashes of the files installed under `paths.router_dir`, first clock offsets |
 | `profile` | `sudo -n wan-profile.sh <profile>`, then `sudo -n wan-profile.sh --status` is compared to `router/profiles.conf`. A mismatch fails the run here, before `reset` |
-| `reset` | Edge VMs, Fog, Cloud: `bash switch-placement.sh <P> --vm <role> --reset-state --no-up`. Removes by name every architecture service of that VM (`vsensors`, `gateway`, `decision`), their `/data` volumes (`gateway-data`, `decision-data`) and `labels.csv`. `mosquitto`, `mosquitto-exporter` and `cadvisor` are never named, stopped or removed. Then `docker ps -a` on each VM: every infrastructure container of that stack (Edge: `cadvisor`; Fog, Cloud: `mosquitto`, `mosquitto-exporter`, `cadvisor`) must be `running` and `(healthy)`, otherwise the run fails before `services`. The result is `infra_check` |
+| `reset` | Edge VMs, Fog, Cloud: `bash switch-placement.sh <P> --vm <role> --reset-state --no-up`. Removes by name every architecture service of that VM (`vsensors`, `gateway`, `decision`), their `/data` volumes (`gateway-data`, `decision-data`) and `labels.csv`. `mosquitto`, `mosquitto-exporter` and `cadvisor` are never named, stopped or removed. Then `docker ps -a` on each VM: every infrastructure container of that stack (Edge: `cadvisor`; Fog, Cloud: `mosquitto`, `mosquitto-exporter`, `cadvisor`) must be `running` and `(healthy)`, otherwise the run fails before `services`. The result is `infra_check`. Then the broker sessions are emptied and checked, see "Broker sessions". The result is `session_purge` |
 | `services` | Cloud, Fog, Edge VMs: `bash switch-placement.sh <P> --vm <role> --metrics --no-fleet --net-profile --gateway-publisher --store-and-forward --set ... --no-infra --wait`, which starts only the architecture services of `P` (`up -d --no-deps`). Then `docker ps` on each of them, filtered on the `agri-<role>` project: a container that is neither in `placement.tsv` for `P` and that VM nor an infrastructure container (`mosquitto`, `mosquitto-exporter`, `cadvisor`) fails the run before the capture and the fleet start, and so does an unreadable `docker ps`. The result is `placement_check` |
 | `capture` | Subscribes to both brokers before any reading exists |
 | `fleet` | `bash compose.sh --vm edge up -d vsensors` on each Edge VM |
@@ -153,7 +165,7 @@ Exactly `ok`, `invalid`, `incomplete`, `failed`, `interrupted`. The first rule t
 |---|---|
 | `interrupted` | Stopped by the operator, or the orchestrator died |
 | `failed` | A step failed, the lifecycle did not finish |
-| `invalid` | The metrics contradict the store-and-forward setting, a store-and-forward-off run cannot be verified, or the panel held a broker connection or could not be asked |
+| `invalid` | The metrics contradict the store-and-forward setting, a store-and-forward-off run cannot be verified, the panel held a broker connection or could not be asked, or `messages.foreign_run` is above 0 |
 | `incomplete` | At least one entry in `gaps` |
 | `ok` | None of these |
 
@@ -180,6 +192,7 @@ Gap kinds, each `{"kind", "detail"}` in `meta.json`:
 | `clock_offset` | `chronyc` unreadable on a VM |
 | `outage_times` | `outage.sh` printed no times |
 | `store_forward_unverified` | See above |
+| `session_queue_unverified` | No `mosquitto-exporter` sample of Fog or Cloud newer than the purge plus 10 s within about a minute, so the empty queue could not be shown. The purge itself ran |
 
 These are warnings, and do not change the status: missing labels from an Edge VM, dropped anomaly scoring, clock offset above 1 ms, no result records, unknown containers, missing overhead series, an old `labels.csv` after the reset.
 
@@ -337,6 +350,7 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `missing_containers` | list | `<vm>/<service>/<cpu_cores or memory_bytes>` |
 | `unexpected_containers` | list | `<vm>/<service>` seen but not expected, from the cAdvisor series of the window |
 | `infra_check` | object | Infrastructure containers after `reset`, before `services`: `status` (`pass`, `fail`, `skipped`), `containers` (VM to service to `state` and `status` from `docker ps -a`), `problems`. `fail` makes the run `failed` |
+| `session_purge` | object | Broker sessions before `services`: `status` (`pass`, `fail`, `unverified`, `skipped` in a dry run or when the run ended earlier), `purge` (`protocol`, `clean_session`, `client_ids`, per broker `address`, `purged`, `failed`), `queues` (`fresh_after`, per broker `scraped_at`, `stored`, `retained`, `disconnected`, `queued`; `problems`, `unverified`, `warnings`), `problems`. `fail` makes the run `failed` |
 | `placement_check` | object | Running containers after the `services` phase, before the measurement: `status` (`pass`, `fail`, `skipped` in a dry run or when the run ended earlier), `running` (VM to service names from `docker ps`), `unexpected` (`<vm>/<service>`), `problems` (unreadable `docker ps`). `fail` makes the run `failed` |
 | `gaps` | list | `{"kind", "detail"}` |
 | `warnings` | list | Text |
