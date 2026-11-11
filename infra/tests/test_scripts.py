@@ -1,3 +1,4 @@
+import os
 import re
 import shutil
 import subprocess
@@ -265,6 +266,49 @@ def test_chrony_rerun_renders_the_same_config_with_the_same_options(mode, kept):
     assert all(line in first for line in kept)
     if mode == "server-local":
         assert not [line for line in first if re.match(r"(pool|server|peer|refclock)\b", line) or "orphan" in line]
+
+
+@needs_bash
+@pytest.mark.parametrize("mode", sorted(CHRONY_MODES))
+def test_chrony_opens_the_log_folder_in_every_mode_before_enabling(mode):
+    result = run_script(INFRA / "chrony" / "setup.sh", *CHRONY_MODES[mode], "--dry-run")
+    assert result.returncode == 0, result.stderr
+    commands = [line.removeprefix("[dry-run] ") for line in result.stdout.splitlines() if line.startswith("[dry-run] ")]
+    step = commands.index("chmod 0755 /var/log/chrony (only when its mode is not 0755)")
+    assert commands.index("systemctl restart chrony") < step < commands.index("systemctl enable --now chrony")
+
+
+def open_log_dir(directory):
+    text = (INFRA / "chrony" / "setup.sh").read_text(encoding="utf-8")
+    function = re.search(r"^open_log_dir\(\) \{\n.*?^\}\n", text, re.S | re.M).group(0)
+    script = "set -euo pipefail\nid() { return 1; }\n" + function + 'open_log_dir "$1"'
+    return subprocess.run([BASH, "-c", script, "bash", posix(directory)], capture_output=True, text=True)
+
+
+@needs_bash
+@pytest.mark.skipif(not hasattr(os, "geteuid"), reason="needs POSIX file modes")
+def test_chrony_log_folder_is_opened_once_and_kept(tmp_path):
+    directory = tmp_path / "chrony"
+    directory.mkdir()
+    directory.chmod(0o750)
+    first = open_log_dir(directory)
+    assert first.returncode == 0, first.stderr
+    assert directory.stat().st_mode & 0o777 == 0o755
+    assert "mode set to 0755" in first.stdout
+    second = open_log_dir(directory)
+    assert second.returncode == 0, second.stderr
+    assert "mode 0755 unchanged" in second.stdout
+    assert directory.stat().st_mode & 0o777 == 0o755
+
+
+@needs_bash
+@pytest.mark.skipif(not hasattr(os, "geteuid"), reason="needs POSIX file modes")
+def test_chrony_missing_log_folder_is_created_open(tmp_path):
+    directory = tmp_path / "chrony"
+    result = open_log_dir(directory)
+    assert result.returncode == 0, result.stderr
+    assert directory.is_dir() and directory.stat().st_mode & 0o777 == 0o755
+    assert "created with mode 0755" in result.stdout
 
 
 def test_chrony_setup_only_disables_timesyncd():

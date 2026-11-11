@@ -29,6 +29,8 @@ INDEX_COLUMNS = [
 ]
 CHRONY_TARGET_MS = 1.0
 LOCAL_REFERENCE_ID = "7F7F0101"
+REFERENCE_STRATUM = 8
+JUMP_TOLERANCE_S = 64.0
 WAN_LINE = re.compile(r'^agri_wan_(tx|rx)_bytes_total\{iface="(wan-[ab])"\}\s+(\d+)\s*$')
 OUTAGE_LINE = re.compile(r"^wan_state=(down|up) ts=(\d+(?:\.\d+)?)\s*$")
 TABLE_VMS = ("edge", "fog", "cloud")
@@ -218,13 +220,38 @@ def parse_tracking_log(text: str, start: float, end: float) -> list[dict[str, An
     return updates
 
 
-def tracking_summary(updates: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def tracking_summary(updates: Sequence[Mapping[str, Any]], threshold_ms: float = CHRONY_TARGET_MS) -> dict[str, Any]:
+    over = [update["at"] for update in updates if abs(update["offset_s"]) * 1000 >= threshold_ms]
     return {
         "updates": len(updates),
         "references": sorted({update["reference"] for update in updates}),
         "max_abs_offset_ms": round(max(abs(update["offset_s"]) for update in updates) * 1000, 4) if updates else None,
         "max_offset_sd_ms": round(max(update["offset_sd_s"] for update in updates) * 1000, 4) if updates else None,
+        "over_threshold_from": min(over) if over else None,
+        "over_threshold_to": max(over) if over else None,
     }
+
+
+def jump_suspicion(intervals: Mapping[str, tuple[float, float]], tolerance_s: float = JUMP_TOLERANCE_S) -> dict[str, Any]:
+    result: dict[str, Any] = {"reference_jump_suspected": False, "vm_jump_suspected": None}
+    if len(intervals) == 1:
+        result["vm_jump_suspected"] = next(iter(intervals))
+    elif len(intervals) > 1:
+        latest_start = max(start for start, _ in intervals.values())
+        earliest_end = min(end for _, end in intervals.values())
+        result["reference_jump_suspected"] = latest_start <= earliest_end + tolerance_s
+    return result
+
+
+def reference_problems(entry: Mapping[str, Any]) -> list[str]:
+    problems = []
+    if str(entry["reference_id"]).upper() != LOCAL_REFERENCE_ID:
+        problems.append(f"reference ID {entry['reference_id']} ({entry['reference']}), not {LOCAL_REFERENCE_ID} (LOCL)")
+    if entry["stratum"] != REFERENCE_STRATUM:
+        problems.append(f"stratum {entry['stratum']}, not {REFERENCE_STRATUM}")
+    if entry["leap"] != "Normal":
+        problems.append(f"leap {entry['leap']}, not Normal")
+    return problems
 
 
 def _time_ms(number: str, unit: str) -> float:

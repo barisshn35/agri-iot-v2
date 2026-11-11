@@ -53,11 +53,33 @@ def test_tracking_log_keeps_only_updates_inside_the_window():
     assert [update["offset_s"] for update in updates] == [4.12e-05, -6.3e-05, 1.2e-05]
     assert {update["reference"] for update in updates} == {"10.20.0.10"}
     summary = collect.tracking_summary(updates)
-    assert summary == {"updates": 3, "references": ["10.20.0.10"], "max_abs_offset_ms": 0.063, "max_offset_sd_ms": 0.0351}
+    assert summary == {
+        "updates": 3,
+        "references": ["10.20.0.10"],
+        "max_abs_offset_ms": 0.063,
+        "max_offset_sd_ms": 0.0351,
+        "over_threshold_from": None,
+        "over_threshold_to": None,
+    }
+
+
+def test_tracking_summary_marks_when_the_offset_was_over_the_threshold():
+    updates = collect.parse_tracking_log(LOG_SAMPLE, WINDOW[0] - 30, WINDOW[1] + 40)
+    summary = collect.tracking_summary(updates)
+    assert summary["max_abs_offset_ms"] == pytest.approx(9.1)
+    assert summary["over_threshold_from"] == WINDOW[0] - 25
+    assert summary["over_threshold_to"] == WINDOW[1] + 30
 
 
 def test_tracking_summary_without_updates():
-    assert collect.tracking_summary([]) == {"updates": 0, "references": [], "max_abs_offset_ms": None, "max_offset_sd_ms": None}
+    assert collect.tracking_summary([]) == {
+        "updates": 0,
+        "references": [],
+        "max_abs_offset_ms": None,
+        "max_offset_sd_ms": None,
+        "over_threshold_from": None,
+        "over_threshold_to": None,
+    }
 
 
 @pytest.mark.skipif(shutil.which("sh") is None or shutil.which("awk") is None, reason="needs sh and awk")
@@ -97,7 +119,10 @@ def test_window_check_reads_tracking_log_on_the_timestamp_path(rig, arch, factor
     assert edge1["max_abs_offset_ms"] == pytest.approx(0.041) and edge1["max_offset_sd_ms"] == pytest.approx(0.0351)
     assert edge1["references"] == [rig.testbed.monitoring_ip]
     assert edge1["sync_status_min"] == 1.0 and edge1["timex_max_abs_offset_ms"] == pytest.approx(0.03)
-    assert window["vms"]["monitoring"]["basis"] == "reference"
+    monitoring = window["vms"]["monitoring"]
+    assert monitoring["basis"] == "chronyc tracking"
+    assert monitoring["tracking"]["start"] == monitoring["tracking"]["end"] == {"reference_id": "7F7F0101", "reference": "", "stratum": 8, "leap": "Normal"}
+    assert window["reference_jump_suspected"] is False and window["vm_jump_suspected"] is None
     reads = {vm for vm, _, _ in rig.testbed.tracking_reads}
     assert reads == {"cloud", "fog", "edge1", "edge2", "router"}
 
@@ -201,6 +226,87 @@ def test_missing_sync_status_off_the_path_is_a_warning(rig):
     status, _, meta = rig.run_single(one_run_matrix(arch=["edge"]))
     assert status == "ok"
     assert "clock window: cloud: no node_timex_sync_status series in the window" in meta["warnings"]
+
+
+def test_reference_sync_status_0_does_not_fail_an_outage_run(rig):
+    rig.testbed.timex_unsynced.add("monitoring")
+    status, _, meta = rig.run_single(one_run_matrix(arch=["fog"], **OUTAGE))
+    assert status == "ok"
+    window = meta["clock_window"]
+    assert window["status"] == "pass" and "monitoring" in window["path"]
+    assert window["vms"]["monitoring"]["sync_status_min"] == 0.0
+    assert not [warning for warning in meta["warnings"] if warning.startswith("clock window:")]
+
+
+def test_reference_without_sync_status_series_is_not_a_gap(rig):
+    rig.testbed.timex_missing.add("monitoring")
+    status, _, meta = rig.run_single(one_run_matrix(arch=["fog"], **OUTAGE))
+    assert status == "ok"
+    assert not [gap for gap in meta["gaps"] if gap["kind"] == "clock_window"]
+
+
+@pytest.mark.parametrize(
+    "tracking,problem",
+    [
+        ("C0A80001,192.168.0.1,3,1790000000.0,0.0,0.0,0.0,1.0,0.0,0.01,0.0,0.0,64.0,Normal\n", "reference ID C0A80001 (192.168.0.1), not 7F7F0101 (LOCL)"),
+        ("7F7F0101,,10,1790000000.0,0.0,0.0,0.0,1.0,0.0,0.01,0.0,0.0,64.0,Normal\n", "stratum 10, not 8"),
+        ("7F7F0101,,8,1790000000.0,0.0,0.0,0.0,1.0,0.0,0.01,0.0,0.0,64.0,Not synchronised\n", "leap Not synchronised, not Normal"),
+    ],
+)
+def test_wrong_reference_tracking_on_the_path_makes_the_run_invalid(rig, tracking, problem):
+    rig.testbed.monitoring_tracking = tracking
+    status, _, meta = rig.run_single(one_run_matrix(arch=["fog"], **OUTAGE))
+    assert status == "invalid"
+    assert meta["clock_window"]["status"] == "fail"
+    assert f"monitoring at start: {problem}" in meta["error"]
+    assert f"monitoring at end: {problem}" in meta["error"]
+
+
+def test_wrong_reference_tracking_off_the_path_is_a_warning(rig):
+    rig.testbed.monitoring_tracking = "7F7F0101,,10,1790000000.0,0.0,0.0,0.0,1.0,0.0,0.01,0.0,0.0,64.0,Normal\n"
+    status, _, meta = rig.run_single(one_run_matrix(arch=["fog"]))
+    assert status == "ok"
+    assert "clock window: monitoring at start: stratum 10, not 8, off the timestamp path" in meta["warnings"]
+
+
+def test_same_jump_on_several_vms_points_at_the_reference(rig):
+    for vm in ("edge1", "edge2", "fog", "cloud", "router"):
+        rig.testbed.tracking_offsets[vm] = 0.0035
+    status, _, meta = rig.run_single(one_run_matrix(arch=["fog"]))
+    assert status == "invalid"
+    window = meta["clock_window"]
+    assert window["reference_jump_suspected"] is True and window["vm_jump_suspected"] is None
+    assert window["vms"]["fog"]["over_threshold_from"] == window["vms"]["fog"]["over_threshold_to"]
+
+
+def test_jump_on_one_vm_names_that_vm(rig):
+    rig.testbed.tracking_offsets["edge2"] = -0.0042
+    status, _, meta = rig.run_single(one_run_matrix(arch=["fog"]))
+    assert status == "invalid"
+    window = meta["clock_window"]
+    assert window["reference_jump_suspected"] is False and window["vm_jump_suspected"] == "edge2"
+
+
+def test_jump_suspicion_is_only_information(rig):
+    rig.testbed.tracking_offsets["cloud"] = 0.0042
+    status, _, meta = rig.run_single(one_run_matrix(arch=["fog"]))
+    assert status == "ok"
+    assert meta["clock_window"]["status"] == "pass" and meta["clock_window"]["vm_jump_suspected"] == "cloud"
+
+
+@pytest.mark.parametrize(
+    "intervals,expected",
+    [
+        ({}, {"reference_jump_suspected": False, "vm_jump_suspected": None}),
+        ({"fog": (100.0, 100.0)}, {"reference_jump_suspected": False, "vm_jump_suspected": "fog"}),
+        ({"fog": (100.0, 116.0), "edge1": (110.0, 140.0)}, {"reference_jump_suspected": True, "vm_jump_suspected": None}),
+        ({"fog": (100.0, 100.0), "edge1": (164.0, 164.0)}, {"reference_jump_suspected": True, "vm_jump_suspected": None}),
+        ({"fog": (100.0, 100.0), "edge1": (165.0, 170.0)}, {"reference_jump_suspected": False, "vm_jump_suspected": None}),
+        ({"fog": (100.0, 100.0), "edge1": (100.0, 100.0), "cloud": (400.0, 400.0)}, {"reference_jump_suspected": False, "vm_jump_suspected": None}),
+    ],
+)
+def test_jump_suspicion_from_the_over_threshold_intervals(intervals, expected):
+    assert collect.jump_suspicion(intervals) == expected
 
 
 def test_every_run_reads_its_own_clocks(rig):

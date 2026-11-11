@@ -62,6 +62,23 @@ run() {
     "$@"
   fi
 }
+LOG_DIR=/var/log/chrony
+open_log_dir() {
+  local dir="$1"
+  if [ ! -d "$dir" ]; then
+    if id _chrony >/dev/null 2>&1; then
+      install -d -m 0755 -o _chrony -g _chrony "$dir"
+    else
+      install -d -m 0755 "$dir"
+    fi
+    echo "$dir created with mode 0755"
+  elif [ "$(stat -c %a "$dir")" != 755 ]; then
+    chmod 0755 "$dir"
+    echo "$dir mode set to 0755, the orchestrator user can read tracking.log"
+  else
+    echo "$dir mode 0755 unchanged"
+  fi
+}
 timesyncd_present() {
   command -v systemctl >/dev/null 2>&1 && [ -n "$(systemctl list-unit-files --no-legend systemd-timesyncd.service 2>/dev/null)" ]
 }
@@ -100,6 +117,11 @@ if [ "$initial_step" -eq 1 ]; then
     echo "error: the one-time step failed, the local reference is installed but the clock was not stepped" >&2
     exit 1
   fi
+fi
+if [ "$dry_run" -eq 1 ]; then
+  echo "[dry-run] chmod 0755 $LOG_DIR (only when its mode is not 0755)"
+else
+  open_log_dir "$LOG_DIR"
 fi
 run systemctl enable --now chrony
 if [ "$dry_run" -eq 1 ]; then
