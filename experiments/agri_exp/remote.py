@@ -283,7 +283,7 @@ class Commands:
         return RemoteCmd(vm, ("cat", self.env.labels_csv), "read labels", timeout_s=120, check=False)
 
     def chrony(self, vm: str) -> RemoteCmd:
-        return RemoteCmd(vm, ("chronyc", "-n", "-c", "-m", "tracking", "sources"), "clock offset", timeout_s=30, check=False)
+        return RemoteCmd(vm, ("chronyc", "-n", "-c", "-m", "tracking", "sources", "sourcestats"), "clock offset", timeout_s=30, check=False)
 
     def git_head(self, vm: str) -> RemoteCmd:
         return RemoteCmd(vm, ("git", "-C", self.env.repo_dir, "log", "-1", "--format=%H %cI"), "git version", timeout_s=30, check=False)

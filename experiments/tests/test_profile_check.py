@@ -4,7 +4,7 @@ import copy
 import json
 
 import pytest
-from conftest import netem_root, netem_status, netem_status_data, one_run_matrix
+from conftest import REPO, netem_root, netem_status, netem_status_data, one_run_matrix
 
 from agri_exp import collect
 from agri_exp.envconfig import PROFILES_CONF
@@ -40,7 +40,7 @@ def test_matching_state_passes(profile):
 def test_pilot_leftover_rate_after_poor_fails_like_the_live_run():
     def stale_rate(data):
         for entry in data.values():
-            entry["qdisc"][0]["options"]["rate"] = {"rate": 64000, "packetoverhead": 0, "cellsize": 0, "cell_overhead": 0}
+            entry["qdisc"][0]["options"]["rate"] = {"rate": 64000, "packetoverhead": 0, "cellsize": 0, "celloverhead": 0}
 
     result = check("good", edited("good", stale_rate))
     assert result["status"] == "fail"
@@ -98,12 +98,12 @@ def test_other_profile_fails_with_the_reason(profile, applied, field):
     [
         (lambda options: options.update(limit=500), "limit 500, expected 1000"),
         (lambda options: options["delay"].update(correlation=0.25), "unexpected delay correlation 0.25"),
-        (lambda options: options.update({"loss-random": {"loss": 0.0, "correlation": 0.1}}), "unexpected loss correlation 0.1"),
+        (lambda options: options.update({"loss-random": {"loss": 0.0, "correlation": 0.1}}), "unexpected loss-random correlation 0.1"),
         (lambda options: options.update(ecn=True), "unexpected ecn True"),
         (lambda options: options.update(gap=5), "unexpected gap 5"),
-        (lambda options: options.update(duplicate={"duplicate": 0.01, "correlation": 0}), "unexpected option duplicate"),
-        (lambda options: options.update(slot={"min-delay": 0.001}), "unexpected option slot"),
-        (lambda options: options.update(rate={"rate": 0, "packetoverhead": 14, "cellsize": 0, "cell_overhead": 0}), "unexpected rate packetoverhead 14"),
+        (lambda options: options.update(duplicate={"duplicate": 0.01, "correlation": 0}), "unexpected duplicate duplicate 0.01"),
+        (lambda options: options.update(slot={"min-delay": 0.001}), "unexpected slot min-delay 0.001"),
+        (lambda options: options.update(rate={"rate": 0, "packetoverhead": 14, "cellsize": 0, "celloverhead": 0}), "unexpected rate packetoverhead 14"),
         (lambda options: options["delay"].update(extra=1), "unexpected delay extra"),
     ],
 )
@@ -206,3 +206,61 @@ def test_dry_run_prints_the_read_and_does_not_judge(tmp_path):
     lines = []
     assert main([str(EXPERIMENTS / "matrices" / "pilot.yml"), "--dry-run", "--env", str(EXPERIMENTS / "env.example.yml"), "--data", str(tmp_path / "d")], out=lines.append) == 0
     assert any(line.endswith("wan-profile.sh --status") for line in lines)
+
+
+LIVE_FIXTURE = REPO / "router" / "tests" / "fixtures" / "iproute2-6.1-netem.json"
+LIVE_DISTRIBUTION = {"good": "-", "rural": "normal", "poor": "normal"}
+
+
+def live_status(profile, change=None):
+    qdiscs = json.loads(LIVE_FIXTURE.read_text(encoding="utf-8"))[profile]
+    data = {}
+    for device in ("ens192", "ens224"):
+        entry = copy.deepcopy(qdiscs)
+        if change:
+            change(entry[0]["options"])
+        data[device] = {"record": f"{entry[0]['handle']} {profile} {LIVE_DISTRIBUTION[profile]}", "qdisc": entry}
+    return json.dumps(data)
+
+
+@pytest.mark.parametrize("profile", ["good", "rural", "poor"])
+def test_live_iproute2_output_passes(profile):
+    result = check(profile, live_status(profile))
+    assert result["status"] == "pass", result["detail"]
+
+
+def test_live_poor_output_no_longer_reports_celloverhead():
+    result = check("poor", live_status("poor"))
+    assert "celloverhead" not in result["detail"]
+    assert result["exits"]["ens192"]["rate_kbit"] == pytest.approx(512.0)
+
+
+@pytest.mark.parametrize(
+    "change,expected",
+    [
+        (lambda options: options["rate"].update(celloverhead=4), "ens192 unexpected rate celloverhead 4"),
+        (lambda options: options["rate"].update(cellsize=64), "ens192 unexpected rate cellsize 64"),
+        (lambda options: options["rate"].update(packetoverhead=-4), "ens192 unexpected rate packetoverhead -4"),
+        (lambda options: options["delay"].update(correlation=0.25), "ens192 unexpected delay correlation 0.25"),
+        (lambda options: options.update(ecn=True), "ens192 unexpected ecn True"),
+        (lambda options: options.update(gap=5), "ens192 unexpected gap 5"),
+        (lambda options: options.update(reorder={"reorder": 0.0, "correlation": 0.0}), None),
+        (lambda options: options.update(reorder={"reorder": 0.1, "correlation": 0.0}), "ens192 unexpected reorder reorder 0.1"),
+    ],
+)
+def test_zero_defaults_pass_and_nonzero_values_fail(change, expected):
+    result = check("poor", live_status("poor", change))
+    if expected is None:
+        assert result["status"] == "pass", result["detail"]
+    else:
+        assert result["status"] == "fail" and expected in result["detail"]
+
+
+def test_seed_is_ignored():
+    result = check("poor", live_status("poor", lambda options: options.update(seed=1234567)))
+    assert result["status"] == "pass", result["detail"]
+
+
+def test_live_profile_checked_against_the_wrong_name_fails():
+    assert check("good", live_status("poor"))["status"] == "fail"
+    assert check("poor", live_status("rural"))["status"] == "fail"

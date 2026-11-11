@@ -10,6 +10,14 @@ from typing import Any, Callable, Iterable, Mapping
 RATE_WINDOW = "60s"
 CPU_RATE = 'rate(container_cpu_usage_seconds_total{job="cadvisor",name=~"agri-.+"}[' + RATE_WINDOW + "])"
 MEMORY = 'container_memory_working_set_bytes{job="cadvisor",name=~"agri-.+"}'
+LAST_SEEN = 'max by (vm, name) (container_last_seen{job="cadvisor",name=~"agri-.+"})'
+NODE_SELECTOR = '{job="node",vm!="hub"}'
+TIMEX_QUERIES = {
+    "max_offset_s": "max by (vm) (max_over_time(node_timex_offset_seconds" + NODE_SELECTOR + "[{seconds}s]))",
+    "min_offset_s": "min by (vm) (min_over_time(node_timex_offset_seconds" + NODE_SELECTOR + "[{seconds}s]))",
+    "min_sync_status": "min by (vm) (min_over_time(node_timex_sync_status" + NODE_SELECTOR + "[{seconds}s]))",
+    "max_estimated_error_s": "max by (vm) (max_over_time(node_timex_estimated_error_seconds" + NODE_SELECTOR + "[{seconds}s]))",
+}
 CONTAINER_QUERIES = {
     "cpu_cores": f"sum by (vm, name) ({CPU_RATE})",
     "memory_bytes": f"sum by (vm, name) ({MEMORY})",
@@ -126,10 +134,13 @@ def split_container(name: str) -> str | None:
 def collect_resources(prometheus: Prometheus, run_id: str, start: float, end: float, step: float) -> tuple[list[dict[str, Any]], dict[str, set[tuple[str, str]]]]:
     rows: list[dict[str, Any]] = []
     seen: dict[str, set[tuple[str, str]]] = {kind: set() for kind in CONTAINER_QUERIES}
+    alive = running_in_window(prometheus, start, end, step)
     for kind, query in CONTAINER_QUERIES.items():
         for labels, values in prometheus.query_range(query, start, end, step):
             service = split_container(str(labels.get("name", "")))
             if service is None or not values:
+                continue
+            if alive is not None and (str(labels.get("vm", "")), str(labels.get("name", ""))) not in alive:
                 continue
             vm = str(labels.get("vm", ""))
             overhead = OVERHEAD_SERVICES.get(service)
@@ -144,6 +155,24 @@ def collect_resources(prometheus: Prometheus, run_id: str, start: float, end: fl
             vm = str(labels.get("vm", ""))
             rows.extend({"run_id": run_id, "series": series, "vm": vm, "service": "", "ts": ts, "value": value} for ts, value in values)
     return rows, seen
+
+
+def running_in_window(prometheus: Prometheus, start: float, end: float, step: float) -> set[tuple[str, str]] | None:
+    series = prometheus.query_range(LAST_SEEN, start, end, step)
+    if not series:
+        return None
+    return {(str(labels.get("vm", "")), str(labels.get("name", ""))) for labels, values in series if any(value >= start for _, value in values)}
+
+
+def clock_window(prometheus: Prometheus, start: float, end: float) -> dict[str, dict[str, float]]:
+    seconds = max(1, math.ceil(end - start))
+    values: dict[str, dict[str, float]] = {}
+    for key, template in TIMEX_QUERIES.items():
+        for labels, value in prometheus.query(template.replace("{seconds}", str(seconds)), end):
+            vm = labels.get("vm")
+            if vm:
+                values.setdefault(str(vm), {})[key] = value
+    return values
 
 
 def service_metric_query(metric: str, at: float, last_sample_since: float | None = None) -> str:

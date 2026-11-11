@@ -33,8 +33,8 @@ OUTAGE_LINE = re.compile(r"^wan_state=(down|up) ts=(\d+(?:\.\d+)?)\s*$")
 TABLE_VMS = ("edge", "fog", "cloud")
 ROUTER_EXITS = 2
 NETEM_DEFAULT_LIMIT = 1000
-NETEM_KNOWN_OPTIONS = ("limit", "delay", "loss-random", "rate", "ecn", "gap", "seed")
-NETEM_GROUP_KEYS = {"delay": ("delay", "jitter", "correlation"), "loss-random": ("loss", "correlation"), "rate": ("rate", "packetoverhead", "cellsize", "cell_overhead")}
+NETEM_VALUES = {"delay": ("delay", "jitter"), "loss-random": ("loss",), "rate": ("rate",)}
+NETEM_IGNORED = ("seed",)
 TIME_VALUE = r"(\d+(?:\.\d+)?)(us|ms|s)"
 TIME_MS = {"us": 0.001, "ms": 1.0, "s": 1000.0}
 RATE_KBIT = {"": 0.001, "K": 1.0, "M": 1000.0, "G": 1000000.0}
@@ -158,16 +158,44 @@ def clock_against_reference(text: str, reference: str, is_reference: bool) -> di
         entry.update(basis="reference", offset_ms=0.0, source=None, local_reference=local, ok=synchronised)
         return entry
     source = parse_chrony_sources(text).get(reference)
+    stats = parse_chrony_sourcestats(text).get(reference)
     tracks = tracking["reference"] == reference and source is not None and source["state"] == "*"
-    offset = source["offset_ms"] if source is not None else None
+    offset = stats["offset_ms"] if stats is not None else None
     entry.update(
-        basis="source",
+        basis="sourcestats",
         offset_ms=offset,
+        std_dev_ms=stats["std_dev_ms"] if stats is not None else None,
+        last_sample_ms=source["offset_ms"] if source is not None else None,
         source=source,
+        sourcestats=stats,
         tracks_reference=tracks,
-        ok=synchronised and tracks and offset is not None and abs(offset) < CHRONY_TARGET_MS,
+        ok=synchronised and tracks and offset is not None and abs(offset) < CHRONY_TARGET_MS and abs(tracking["offset_ms"]) < CHRONY_TARGET_MS,
     )
     return entry
+
+
+def parse_chrony_sourcestats(text: str) -> dict[str, dict[str, Any]]:
+    stats: dict[str, dict[str, Any]] = {}
+    for row in csv.reader(io.StringIO(text.strip())):
+        if len(row) != 8:
+            continue
+        try:
+            samples = int(row[1])
+            span_s = float(row[3])
+            offset_s = float(row[6])
+            std_dev_s = float(row[7])
+        except ValueError:
+            continue
+        stats[row[0]] = {"samples": samples, "span_s": span_s, "offset_ms": offset_s * 1000, "std_dev_ms": std_dev_s * 1000}
+    return stats
+
+
+def timestamp_path(arch: str, edges: Sequence[str], table: Any, has_outage: bool) -> list[str]:
+    hosts = {vm for vm, service in expected_services(arch, edges, table) if service == "decision"}
+    path = [*edges, *sorted(hosts - set(edges))]
+    if has_outage:
+        path.extend(["router", "monitoring"])
+    return path
 
 
 def _time_ms(number: str, unit: str) -> float:
@@ -223,21 +251,28 @@ def _zero(value: Any) -> bool:
     return value in (None, 0, 0.0, False, "")
 
 
+def _nonzero(prefix: str, value: Any) -> list[str]:
+    if isinstance(value, Mapping):
+        return [item for key in sorted(value) for item in _nonzero(f"{prefix} {key}", value[key])]
+    if isinstance(value, list):
+        return [item for index, entry in enumerate(value) for item in _nonzero(f"{prefix} {index}", entry)]
+    return [] if _zero(value) else [f"{prefix} {value}"]
+
+
 def netem_observed(root: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
     options = root.get("options") or {}
-    extras = [f"option {key}" for key in sorted(options) if key not in NETEM_KNOWN_OPTIONS]
+    extras: list[str] = []
+    for key in sorted(options):
+        if key in NETEM_IGNORED or key == "limit":
+            continue
+        value = options[key]
+        kept = NETEM_VALUES.get(key) or ()
+        if isinstance(value, Mapping) and kept:
+            value = {name: entry for name, entry in value.items() if name not in kept}
+        extras.extend(_nonzero(key, value))
     delay = options.get("delay") or {}
     loss = options.get("loss-random") or {}
     rate = options.get("rate") or {}
-    for group, value in (("delay", delay), ("loss-random", loss), ("rate", rate)):
-        for key in sorted(value):
-            if key not in NETEM_GROUP_KEYS[group]:
-                extras.append(f"{group} {key}")
-    for name, value in (("delay correlation", delay.get("correlation")), ("loss correlation", loss.get("correlation")),
-                        ("rate packetoverhead", rate.get("packetoverhead")), ("rate cellsize", rate.get("cellsize")),
-                        ("rate cell_overhead", rate.get("cell_overhead")), ("ecn", options.get("ecn")), ("gap", options.get("gap"))):
-        if not _zero(value):
-            extras.append(f"{name} {value}")
     observed = {
         "delay_ms": float(delay.get("delay") or 0.0) * 1000,
         "jitter_ms": float(delay.get("jitter") or 0.0) * 1000,
