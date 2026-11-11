@@ -1,0 +1,5 @@
+{
+  "good": [{"kind":"netem","handle":"8023:","root":true,"refcnt":2,"options":{"limit":1000,"delay":{"delay":0.01,"jitter":0.002,"correlation":0},"ecn":false,"gap":0}}],
+  "rural": [{"kind":"netem","handle":"8024:","root":true,"refcnt":2,"options":{"limit":1000,"delay":{"delay":0.06,"jitter":0.015,"correlation":0},"loss-random":{"loss":0.01,"correlation":0},"rate":{"rate":250000,"packetoverhead":0,"cellsize":0,"celloverhead":0},"ecn":false,"gap":0}}],
+  "poor": [{"kind":"netem","handle":"8025:","root":true,"refcnt":2,"options":{"limit":1000,"delay":{"delay":0.15,"jitter":0.04,"correlation":0},"loss-random":{"loss":0.05,"correlation":0},"rate":{"rate":64000,"packetoverhead":0,"cellsize":0,"celloverhead":0},"ecn":false,"gap":0}}]
+}

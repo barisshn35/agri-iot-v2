@@ -50,6 +50,8 @@ Every profile change starts from an empty exit. On each exit `wan-profile.sh` ru
 
 The scripts used `tc qdisc replace` before. On an exit that already has netem, the kernel treats `replace` as a change of that qdisc (`netem_change`). It sets the fields that `tc` always sends (delay, jitter, loss, limit) but keeps the rate, the delay distribution table and the correlations when the new command leaves them out. `poor` followed by `good` therefore kept 512 kbit/s and the normal table on both exits, and the pilot's `profile_check` saw `rate_kbit 512.0, expected None`. `router/tests/test_real_kernel.py` shows this on a real kernel.
 
+`tc -j` output differs between iproute2 versions. `tests/fixtures/iproute2-6.1-netem.json` holds the output of iproute2 6.1.0 for `good`, `rural` and `poor` (`poor` copied from the live router). The fake `tc` must print exactly this, and on a real kernel `test_kernel_json_equals_the_live_iproute2_fixture` compares `tc -j` with it, so a renamed field such as `celloverhead` fails a test.
+
 After each add, `STATE_DIR/netem.<exit>` holds `<handle> <profile> <distribution>`, for example `8003: poor normal`. The kernel does not report the distribution table, so this record is how the distribution is checked: a root qdisc with the recorded handle is the one added last, with exactly that profile. A delete removes the record.
 
 `wan-profile.sh --status` changes nothing and prints, for both exits, the root qdisc from `tc -j qdisc show dev <exit> root` and the record, as one JSON object. The orchestrator's `profile_check` reads it, see `experiments/README.md`.
