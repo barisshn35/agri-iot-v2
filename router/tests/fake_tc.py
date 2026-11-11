@@ -133,11 +133,11 @@ def as_json(state: dict | None) -> list:
         options["delay"] = {"delay": seconds(state["delay"]), "jitter": seconds(state["jitter"]), "correlation": 0}
     if state["loss"]:
         options["loss-random"] = {"loss": float(LOSS.match(state["loss"]).group(1)) / 100, "correlation": 0}
-    options["ecn"] = False
-    options["gap"] = 0
     if state["rate"]:
         match = RATE.match(state["rate"])
-        options["rate"] = {"rate": int(float(match.group(1)) * RATE_BIT[match.group(2)] / 8), "packetoverhead": 0, "cellsize": 0, "cell_overhead": 0}
+        options["rate"] = {"rate": int(float(match.group(1)) * RATE_BIT[match.group(2)] / 8), "packetoverhead": 0, "cellsize": 0, "celloverhead": 0}
+    options["ecn"] = False
+    options["gap"] = 0
     return [{"kind": "netem", "handle": state["handle"], "root": True, "refcnt": 2, "options": options}]
 
 

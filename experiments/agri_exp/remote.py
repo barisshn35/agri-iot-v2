@@ -4,9 +4,11 @@ import os
 import shlex
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from typing import Callable, Mapping, Protocol, Sequence
 
+from .collect import TRACKING_LOG, TRACKING_MISSING
 from .envconfig import MONITORING, Env
 
 TIMEOUT_RC = 124
@@ -283,7 +285,17 @@ class Commands:
         return RemoteCmd(vm, ("cat", self.env.labels_csv), "read labels", timeout_s=120, check=False)
 
     def chrony(self, vm: str) -> RemoteCmd:
-        return RemoteCmd(vm, ("chronyc", "-n", "-c", "-m", "tracking", "sources"), "clock offset", timeout_s=30, check=False)
+        return RemoteCmd(vm, ("chronyc", "-n", "-c", "-m", "tracking", "sources", "sourcestats"), "clock offset", timeout_s=30, check=False)
+
+    def tracking_log(self, vm: str, start: float, end: float) -> RemoteCmd:
+        since = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(int(start)))
+        until = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(int(end) + 1))
+        script = (
+            f'test -r {TRACKING_LOG} || echo {TRACKING_MISSING}; '
+            f'cat {TRACKING_LOG}.1 {TRACKING_LOG} 2>/dev/null | awk -v from="$1" -v to="$2" '
+            "'($1 \" \" $2) >= from && ($1 \" \" $2) <= to'"
+        )
+        return RemoteCmd(vm, ("sh", "-c", script, "sh", since, until), "chrony tracking log", timeout_s=60, check=False)
 
     def git_head(self, vm: str) -> RemoteCmd:
         return RemoteCmd(vm, ("git", "-C", self.env.repo_dir, "log", "-1", "--format=%H %cI"), "git version", timeout_s=30, check=False)

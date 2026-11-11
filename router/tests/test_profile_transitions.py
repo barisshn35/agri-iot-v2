@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -130,3 +131,18 @@ def test_status_changes_nothing(lab: Lab):
 @pytest.mark.parametrize("args", [["--status", "good"], ["good", "--status"], ["--dry-run", "--status"]])
 def test_status_takes_no_profile(lab: Lab, args):
     assert lab.run("wan-profile.sh", *args).rc == 2
+
+
+LIVE = json.loads((Path(__file__).parent / "fixtures" / "iproute2-6.1-netem.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("profile", ["good", "rural", "poor"])
+def test_fake_tc_json_matches_the_live_iproute2_output(lab: Lab, profile):
+    assert lab.run("wan-profile.sh", profile).rc == 0
+    status = json.loads(lab.run("wan-profile.sh", "--status").out)
+    for entry in status.values():
+        root = entry["qdisc"][0]
+        live = LIVE[profile][0]
+        assert list(root["options"]) == list(live["options"])
+        assert root["options"] == live["options"]
+        assert {key: value for key, value in root.items() if key not in ("handle", "options")} == {key: value for key, value in live.items() if key not in ("handle", "options")}

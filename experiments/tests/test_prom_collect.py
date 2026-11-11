@@ -132,6 +132,7 @@ def test_parse_wan_counters_needs_all_four():
 MONITORING_IP = "10.20.0.10"
 CLIENT = "0A14000A,10.20.0.10,9,1790000000.0,0.0000021,0.0000012,0.0000030,1.0,0.0,0.01,0.0004,0.0002,64.0,Normal\n"
 SOURCES = "^,*,10.20.0.10,8,6,377,20,-0.000180,-0.000190,0.000050\n^,?,10.20.0.99,3,6,0,-,0.020,0.020,0.001\n"
+STATS = "10.20.0.10,12,7,708,0.001,0.034,-0.000004,0.000032\n10.20.0.99,0,0,0,0.000,2000.000,0.000000,4.000000\n"
 LOCAL = "7F7F0101,,8,1790000000.0,0.031,0.0,0.0,1.0,0.0,0.01,0.0,0.0,64.0,Normal\n"
 POOL = "B97DBE38,185.125.190.56,3,1790000000.0,0.0021,0.0003,0.053,1.0,0.0,0.01,0.02,0.001,64.0,Normal\n"
 
@@ -144,19 +145,60 @@ def test_parse_chrony_sources_keys_by_address():
     assert collect.parse_chrony_sources(CLIENT) == {}
 
 
-def test_client_offset_is_the_sample_against_monitoring_not_system_time():
-    clock = collect.clock_against_reference(CLIENT + SOURCES, MONITORING_IP, False)
-    assert clock["basis"] == "source" and clock["tracks_reference"] is True and clock["ok"] is True
-    assert clock["offset_ms"] == pytest.approx(-0.18)
+def test_client_offset_is_the_filtered_sourcestats_estimate_not_the_last_sample():
+    clock = collect.clock_against_reference(CLIENT + SOURCES + STATS, MONITORING_IP, False)
+    assert clock["basis"] == "sourcestats" and clock["tracks_reference"] is True and clock["ok"] is True
+    assert clock["offset_ms"] == pytest.approx(-0.004)
+    assert clock["std_dev_ms"] == pytest.approx(0.032)
+    assert clock["last_sample_ms"] == pytest.approx(-0.18)
     assert clock["system_offset_ms"] == pytest.approx(0.0021)
 
 
+def test_one_wild_last_sample_does_not_change_the_offset():
+    wild = SOURCES.replace("-0.000180", "0.017781", 1)
+    clock = collect.clock_against_reference(CLIENT + wild + STATS, MONITORING_IP, False)
+    assert clock["last_sample_ms"] == pytest.approx(17.781)
+    assert clock["offset_ms"] == pytest.approx(-0.004)
+    assert clock["ok"] is True
+
+
 def test_client_far_from_monitoring_fails_even_with_small_system_time():
-    far = SOURCES.replace("-0.000180", "0.004500", 1)
-    clock = collect.clock_against_reference(CLIENT + far, MONITORING_IP, False)
+    far = STATS.replace("-0.000004", "0.004500", 1)
+    clock = collect.clock_against_reference(CLIENT + SOURCES + far, MONITORING_IP, False)
     assert clock["offset_ms"] == pytest.approx(4.5)
     assert clock["system_offset_ms"] < collect.CHRONY_TARGET_MS
     assert clock["ok"] is False
+
+
+def test_large_system_time_fails_even_with_a_small_source_offset():
+    slewing = CLIENT.replace("0.0000021", "0.0031", 1)
+    clock = collect.clock_against_reference(slewing + SOURCES + STATS, MONITORING_IP, False)
+    assert clock["system_offset_ms"] == pytest.approx(3.1) and clock["ok"] is False
+
+
+def test_no_sourcestats_means_no_offset():
+    clock = collect.clock_against_reference(CLIENT + SOURCES, MONITORING_IP, False)
+    assert clock["offset_ms"] is None and clock["ok"] is False
+
+
+def test_leap_not_normal_fails():
+    clock = collect.clock_against_reference(CLIENT.replace("Normal", "Not synchronised") + SOURCES + STATS, MONITORING_IP, False)
+    assert clock["ok"] is False
+
+
+@pytest.mark.parametrize(
+    "arch,outage,path",
+    [
+        ("edge", False, ["edge1", "edge2"]),
+        ("fog", False, ["edge1", "edge2", "fog"]),
+        ("cloud", False, ["edge1", "edge2", "cloud"]),
+        ("fog", True, ["edge1", "edge2", "fog", "router", "monitoring"]),
+        ("cloud", True, ["edge1", "edge2", "cloud", "router", "monitoring"]),
+    ],
+)
+def test_timestamp_path_follows_the_placement(arch, outage, path):
+    table = collect.load_placement(collect_table())
+    assert collect.timestamp_path(arch, ["edge1", "edge2"], table, outage) == path
 
 
 def test_client_on_another_source_does_not_track_monitoring():
@@ -246,3 +288,9 @@ def test_readme_lists_every_column_and_meta_key(tmp_path):
         assert f"`{series}`" in section
     for metric in prom.SERVICE_METRICS:
         assert f"`{metric}`" in section
+
+
+def collect_table():
+    from agri_exp.envconfig import PLACEMENT_TABLE
+
+    return PLACEMENT_TABLE

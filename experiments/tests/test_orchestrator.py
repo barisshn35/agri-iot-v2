@@ -350,7 +350,7 @@ def test_clock_offset_and_versions_recorded(rig):
     status, _, meta = rig.run_single(one_run_matrix())
     assert status == "ok"
     assert set(meta["clock_offset"]["start"]) == {"cloud", "fog", "edge1", "edge2", "router", "monitoring"}
-    assert meta["clock_offset"]["max_abs_offset_ms"] == pytest.approx(0.15)
+    assert meta["clock_offset"]["max_abs_offset_ms"] == pytest.approx(0.12)
     assert meta["versions"]["vms"]["fog"]["commit"] == "0123456789012345678901234567890123456789"
     assert "agri-fog-mosquitto-1 eclipse-mosquitto:2.0" in meta["versions"]["images"]["fog"]
 
@@ -420,23 +420,24 @@ def test_unreadable_container_list_stops_the_run(rig):
 
 def test_clock_check_is_relative_to_monitoring_not_utc(rig):
     rig.testbed.monitoring_system_s = 0.030
-    rig.testbed.client_system_s["edge1"] = 0.018
+    rig.testbed.client_system_s["edge1"] = 0.0004
     status, _, meta = rig.run_single(one_run_matrix())
     assert status == "ok"
     clocks = meta["clock_offset"]
     assert clocks["reference"] == "monitoring" and clocks["threshold_ms"] == 1.0
     assert clocks["start"]["monitoring"]["basis"] == "reference" and clocks["start"]["monitoring"]["offset_ms"] == 0.0
     assert clocks["start"]["monitoring"]["system_offset_ms"] == pytest.approx(30.0)
-    assert clocks["start"]["edge1"]["basis"] == "source" and clocks["start"]["edge1"]["offset_ms"] == pytest.approx(0.15)
-    assert clocks["max_abs_offset_ms"] == pytest.approx(0.15)
+    assert clocks["start"]["edge1"]["basis"] == "sourcestats" and clocks["start"]["edge1"]["offset_ms"] == pytest.approx(0.12)
+    assert clocks["start"]["edge1"]["last_sample_ms"] == pytest.approx(0.15)
+    assert clocks["max_abs_offset_ms"] == pytest.approx(0.12)
     assert not [warning for warning in meta["warnings"] if warning.startswith("clock:")]
 
 
 def test_clock_warns_when_a_vm_is_far_from_monitoring(rig):
-    rig.testbed.source_offsets["fog"] = -0.0042
+    rig.testbed.stats_offsets["fog"] = -0.0042
     _, _, meta = rig.run_single(one_run_matrix())
     assert meta["clock_offset"]["max_abs_offset_ms"] == pytest.approx(4.2)
-    assert "clock: fog at start offset to monitoring -4.200 ms, stratum 9, leap Normal" in meta["warnings"]
+    assert "clock: fog at start offset to monitoring -4.200 ms, std dev 0.032 ms, system 0.200 ms, stratum 9, leap Normal" in meta["warnings"]
 
 
 def test_clock_warns_when_a_vm_does_not_track_monitoring(rig):
@@ -449,7 +450,7 @@ def test_clock_warns_when_monitoring_follows_an_internet_source(rig):
     rig.testbed.monitoring_tracking = "B97DBE38,185.125.190.56,3,1790000000.0,0.0021,0.0003,0.053,1.0,0.0,0.01,0.02,0.001,64.0,Normal\n"
     _, _, meta = rig.run_single(one_run_matrix())
     assert "clock: monitoring at start follows 185.125.190.56, not its local clock" in meta["warnings"]
-    assert meta["clock_offset"]["max_abs_offset_ms"] == pytest.approx(0.15)
+    assert meta["clock_offset"]["max_abs_offset_ms"] == pytest.approx(0.12)
 
 
 INFRA_WORDS = ("mosquitto", "mosquitto-exporter", "cadvisor")

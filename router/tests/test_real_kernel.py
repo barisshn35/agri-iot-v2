@@ -151,3 +151,15 @@ def test_kernel_clear_removes_netem(kernel):
     assert kernel.script("wan-profile.sh", "clear").returncode == 0
     for iface in (kernel.wan_a, kernel.wan_b):
         assert kernel.root(iface)["kind"] != "netem"
+
+
+LIVE = json.loads((Path(__file__).parent / "fixtures" / "iproute2-6.1-netem.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("profile", ["good", "rural", "poor"])
+def test_kernel_json_equals_the_live_iproute2_fixture(kernel, profile):
+    assert kernel.script("wan-profile.sh", profile).returncode == 0
+    for iface in (kernel.wan_a, kernel.wan_b):
+        root = kernel.root(iface)
+        options = {key: value for key, value in root["options"].items() if key != "seed"}
+        assert options == LIVE[profile][0]["options"], (iface, root)

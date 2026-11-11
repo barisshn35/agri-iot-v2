@@ -319,6 +319,7 @@ class Orchestrator:
             "messages": None,
             "labels": None,
             "clock_offset": {"start": {}, "end": {}, "max_abs_offset_ms": None},
+            "clock_window": {"status": "skipped", "threshold_ms": collect.CHRONY_TARGET_MS, "reference": None, "path": [], "vms": {}, "problems": [], "missing": []},
             "versions": {},
             "router_wan": {},
             "counters": {},
@@ -709,6 +710,7 @@ class Orchestrator:
         self._check_clocks(meta)
 
         self.prometheus.reset()
+        meta["clock_window"] = self._check_clock_window(condition, meta, window_start, window_end)
         self._collect_resources(condition, run_dir, meta, expected, window_start, window_end)
         moments = {"start": window_start, "end": window_end, "final": final_moment}
         rows = prom.collect_service_metrics(self.prometheus, run_id, moments, {"final": window_start})
@@ -751,11 +753,68 @@ class Orchestrator:
                         meta["warnings"].append(f"clock: monitoring at {moment} follows {value['reference'] or value['reference_id']}, not its local clock")
                 elif not value["tracks_reference"]:
                     meta["warnings"].append(f"clock: {vm} at {moment} does not track monitoring, reference {value['reference']}, stratum {value['stratum']}")
+                elif value["offset_ms"] is None:
+                    meta["warnings"].append(f"clock: {vm} at {moment} has no sourcestats for monitoring")
                 elif not value["ok"]:
-                    meta["warnings"].append(f"clock: {vm} at {moment} offset to monitoring {value['offset_ms']:.3f} ms, stratum {value['stratum']}, leap {value['leap']}")
+                    meta["warnings"].append(
+                        f"clock: {vm} at {moment} offset to monitoring {value['offset_ms']:.3f} ms, std dev {value['std_dev_ms']:.3f} ms, "
+                        f"system {value['system_offset_ms']:.3f} ms, stratum {value['stratum']}, leap {value['leap']}"
+                    )
         meta["clock_offset"]["reference"] = MONITORING
         meta["clock_offset"]["threshold_ms"] = collect.CHRONY_TARGET_MS
         meta["clock_offset"]["max_abs_offset_ms"] = round(max(offsets), 4) if offsets else None
+
+    def _check_clock_window(self, condition: Condition, meta: dict[str, Any], start: float, end: float) -> dict[str, Any]:
+        threshold = collect.CHRONY_TARGET_MS
+        reference = self.env.host_of(MONITORING)
+        table = collect.load_placement(self.env.placement_table)
+        path = collect.timestamp_path(condition.arch, self.env.edges, table, condition.has_outage)
+        record: dict[str, Any] = {"status": "pass", "threshold_ms": threshold, "reference": reference, "path": path, "vms": {}, "problems": [], "missing": []}
+        timex = prom.clock_window(self.prometheus, start, end)
+        for vm in self.env.clock_vms():
+            on_path = vm in path
+            entry: dict[str, Any] = {"on_path": on_path}
+            found: list[str] = []
+            missing: list[str] = []
+            if vm == MONITORING:
+                entry["basis"] = "reference"
+            else:
+                entry["basis"] = "tracking.log"
+                result = self.executor.run(self.commands.tracking_log(vm, start, end))
+                if result.rc != 0 or collect.TRACKING_MISSING in result.stdout:
+                    missing.append(f"{vm}: {collect.TRACKING_LOG} not readable")
+                else:
+                    entry.update(collect.tracking_summary(collect.parse_tracking_log(result.stdout, start, end)))
+                    if not entry["updates"]:
+                        missing.append(f"{vm}: no tracking.log update in the window")
+                    else:
+                        others = [address for address in entry["references"] if address != reference]
+                        if others:
+                            found.append(f"{vm} tracked {', '.join(others)}, not {reference}")
+                        if entry["max_abs_offset_ms"] >= threshold:
+                            found.append(f"{vm} offset up to {entry['max_abs_offset_ms']:.3f} ms")
+            series = timex.get(vm, {})
+            if "min_sync_status" in series:
+                entry["sync_status_min"] = series["min_sync_status"]
+                if series["min_sync_status"] < 1:
+                    found.append(f"{vm} not synchronised (node_timex_sync_status 0)")
+            else:
+                missing.append(f"{vm}: no node_timex_sync_status series in the window")
+            if {"max_offset_s", "min_offset_s"} <= set(series):
+                entry["timex_max_abs_offset_ms"] = round(max(abs(series["max_offset_s"]), abs(series["min_offset_s"])) * 1000, 4)
+            error = series.get("max_estimated_error_s")
+            entry["timex_max_estimated_error_ms"] = round(error * 1000, 4) if error is not None else None
+            record["vms"][vm] = entry
+            if on_path:
+                record["problems"].extend(found)
+                record["missing"].extend(missing)
+            else:
+                meta["warnings"].extend(f"clock window: {item}, off the timestamp path" for item in found)
+                meta["warnings"].extend(f"clock window: {item}" for item in missing)
+        if record["missing"]:
+            self._gap(meta, "clock_window", "; ".join(record["missing"]))
+        record["status"] = "fail" if record["problems"] else ("incomplete" if record["missing"] else "pass")
+        return record
 
     def _collect_resources(self, condition, run_dir, meta, expected, window_start, window_end) -> None:
         rows, seen = prom.collect_resources(self.prometheus, condition.run_id, window_start, window_end, self.env.prometheus_step_s)
@@ -794,6 +853,9 @@ class Orchestrator:
             reasons.append(f"panel holds a broker connection during the run: {panel['brokers']}")
         elif panel["status"] == "unreachable":
             reasons.append(f"panel state unreachable, non-interference cannot be shown: {panel['detail']}")
+        window = meta["clock_window"]
+        if window["status"] == "fail":
+            reasons.append(f"clock above {window['threshold_ms']:g} ms on the timestamp path during the window: " + "; ".join(window["problems"]))
         foreign = (meta.get("messages") or {}).get("foreign_run", 0)
         if foreign:
             reasons.append(f"{foreign} messages of another run arrived during this run (foreign_run)")

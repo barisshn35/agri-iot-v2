@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.parse
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -26,6 +28,13 @@ CHRONY_OK = "A,ntp,3,1790000000.0,0.0002,0.0001,0.0001,1.0,0.0,0.01,0.001,0.001,
 LOCAL_TRACKING = "7F7F0101,,8,1790000000.0,{system},0.0,0.0,1.0,0.0,0.01,0.0,0.0,64.0,Normal\n"
 CLIENT_TRACKING = "0A14000A,{reference},9,1790000000.0,{system},0.0001,0.0001,1.0,0.0,0.01,0.001,0.001,64.0,Normal\n"
 SOURCE_LINE = "^,{state},{address},8,6,377,20,{offset},{offset},0.00005\n"
+SOURCESTATS_LINE = "{address},12,7,708,0.001,0.034,{offset},{std_dev}\n"
+TRACKING_BANNER = (
+    "=" * 135 + "\n"
+    + "   Date (UTC) Time     IP Address   St   Freq ppm   Skew ppm     Offset L Co  Offset sd Rem. corr. Root delay Root disp. Max. error\n"
+    + "=" * 135 + "\n"
+)
+TRACKING_ROW = "{stamp} {reference:<15}  9     -3.541      0.075 {offset:10.3e} N  1 {sd:10.3e} -2.084e-06  1.534e-04  3.472e-05  8.304e-05\n"
 
 
 def base_env_data(tmp_path: Path, edges: int = 2) -> dict:
@@ -51,10 +60,10 @@ def netem_root(handle: str, delay: float, jitter: float, loss: float, rate: int,
         options["delay"] = {"delay": delay, "jitter": jitter, "correlation": 0}
     if loss:
         options["loss-random"] = {"loss": loss, "correlation": 0}
+    if rate:
+        options["rate"] = {"rate": rate, "packetoverhead": 0, "cellsize": 0, "celloverhead": 0}
     options["ecn"] = False
     options["gap"] = 0
-    if rate:
-        options["rate"] = {"rate": rate, "packetoverhead": 0, "cellsize": 0, "cell_overhead": 0}
     return {"kind": "netem", "handle": handle, "root": True, "refcnt": 2, "options": options}
 
 
@@ -138,6 +147,20 @@ class Testbed:
         self.source_offsets: dict[str, float] = {}
         self.client_system_s: dict[str, float] = {}
         self.client_reference: dict[str, str] = {}
+        self.stats_offsets: dict[str, float] = {}
+        self.no_sourcestats: set[str] = set()
+        self.timex: dict[str, tuple[float, float]] = {}
+        self.timex_unsynced: set[str] = set()
+        self.timex_missing: set[str] = set()
+        self.timex_queries: list[str] = []
+        self.tracking_offsets: dict[str, float] = {}
+        self.tracking_reference: dict[str, str] = {}
+        self.tracking_empty: set[str] = set()
+        self.tracking_missing: set[str] = set()
+        self.tracking_reads: list[tuple[str, str, str]] = []
+        self.stale_containers: set[tuple[str, str]] = set()
+        self.extra_containers: set[tuple[str, str]] = set()
+        self.no_last_seen = False
         self.running: dict[str, set[str]] = {vm: set(INFRA_BY_ROLE[env.role_of(vm)]) for vm in env.stack_vms()}
         self.leftover: set[tuple[str, str]] = set()
         self.infra_health: dict[tuple[str, str], str] = {}
@@ -244,6 +267,8 @@ class Testbed:
             return Result(0)
         if argv[:2] == ("test", "-e"):
             return Result(0 if command.vm in self.old_labels else 1)
+        if argv[0] == "sh" and collect.TRACKING_LOG in argv[2]:
+            return self._tracking(command.vm, argv[-2], argv[-1])
         if argv[0] == "cat":
             return self._labels(command.vm)
         if argv[0] == "chronyc":
@@ -313,7 +338,28 @@ class Testbed:
         reference = self.client_reference.get(vm, self.monitoring_ip)
         tracking = CLIENT_TRACKING.format(reference=reference, system=self.client_system_s.get(vm, 0.0002))
         state = "*" if reference == self.monitoring_ip else "-"
-        return tracking + SOURCE_LINE.format(state=state, address=self.monitoring_ip, offset=self.source_offsets.get(vm, 0.00015))
+        source = SOURCE_LINE.format(state=state, address=self.monitoring_ip, offset=self.source_offsets.get(vm, 0.00015))
+        if vm in self.no_sourcestats:
+            return tracking + source
+        stats = SOURCESTATS_LINE.format(address=self.monitoring_ip, offset=self.stats_offsets.get(vm, 0.00012), std_dev=0.000032)
+        return tracking + source + stats
+
+    def _tracking(self, vm: str, since: str, until: str) -> Result:
+        self.tracking_reads.append((vm, since, until))
+        if vm in self.tracking_missing:
+            return Result(0, collect.TRACKING_MISSING + "\n")
+        if vm in self.tracking_empty:
+            return Result(0, TRACKING_BANNER)
+        first, last = (datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp() for text in (since, until))
+        reference = self.tracking_reference.get(vm, self.monitoring_ip)
+        rows = [TRACKING_BANNER]
+        moment, index = first + 1, 0
+        while moment < last:
+            offset = self.tracking_offsets.get(vm, 0.000041) if index == 0 else 0.000012 * (-1) ** index
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(moment))
+            rows.append(TRACKING_ROW.format(stamp=stamp, reference=reference, offset=offset, sd=0.0000294 if index else 0.0000351))
+            moment, index = moment + 16, index + 1
+        return Result(0, "".join(rows))
 
     def _labels(self, vm: str) -> Result:
         if vm in self.labels_missing:
@@ -367,10 +413,21 @@ class Testbed:
         return json.dumps({"status": "success", "data": {"resultType": "vector", "result": self._instant(query, at)}})
 
     def _range(self, query: str, start: float) -> list[dict]:
+        if "container_last_seen" in query:
+            series = []
+            if self.no_last_seen:
+                return series
+            for vm, service in [*self.services(), *self.stale_containers, *self.extra_containers, *((vm, "cadvisor") for vm in self.env.stack_vms())]:
+                stale = (vm, service) in self.stale_containers
+                values = [[start, str(start - 120)], [start + 10, str(start - 120)]] if stale else [[start, str(start)], [start + 10, str(start + 10)]]
+                series.append({"metric": {"vm": vm, "name": f"agri-{self.env.role_of(vm)}-{service}-1"}, "values": values})
+            for vm in ("fog", "cloud"):
+                series.append({"metric": {"vm": vm, "name": f"agri-{vm}-mosquitto-exporter-1"}, "values": [[start, str(start)]]})
+            return series
         if "container_" in query:
             value = "0.25" if "cpu" in query else "1048576"
             series = []
-            for vm, service in self.services():
+            for vm, service in [*self.services(), *self.stale_containers, *self.extra_containers]:
                 if (vm, service) not in self.missing_series:
                     name = f"agri-{self.env.role_of(vm)}-{service}-1"
                     series.append({"metric": {"vm": vm, "name": name}, "values": [[start, value], [start + 10, value]]})
@@ -400,7 +457,25 @@ class Testbed:
             rows.append({"metric": {"job": "mosquitto-exporter", "vm": vm, "role": vm}, "value": [at, str(value)]})
         return rows
 
+    def _timex(self, query: str, at: float) -> list[dict]:
+        self.timex_queries.append(query)
+        rows = []
+        for vm in self.env.clock_vms():
+            if vm in self.timex_missing:
+                continue
+            low, high = self.timex.get(vm, (-0.00002, 0.00003))
+            if "node_timex_sync_status" in query:
+                value = 0.0 if vm in self.timex_unsynced else 1.0
+            elif "estimated_error" in query:
+                value = 0.0004
+            else:
+                value = low if "min_over_time" in query else high
+            rows.append({"metric": {"vm": vm}, "value": [at, str(value)]})
+        return rows
+
     def _instant(self, query: str, at: float) -> list[dict]:
+        if "node_timex" in query:
+            return self._timex(query, at)
         if "broker_" in query:
             return self._broker_metrics(query, at)
         if query.startswith("sum("):
