@@ -37,6 +37,8 @@ Decision: for the whole campaign Monitoring is the local time reference and uses
 | `none` | none | `local stratum 8` | Monitoring during a campaign |
 | a source line, such as `server 10.20.0.10 iburst` | that line | `local stratum 10 orphan` | The field hub, `field/prepare-hub.sh` |
 
+Every configuration has `logdir /var/log/chrony` and `log tracking statistics`. chronyd then writes `tracking.log`, one line per clock update, and `statistics.log`. The orchestrator reads `tracking.log` to check each run's window, see `experiments/README.md`. The chrony package's `/etc/logrotate.d/chrony` rotates `/var/log/chrony/*.log` and runs `chronyc cyclelogs`. Running `setup.sh` again with the same options renders the same file; it then prints `unchanged` and does not restart chrony. Pass the same options as before, for example `--upstream none` on Monitoring: the file is rendered from the options, not merged with the old one.
+
 `--initial-step`, only with `none`, steps the clock once from the pool with `chronyd -q` after the new configuration is in place. The pool never enters `chrony.conf`. Use it at setup, when the clock is off by more than a few seconds, not during a campaign. The client configuration does not change.
 5. Access VM: see below.
 6. Each VM: `sudo bash infra/firewall-role.sh <role>`. This removes the temporary SSH rule, so have the VPN working first.

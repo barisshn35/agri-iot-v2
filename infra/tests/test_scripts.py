@@ -240,6 +240,33 @@ def test_chrony_dry_run_enables_chrony_last(mode):
     assert commands[-1] == "systemctl enable --now chrony"
 
 
+@needs_bash
+@pytest.mark.parametrize("mode", sorted(CHRONY_MODES))
+def test_chrony_logs_tracking_and_statistics_in_every_mode(mode):
+    result = run_script(INFRA / "chrony" / "setup.sh", *CHRONY_MODES[mode], "--dry-run")
+    assert result.returncode == 0, result.stderr
+    config = chrony_config(result.stdout)
+    assert "logdir /var/log/chrony" in config
+    assert "log tracking statistics" in config
+    assert config.index("logdir /var/log/chrony") < config.index("log tracking statistics")
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "mode,kept",
+    [
+        ("client", ["server 10.20.0.10 iburst minpoll 4 maxpoll 6 prefer", "makestep 0.1 3", "rtcsync"]),
+        ("server-local", ["local stratum 8", "allow 10.20.0.0/24", "makestep 1.0 3", "rtcsync"]),
+    ],
+)
+def test_chrony_rerun_renders_the_same_config_with_the_same_options(mode, kept):
+    first, second = (chrony_config(run_script(INFRA / "chrony" / "setup.sh", *CHRONY_MODES[mode], "--dry-run").stdout) for _ in range(2))
+    assert first == second
+    assert all(line in first for line in kept)
+    if mode == "server-local":
+        assert not [line for line in first if re.match(r"(pool|server|peer|refclock)\b", line) or "orphan" in line]
+
+
 def test_chrony_setup_only_disables_timesyncd():
     text = (INFRA / "chrony" / "setup.sh").read_text(encoding="utf-8")
     assert "timedatectl" not in text
