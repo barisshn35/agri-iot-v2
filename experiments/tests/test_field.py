@@ -165,7 +165,7 @@ class Bed:
             return Result(0)
         if "switch-placement.sh" in text:
             return Result(0)
-        if "compose.sh" in text:
+        if "compose.sh" in text or "stop-services.sh" in text:
             self.up = False
             return Result(0)
         if "wan-counter.sh" in text:

@@ -65,7 +65,7 @@ def test_placement_passes_follow_the_interface(rig):
     first_switch = next(i for i, text in enumerate(texts) if "switch-placement.sh" in text)
     fleet_up = [i for i, text in enumerate(texts) if "up -d vsensors" in text]
     fleet_stop = [i for i, text in enumerate(texts) if "stop vsensors" in text]
-    stack_stop = [i for i, text in enumerate(texts) if "AGRI_ALL_PROFILES=1" in text]
+    stack_stop = [i for i, text in enumerate(texts) if "stop-services.sh" in text]
     assert profile_at < first_switch < fleet_up[0] < fleet_stop[0] < stack_stop[0]
     assert len(fleet_up) == len(fleet_stop) == 2
     assert texts[profile_at].startswith("sudo -n /opt/agri-router/wan-profile.sh")
@@ -98,7 +98,8 @@ def test_results_deduplicated_across_copies_and_foreign_runs_dropped(rig):
     rig.testbed.tick = tick_with_extras
     status, run_dir, meta = rig.run_single(one_run_matrix())
     rows = read_csv(run_dir / "results.csv")
-    assert status == "ok"
+    assert status == "invalid"
+    assert f"{meta['messages']['foreign_run']} messages of another run arrived during this run (foreign_run)" in meta["error"]
     assert len({row["msg_id"] for row in rows}) == len(rows) > 0
     assert meta["messages"]["results"]["duplicates"] == len(rows)
     assert meta["messages"]["foreign_run"] > 0
@@ -154,11 +155,17 @@ def test_overhead_goes_on_separate_rows(rig):
 
 
 @pytest.mark.parametrize("name", ["fog", "cloud"])
-def test_unreadable_broker_is_incomplete(rig, name):
+def test_unreachable_broker_fails_the_run_at_the_session_purge(rig, name):
     rig.unreachable = {rig.env.brokers[name].host}
     status, _, meta = rig.run_single(one_run_matrix())
-    assert status == "incomplete"
-    assert {"kind": "broker", "detail": f"{name}: never connected"} in meta["gaps"]
+    assert status == "failed"
+    purge = meta["session_purge"]
+    assert purge["status"] == "fail"
+    assert purge["purge"]["brokers"][name]["purged"] == 0
+    assert "broker sessions not empty before the services" in meta["error"] and f"{name}: no clean connection for" in meta["error"]
+    assert "services" not in [phase for _, phase in rig.phases]
+    tried = [entry for entry in rig.connections if entry[1] == rig.env.brokers[name].host]
+    assert len(tried) == 1
 
 
 def test_broker_lost_during_run_is_incomplete(rig):
@@ -345,7 +352,70 @@ def test_clock_offset_and_versions_recorded(rig):
     assert set(meta["clock_offset"]["start"]) == {"cloud", "fog", "edge1", "edge2", "router", "monitoring"}
     assert meta["clock_offset"]["max_abs_offset_ms"] == pytest.approx(0.15)
     assert meta["versions"]["vms"]["fog"]["commit"] == "0123456789012345678901234567890123456789"
-    assert meta["versions"]["images"]["fog"] == ["agri-fog-mosquitto-1 eclipse-mosquitto:2.0"]
+    assert "agri-fog-mosquitto-1 eclipse-mosquitto:2.0" in meta["versions"]["images"]["fog"]
+
+
+def expected_running(rig, arch):
+    running = {}
+    for vm in rig.env.stack_vms():
+        role = rig.env.role_of(vm)
+        services = set(rig.testbed.table[(arch, role)]) | {"cadvisor"}
+        if role in ("fog", "cloud"):
+            services.add("mosquitto-exporter")
+        running[vm] = services
+    return running
+
+
+def run_in_order(rig, first, second):
+    matrix = one_run_matrix(arch=[first, second])
+    by_arch = {condition.arch: condition.run_id for condition in matrix.conditions}
+    report = rig.orchestrator(matrix).run([by_arch[first], by_arch[second]])
+    metas = {arch: json.loads((rig.campaign_dir / run_id / "meta.json").read_text(encoding="utf-8")) for arch, run_id in by_arch.items()}
+    return report, by_arch, metas
+
+
+@pytest.mark.parametrize("first,second", [("cloud", "fog"), ("edge", "cloud")])
+def test_only_the_placement_runs_when_the_measurement_starts(rig, first, second):
+    report, run_ids, metas = run_in_order(rig, first, second)
+    assert report.statuses == {run_ids[first]: "ok", run_ids[second]: "ok"}
+    for arch in (first, second):
+        assert rig.running_at_measure[run_ids[arch]] == expected_running(rig, arch)
+        assert metas[arch]["placement_check"]["status"] == "pass"
+        assert metas[arch]["placement_check"]["unexpected"] == []
+        assert not [warning for warning in metas[arch]["warnings"] if "outside the placement" in warning]
+    stale = {(vm, service) for vm, services in expected_running(rig, first).items() for service in services} - {
+        (vm, service) for vm, services in expected_running(rig, second).items() for service in services
+    }
+    assert stale
+    for vm, service in stale:
+        assert service not in rig.running_at_measure[run_ids[second]][vm]
+
+
+@pytest.mark.parametrize("first,second,leftover", [("cloud", "fog", ("cloud", "decision")), ("edge", "cloud", ("edge1", "gateway"))])
+def test_a_leftover_container_stops_the_run_before_the_measurement(rig, first, second, leftover):
+    rig.testbed.leftover = {leftover}
+    report, run_ids, metas = run_in_order(rig, first, second)
+    second_id = run_ids[second]
+    assert report.statuses[second_id] == "failed"
+    meta = metas[second]
+    vm, service = leftover
+    assert meta["placement_check"]["status"] == "fail"
+    assert meta["placement_check"]["unexpected"] == [f"{vm}/{service}"]
+    assert service in meta["placement_check"]["running"][vm]
+    assert f"containers outside the placement: {vm}/{service}" in meta["error"]
+    phases = [phase for run_id, phase in rig.phases if run_id == second_id]
+    assert phases[-1] == "services"
+    assert second_id not in rig.running_at_measure
+    assert meta["window"] is None
+
+
+def test_unreadable_container_list_stops_the_run(rig):
+    rig.testbed.fail_on["docker ps --filter"] = Result(1, "", "Cannot connect to the Docker daemon")
+    status, _, meta = rig.run_single(one_run_matrix())
+    assert status == "failed"
+    assert meta["placement_check"]["status"] == "fail"
+    assert "docker ps failed with exit 1" in meta["error"]
+    assert not [phase for _, phase in rig.phases if phase in ("fleet", "measure")]
 
 
 def test_clock_check_is_relative_to_monitoring_not_utc(rig):
@@ -380,6 +450,73 @@ def test_clock_warns_when_monitoring_follows_an_internet_source(rig):
     _, _, meta = rig.run_single(one_run_matrix())
     assert "clock: monitoring at start follows 185.125.190.56, not its local clock" in meta["warnings"]
     assert meta["clock_offset"]["max_abs_offset_ms"] == pytest.approx(0.15)
+
+
+INFRA_WORDS = ("mosquitto", "mosquitto-exporter", "cadvisor")
+
+
+def test_teardown_stops_only_placement_services_and_keeps_the_infrastructure(rig):
+    status, _, meta = rig.run_single(one_run_matrix(arch=["fog"]))
+    assert status == "ok"
+    for vm in rig.env.stack_vms():
+        assert rig.testbed.running[vm] == rig.testbed.infra_of(vm), vm
+    assert rig.testbed.infra_stopped_by == []
+    assert meta["infra_check"]["status"] == "pass"
+    stops = [text for text in rig.testbed.texts() if "stop-services.sh" in text]
+    assert len(stops) == len(rig.env.stack_vms())
+
+
+def test_three_runs_in_a_row_never_stop_the_infrastructure(rig):
+    matrix = one_run_matrix(arch=["cloud", "fog", "edge"])
+    by_arch = {condition.arch: condition.run_id for condition in matrix.conditions}
+    order = [by_arch["cloud"], by_arch["fog"], by_arch["edge"]]
+    report = rig.orchestrator(matrix).run(order)
+    assert report.statuses == {run_id: "ok" for run_id in order}
+    assert rig.testbed.infra_stopped_by == []
+    for run_id, arch in zip(order, ("cloud", "fog", "edge")):
+        running = rig.running_at_measure[run_id]
+        for vm in rig.env.stack_vms():
+            assert rig.testbed.infra_of(vm) <= running[vm], (arch, vm)
+    for vm in rig.env.stack_vms():
+        assert rig.testbed.running[vm] == rig.testbed.infra_of(vm)
+
+
+def test_no_command_names_the_infrastructure_or_takes_a_stack_down(rig):
+    matrix = one_run_matrix(arch=["cloud", "fog", "edge"])
+    rig.orchestrator(matrix).run([condition.run_id for condition in matrix.plan()])
+    for command in rig.testbed.log:
+        if command.vm not in rig.env.stack_vms() or command.argv[0] == "docker":
+            continue
+        text = command.shell()
+        assert "AGRI_ALL_PROFILES" not in text, text
+        assert " down" not in text, text
+        assert not [word for word in command.argv if word in INFRA_WORDS], text
+    ups = [command for command in rig.testbed.log if "switch-placement.sh" in command.argv and "--reset-state" not in command.argv]
+    assert ups and all("--no-infra" in command.argv for command in ups)
+
+
+@pytest.mark.parametrize("vm,service,health", [("fog", "mosquitto", None), ("cloud", "mosquitto-exporter", None), ("edge2", "cadvisor", None), ("cloud", "mosquitto", "unhealthy"), ("fog", "cadvisor", "health: starting")])
+def test_infrastructure_down_or_unhealthy_fails_the_run_before_the_services(rig, vm, service, health):
+    if health is None:
+        rig.testbed.running[vm].discard(service)
+    else:
+        rig.testbed.infra_health[(vm, service)] = health
+    status, _, meta = rig.run_single(one_run_matrix())
+    assert status == "failed"
+    assert meta["infra_check"]["status"] == "fail"
+    assert f"{vm}/{service}" in meta["error"]
+    assert "infrastructure not running before the services" in meta["error"]
+    phases = [phase for _, phase in rig.phases]
+    assert phases[-1] == "reset" and "services" not in phases
+    assert not [command for command in rig.testbed.log if "switch-placement.sh" in command.argv and "--reset-state" not in command.argv]
+
+
+def test_unreadable_infrastructure_list_fails_the_run(rig):
+    rig.testbed.fail_on["docker ps -a"] = Result(1, "", "Cannot connect to the Docker daemon")
+    status, _, meta = rig.run_single(one_run_matrix())
+    assert status == "failed"
+    assert meta["infra_check"]["status"] == "fail"
+    assert "docker ps failed with exit 1" in meta["error"]
 
 
 def test_unreadable_clock_is_incomplete(rig):
@@ -473,7 +610,7 @@ def test_interrupt_during_outage_terms_it_and_resets_everything(rig):
     assert pkill < clear
     tail = texts[clear:]
     assert sum("stop vsensors" in text for text in tail) == 2
-    assert sum("AGRI_ALL_PROFILES=1" in text for text in tail) == 4
+    assert sum("stop-services.sh" in text for text in tail) == 4
     assert read_csv(rig.campaign_dir / "index.csv")[0]["status"] == "interrupted"
 
 
@@ -484,7 +621,7 @@ def test_interrupt_in_warmup_resets_profile_and_services(rig):
         rig.orchestrator(matrix).run_one(matrix.conditions[0], 1)
     texts = rig.testbed.texts()
     assert any("wan-profile.sh clear" in text for text in texts)
-    assert any("AGRI_ALL_PROFILES=1" in text for text in texts)
+    assert any("stop-services.sh" in text for text in texts)
 
 
 def test_clear_is_retried_while_an_outage_is_active(rig):

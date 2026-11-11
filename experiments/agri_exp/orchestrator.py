@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from . import __version__, collect, prom
+from . import __version__, collect, prom, sessions
 from .capture import Capture, topics_for
 from .envconfig import MONITORING, Env
 from .live import LiveMonitor, StatePublisher
@@ -45,6 +45,9 @@ META_FORMAT = 1
 PANEL_CHECK_ATTEMPTS = 5
 PANEL_CHECK_WAIT_S = 2.0
 RAW_BROKERS = ("fog", "cloud")
+INFRA_SERVICES = frozenset({"mosquitto", "mosquitto-exporter", "cadvisor"})
+INFRA_HEALTHCHECKED = frozenset({"mosquitto", "cadvisor"})
+INFRA_BY_ROLE = {"edge": ("cadvisor",), "fog": ("mosquitto", "mosquitto-exporter", "cadvisor"), "cloud": ("mosquitto", "mosquitto-exporter", "cadvisor")}
 PhaseListener = Callable[[str, str, float], None]
 
 
@@ -104,6 +107,7 @@ class Orchestrator:
         publisher: StatePublisher | None = None,
         panel_get: Callable[[str], str] = prom.quick_http_get,
         live_interval_s: float = 5.0,
+        purge: sessions.SessionPurge | None = None,
     ):
         self.env = env
         self.matrix = matrix
@@ -134,6 +138,7 @@ class Orchestrator:
         self._active_profile: str | None = None
         self._wan_state: str | None = None
         self._run_started = 0.0
+        self.purge = purge or sessions.SessionPurge(env, client_factory=getattr(capture, "client_factory", sessions.MqttClient))
 
     def run(self, run_ids: list[str]) -> CampaignReport:
         self.publish_idle()
@@ -303,6 +308,9 @@ class Orchestrator:
             "panel_check": None,
             "profile_check": {"status": "skipped", "detail": "the run ended before the check"},
             "expected_containers": [],
+            "infra_check": {"status": "skipped", "containers": {}, "problems": []},
+            "placement_check": {"status": "skipped", "running": {}, "unexpected": [], "problems": []},
+            "session_purge": {"status": "skipped", "purge": None, "queues": None, "problems": []},
             "missing_containers": [],
             "unexpected_containers": [],
             "gaps": [],
@@ -356,10 +364,25 @@ class Orchestrator:
         for vm in self.env.edges:
             if self.executor.run(self.commands.labels_present(vm)).rc == 0:
                 meta["warnings"].append(f"labels: old labels.csv still present on {vm} after the reset")
+        meta["infra_check"] = self._check_infra()
+        if meta["infra_check"]["status"] == "fail":
+            raise RunFailed("infrastructure not running before the services: " + "; ".join(meta["infra_check"]["problems"]))
+        meta["session_purge"] = self._purge_sessions(meta)
+        if meta["session_purge"]["status"] == "fail":
+            raise RunFailed("broker sessions not empty before the services: " + "; ".join(meta["session_purge"]["problems"]))
 
         self._phase(condition, meta, "services")
         self._start_services(condition, per_edge)
-        meta["versions"]["images"] = {vm: self.executor.run(self.commands.images(vm)).stdout.splitlines() for vm in self.env.stack_vms()}
+        containers = {vm: self.executor.run(self.commands.images(vm)) for vm in self.env.stack_vms()}
+        meta["versions"]["images"] = {vm: result.stdout.splitlines() for vm, result in containers.items()}
+        meta["placement_check"] = self._check_placement(expected, containers)
+        if meta["placement_check"]["status"] == "fail":
+            check = meta["placement_check"]
+            details = []
+            if check["unexpected"]:
+                details.append("containers outside the placement: " + ", ".join(check["unexpected"]))
+            details.extend(check["problems"])
+            raise RunFailed("placement check before the measurement failed, " + "; ".join(details))
 
         self._phase(condition, meta, "capture")
         self._start_monitor(condition, expected)
@@ -441,6 +464,72 @@ class Orchestrator:
                     return record
             if attempt < PANEL_CHECK_ATTEMPTS:
                 self.clock.sleep(PANEL_CHECK_WAIT_S)
+        return record
+
+    def _check_infra(self) -> dict[str, Any]:
+        record: dict[str, Any] = {"status": "skipped", "containers": {}, "problems": []}
+        answers = {vm: self.executor.run(self.commands.infra_status(vm)) for vm in self.env.stack_vms()}
+        if self.dry:
+            return record
+        for vm, result in answers.items():
+            if result.rc != 0:
+                record["problems"].append(f"{vm}: docker ps failed with exit {result.rc}")
+                continue
+            states = {}
+            for line in result.stdout.splitlines():
+                fields = line.split("\t")
+                if len(fields) != 3:
+                    continue
+                service = prom.split_container(fields[0])
+                if service in INFRA_SERVICES:
+                    states[service] = {"state": fields[1], "status": fields[2]}
+            record["containers"][vm] = states
+            for service in INFRA_BY_ROLE[self.env.role_of(vm)]:
+                found = states.get(service)
+                if found is None:
+                    record["problems"].append(f"{vm}/{service} missing")
+                elif found["state"] != "running":
+                    record["problems"].append(f"{vm}/{service} {found['state']}: {found['status']}")
+                elif "(unhealthy)" in found["status"] or (service in INFRA_HEALTHCHECKED and "(healthy)" not in found["status"]):
+                    record["problems"].append(f"{vm}/{service} not healthy: {found['status']}")
+        record["status"] = "fail" if record["problems"] else "pass"
+        return record
+
+    def _purge_sessions(self, meta: dict[str, Any]) -> dict[str, Any]:
+        record: dict[str, Any] = {"status": "skipped", "purge": None, "queues": None, "problems": []}
+        if self.dry:
+            for line in sessions.plan_lines(self.env):
+                self.out(line)
+            return record
+        record["purge"] = self.purge.purge()
+        record["problems"].extend(record["purge"]["problems"])
+        if not record["problems"]:
+            record["queues"] = sessions.check_queues(self.prometheus, self.clock.now(), self.clock.now, self.clock.sleep)
+            record["problems"].extend(record["queues"]["problems"])
+            meta["warnings"].extend(f"broker sessions: {warning}" for warning in record["queues"]["warnings"])
+        if record["problems"]:
+            record["status"] = "fail"
+        elif record["queues"]["unverified"]:
+            record["status"] = "unverified"
+            self._gap(meta, "session_queue_unverified", "; ".join(record["queues"]["unverified"]))
+        else:
+            record["status"] = "pass"
+        return record
+
+    def _check_placement(self, expected: list[tuple[str, str]], containers: dict[str, Result]) -> dict[str, Any]:
+        record: dict[str, Any] = {"status": "skipped", "running": {}, "unexpected": [], "problems": []}
+        if self.dry:
+            return record
+        wanted = set(expected)
+        for vm, result in containers.items():
+            if result.rc != 0:
+                record["problems"].append(f"{vm}: docker ps failed with exit {result.rc}")
+                continue
+            services = sorted(prom.split_container(line.split()[0]) or line.split()[0] for line in result.stdout.splitlines() if line.strip())
+            record["running"][vm] = services
+            record["unexpected"].extend(f"{vm}/{service}" for service in services if service not in INFRA_SERVICES and (vm, service) not in wanted)
+        record["unexpected"].sort()
+        record["status"] = "fail" if record["unexpected"] or record["problems"] else "pass"
         return record
 
     def _start_services(self, condition: Condition, per_edge: list[int]) -> None:
@@ -705,6 +794,9 @@ class Orchestrator:
             reasons.append(f"panel holds a broker connection during the run: {panel['brokers']}")
         elif panel["status"] == "unreachable":
             reasons.append(f"panel state unreachable, non-interference cannot be shown: {panel['detail']}")
+        foreign = (meta.get("messages") or {}).get("foreign_run", 0)
+        if foreign:
+            reasons.append(f"{foreign} messages of another run arrived during this run (foreign_run)")
         check = meta["store_forward_check"]
         expected_off = not meta["condition"]["store_forward"]
         if check["mismatch"] or (expected_off and not check["verified"]):

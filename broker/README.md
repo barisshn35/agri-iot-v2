@@ -116,7 +116,7 @@ Other settings that the services depend on:
 | `max_inflight_messages 100` | | Above rate x RTT on the local links |
 | `set_tcp_nodelay true` | | Latency is measured |
 
-`infra/compose/switch-placement.sh --reset-state` removes the persisted sessions between runs.
+The broker is infrastructure: `infra/compose/switch-placement.sh --reset-state` and the orchestrator's teardown never stop, remove or restart it, and `mosquitto-data` is kept. Persisted sessions would therefore carry over between runs. To prevent that, the orchestrator's `reset` phase connects once with `clean_session=true` (MQTT 3.1.1) for every client id the experiment uses, on Fog and Cloud, which makes Mosquitto discard each stored session and its queue. It then checks through `mosquitto-exporter` that no message is stored besides the retained ones. A message of another run that still arrives is `foreign_run` and makes the run `invalid`. Details in `experiments/README.md`, "Broker sessions". No manual `down` is needed before a campaign.
 
 ## Setup
 

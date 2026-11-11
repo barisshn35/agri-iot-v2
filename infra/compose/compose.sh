@@ -48,7 +48,7 @@ fi
 
 PROFILES=""
 if [ "${AGRI_ALL_PROFILES:-0}" = "1" ]; then
-  PROFILES="*"
+  PROFILES="$(sed -n -E 's/^[[:space:]]+profiles:[[:space:]]*\[([^]]*)\].*/\1/p' "$DIRECTORY/docker-compose.yml" | tr ',' '\n' | tr -d " \"'" | sed '/^$/d' | sort -u | paste -sd, -)"
 else
   if [ -f "$DIRECTORY/placement.env" ]; then
     PROFILES="$(sed -n 's/^AGRI_COMPOSE_PROFILES=//p' "$DIRECTORY/placement.env" | tail -n 1)"
