@@ -281,7 +281,8 @@ def test_chrony_opens_the_log_folder_in_every_mode_before_enabling(mode):
 def open_log_dir(directory):
     text = (INFRA / "chrony" / "setup.sh").read_text(encoding="utf-8")
     function = re.search(r"^open_log_dir\(\) \{\n.*?^\}\n", text, re.S | re.M).group(0)
-    return subprocess.run([BASH, "-c", function + 'open_log_dir "$1"', "bash", posix(directory)], capture_output=True, text=True)
+    script = "set -euo pipefail\nid() { return 1; }\n" + function + 'open_log_dir "$1"'
+    return subprocess.run([BASH, "-c", script, "bash", posix(directory)], capture_output=True, text=True)
 
 
 @needs_bash
