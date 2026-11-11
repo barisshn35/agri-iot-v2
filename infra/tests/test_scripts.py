@@ -156,9 +156,69 @@ def test_chrony_server_config(tmp_path):
     assert "allow 10.20.0.0/24" in result.stdout and "local stratum 10" in result.stdout
 
 
+def chrony_config(stdout):
+    return [line.removeprefix("  | ") for line in stdout.splitlines() if line.startswith("  | ")]
+
+
+@needs_bash
+@pytest.mark.parametrize("extra", [[], ["--upstream", "pool"]])
+def test_chrony_server_pool_mode_is_the_default(extra):
+    result = run_script(INFRA / "chrony" / "setup.sh", "server", "--allow", "10.20.0.0/24", *extra, "--dry-run")
+    assert result.returncode == 0, result.stderr
+    config = chrony_config(result.stdout)
+    assert config[0] == "pool ntp.ubuntu.com iburst maxsources 4"
+    assert "allow 10.20.0.0/24" in config and "local stratum 10 orphan" in config
+    assert "chronyd -q" not in result.stdout
+
+
+@needs_bash
+def test_chrony_server_none_mode_is_its_own_reference():
+    result = run_script(INFRA / "chrony" / "setup.sh", "server", "--allow", "10.20.0.0/24", "--upstream", "none", "--dry-run")
+    assert result.returncode == 0, result.stderr
+    config = chrony_config(result.stdout)
+    assert not [line for line in config if re.match(r"(pool|server|peer|refclock)\b", line)]
+    assert "local stratum 8" in config
+    assert not [line for line in config if "orphan" in line]
+    assert "allow 10.20.0.0/24" in config
+    assert "makestep 1.0 3" in config and "driftfile /var/lib/chrony/chrony.drift" in config
+    assert "chronyd -q" not in result.stdout
+    assert "@" not in "\n".join(config)
+
+
+@needs_bash
+def test_chrony_server_none_mode_keeps_several_networks():
+    result = run_script(INFRA / "chrony" / "setup.sh", "server", "--allow", "10.20.0.0/24", "--allow", "10.30.0.2/32", "--upstream", "none", "--dry-run")
+    assert result.returncode == 0, result.stderr
+    config = chrony_config(result.stdout)
+    assert "allow 10.20.0.0/24" in config and "allow 10.30.0.2/32" in config
+
+
+@needs_bash
+def test_chrony_initial_step_is_a_one_time_command_not_a_source():
+    result = run_script(INFRA / "chrony" / "setup.sh", "server", "--allow", "10.20.0.0/24", "--upstream", "none", "--initial-step", "--dry-run")
+    assert result.returncode == 0, result.stderr
+    assert not [line for line in chrony_config(result.stdout) if "pool" in line]
+    commands = [line.removeprefix("[dry-run] ") for line in result.stdout.splitlines() if line.startswith("[dry-run] ")]
+    step = [index for index, command in enumerate(commands) if command.startswith("chronyd -q")]
+    assert len(step) == 1
+    assert "pool ntp.ubuntu.com iburst maxsources 4" in commands[step[0]]
+    assert "port 0" in commands[step[0]] and "pidfile /run/chrony/initial-step.pid" in commands[step[0]]
+    assert commands.index("systemctl restart chrony") < step[0] < commands.index("systemctl enable --now chrony")
+
+
+@needs_bash
+@pytest.mark.parametrize("extra", [[], ["--upstream", "pool"], ["--upstream", "server 10.20.0.10 iburst"]])
+def test_chrony_initial_step_needs_none_mode(extra):
+    result = run_script(INFRA / "chrony" / "setup.sh", "server", "--allow", "10.20.0.0/24", *extra, "--initial-step", "--dry-run")
+    assert result.returncode == 2
+    assert "--initial-step needs --upstream none" in result.stderr
+
+
 CHRONY_MODES = {
     "client": ["client", "--server", "10.20.0.10"],
     "server": ["server", "--allow", "10.20.0.0/24"],
+    "server-local": ["server", "--allow", "10.20.0.0/24", "--upstream", "none"],
+    "server-local-step": ["server", "--allow", "10.20.0.0/24", "--upstream", "none", "--initial-step"],
 }
 STOPS_CHRONY = re.compile(r"timedatectl\s+set-ntp|systemctl\s+(?:\S+\s+)*(?:stop|disable|mask|kill)\s+(?:\S+\s+)*chrony")
 

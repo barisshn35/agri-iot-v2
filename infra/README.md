@@ -23,7 +23,21 @@ All scripts run with `bash <script>`, take `--dry-run` and return 2 on bad argum
 1. Template VM: `sudo bash infra/template/prepare.sh --ntp-server 10.20.0.10 --mgmt-cidr 10.20.0.0/24 --ssh-pubkey-file <key>`, then again with `--seal`, then add it to the catalog.
 2. Clone the VMs. Check `ip -br a`: interface names are not fixed, adjust `interfaces` in `inventory.yml`, per role or per VM. In the vCD environment NIC0 is `ens160` (mgmt), NIC1 `ens192`, NIC2 `ens224`; the table per role is in `docs/testbed.md`.
 3. On each VM, from the console: `bash infra/netplan/render.sh <vm>`, `sudo bash infra/netplan/install.sh infra/out/netplan/<vm>.yaml`. Set the host name. Edge VMs use `sudo bash infra/edge-new.sh <k> --apply` instead.
-4. Monitoring: `sudo bash infra/chrony/setup.sh server --allow 10.20.0.0/24` and `sudo bash infra/textfile-writer.sh --user <ssh.user>`. Check on Monitoring and on each cloned VM, also after a reboot: `systemctl is-enabled chrony` prints `enabled`, `systemctl is-active chrony` prints `active`, and on the clients `chronyc sources` lists Monitoring (10.20.0.10) with `^*`.
+4. Monitoring: `sudo bash infra/chrony/setup.sh server --allow 10.20.0.0/24 --upstream none` and `sudo bash infra/textfile-writer.sh --user <ssh.user>`. Check on Monitoring and on each cloned VM, also after a reboot: `systemctl is-enabled chrony` prints `enabled`, `systemctl is-active chrony` prints `active`, on Monitoring `chronyc tracking` shows `Reference ID : 7F7F0101 ()` and `Stratum : 8`, and on the clients `chronyc sources` lists Monitoring (10.20.0.10) with `^*` and stratum 8.
+
+## Time reference
+
+Decision: for the whole campaign Monitoring is the local time reference and uses no internet NTP. Absolute UTC accuracy is not used in any measurement; latency compares stamps from different VMs, so only their agreement with Monitoring counts. Reasons and figures are in `docs/testbed.md`, "Time reference".
+
+`chrony/setup.sh server --upstream` takes three forms:
+
+| Value | Source line | Local line | Use |
+|---|---|---|---|
+| `pool` (default) | `pool ntp.ubuntu.com iburst maxsources 4` | `local stratum 10 orphan` | Outside a campaign |
+| `none` | none | `local stratum 8` | Monitoring during a campaign |
+| a source line, such as `server 10.20.0.10 iburst` | that line | `local stratum 10 orphan` | The field hub, `field/prepare-hub.sh` |
+
+`--initial-step`, only with `none`, steps the clock once from the pool with `chronyd -q` after the new configuration is in place. The pool never enters `chrony.conf`. Use it at setup, when the clock is off by more than a few seconds, not during a campaign. The client configuration does not change.
 5. Access VM: see below.
 6. Each VM: `sudo bash infra/firewall-role.sh <role>`. This removes the temporary SSH rule, so have the VPN working first.
 7. Router: `router/setup-router.sh`.
