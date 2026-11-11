@@ -12,7 +12,7 @@ All scripts run with `bash <script>`, take `--dry-run` and return 2 on bad argum
 | `netplan/render.sh`, `netplan/install.sh`, `netplan/templates/` | Persistent netplan files per role |
 | `firewall-role.sh <role>` | Role rules after cloning |
 | `chrony/setup.sh`, `chrony/skew.sh` | chrony server or client, offset check, target below 1 ms |
-| `verify.sh` | PASS or FAIL table of one VM against the inventory, CSV |
+| `verify.sh` | PASS or FAIL table of one VM against the inventory, CSV in `~/verify/` |
 | `edge-new.sh <k>` | Files of Edge VM `edge<k>` |
 | `quota.sh` | Org VDC quota for N Edge VMs |
 | `prometheus/gen-targets.sh` | Writes `prometheus/targets/<job>.json` |
@@ -37,7 +37,7 @@ Decision: for the whole campaign Monitoring is the local time reference and uses
 | `none` | none | `local stratum 8` | Monitoring during a campaign |
 | a source line, such as `server 10.20.0.10 iburst` | that line | `local stratum 10 orphan` | The field hub, `field/prepare-hub.sh` |
 
-Every configuration has `logdir /var/log/chrony` and `log tracking statistics`. chronyd then writes `tracking.log`, one line per clock update, and `statistics.log`. The orchestrator reads `tracking.log` to check each run's window, see `experiments/README.md`. The chrony package's `/etc/logrotate.d/chrony` rotates `/var/log/chrony/*.log` and runs `chronyc cyclelogs`. Running `setup.sh` again with the same options renders the same file; it then prints `unchanged` and does not restart chrony. Pass the same options as before, for example `--upstream none` on Monitoring: the file is rendered from the options, not merged with the old one.
+Every configuration has `logdir /var/log/chrony` and `log tracking statistics`. chronyd then writes `tracking.log`, one line per clock update, and `statistics.log`. The orchestrator reads `tracking.log` to check each run's window, see `experiments/README.md`. The chrony package's `/etc/logrotate.d/chrony` rotates `/var/log/chrony/*.log` and runs `chronyc cyclelogs`. On Ubuntu the package creates `/var/log/chrony` as `_chrony:_chrony` mode 0750, so the orchestrator user, which reads `tracking.log` over SSH without sudo, cannot open it. `setup.sh` (client and server) sets the folder to 0755 when it is not already, and creates it when it is missing; the log files themselves are 0644. `verify.sh` on Edge, Fog, Cloud and the router checks that others have `r-x` on the folder and `r` on `tracking.log` (`chrony-log-readable`). Run `setup.sh` again if a package upgrade resets the folder. Running `setup.sh` again with the same options renders the same file; it then prints `unchanged` and does not restart chrony. Pass the same options as before, for example `--upstream none` on Monitoring: the file is rendered from the options, not merged with the old one.
 
 `--initial-step`, only with `none`, steps the clock once from the pool with `chronyd -q` after the new configuration is in place. The pool never enters `chrony.conf`. Use it at setup, when the clock is off by more than a few seconds, not during a campaign. The client configuration does not change.
 5. Access VM: see below.

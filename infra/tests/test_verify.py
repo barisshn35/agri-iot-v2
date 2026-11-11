@@ -1,5 +1,6 @@
 import csv
 import json
+from pathlib import Path
 
 import pytest
 
@@ -39,6 +40,8 @@ class FakeHost:
             return 0, json.dumps({"end": {"sum_received": {"bits_per_second": 940e6}}})
         if command[0] == "sysctl":
             return 0, "1\n"
+        if command[:3] == ["stat", "-c", "%a"]:
+            return 0, "755\n644\n"
         if command[0] == "stat":
             return 0, "10001\n"
         if command[:2] == ["docker", "info"]:
@@ -183,3 +186,59 @@ def test_csv_output(tmp_path, capsys):
     assert verify.main(["--host", "fog", "--csv", str(path)], runner=host.run, fetcher=host.fetch) == 0
     rows = list(csv.DictReader(path.open(encoding="utf-8")))
     assert rows and {"ts", "host", "check", "status"} <= set(rows[0])
+
+
+TRACKING_STAT = "stat -c %a /var/log/chrony /var/log/chrony/tracking.log"
+
+
+def router_host(**overrides):
+    return FakeHost("router", {"ens192": "10.10.2.254", "ens224": "10.10.3.254", "ens160": "10.20.0.13"}, [MGMT_DEFAULT], overrides)
+
+
+@pytest.mark.parametrize("make", [edge_host, fog_host, cloud_host, router_host])
+def test_orchestrator_can_read_the_tracking_log(make, capsys):
+    host = make()
+    assert run_host(host, "--no-iperf") == 0
+    assert ["stat", "-c", "%a", verify.CHRONY_LOG_DIR, verify.TRACKING_LOG] in host.calls
+    assert "chrony-log-readable" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (1, "750\nstat: cannot statx '/var/log/chrony/tracking.log': Permission denied\n"),
+        (0, "750\n644\n"),
+        (0, "755\n640\n"),
+        (1, "755\nstat: cannot statx '/var/log/chrony/tracking.log': No such file or directory\n"),
+    ],
+)
+def test_unreadable_tracking_log_fails(answer, capsys):
+    assert run_host(edge_host(**{TRACKING_STAT: answer}), "--no-iperf") == 1
+    line = [row for row in capsys.readouterr().out.splitlines() if row.startswith("chrony-log-readable")]
+    assert line and "FAIL" in line[0]
+
+
+@pytest.mark.parametrize("hostname,addresses,routes", [
+    ("monitoring", {"ens160": "10.20.0.10"}, [MGMT_DEFAULT, {"dst": "10.30.0.0/24", "gateway": "10.20.0.5", "dev": "ens160"}]),
+    ("access", {"ens160": "10.20.0.5"}, [MGMT_DEFAULT]),
+])
+def test_tracking_log_is_not_checked_where_the_orchestrator_does_not_read_it(hostname, addresses, routes, capsys):
+    host = FakeHost(hostname, addresses, routes)
+    run_host(host, "--no-iperf")
+    assert ["stat", "-c", "%a", verify.CHRONY_LOG_DIR, verify.TRACKING_LOG] not in host.calls
+
+
+def test_default_csv_goes_to_the_verify_folder_in_home(tmp_path, monkeypatch, capsys):
+    home, work = tmp_path / "home", tmp_path / "repo"
+    home.mkdir()
+    work.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.chdir(work)
+    host = fog_host()
+    assert verify.main(["--host", "fog", "--no-iperf"], runner=host.run, fetcher=host.fetch) == 0
+    assert list(work.iterdir()) == []
+    written = list((home / "verify").glob("verify-fog-*.csv"))
+    assert len(written) == 1
+    printed = [line.removeprefix("csv: ") for line in capsys.readouterr().out.splitlines() if line.startswith("csv: ")]
+    assert [Path(path) for path in printed] == written

@@ -32,3 +32,4 @@ __pycache__/
 venv/
 .pio/
 monitor/app/static/
+verify-*.csv

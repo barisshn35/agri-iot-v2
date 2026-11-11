@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import re
 import socket
 import subprocess
@@ -20,6 +21,10 @@ PASS, FAIL, SKIP, DRY = "PASS", "FAIL", "SKIP", "DRY"
 LABELS_DIR = "/var/lib/agri-iot/vsensors"
 TEXTFILE_DIR = "/var/lib/node_exporter/textfile_collector"
 DOCKER_ROLES = ("edge", "fog", "cloud")
+CHRONY_LOG_DIR = "/var/log/chrony"
+TRACKING_LOG = f"{CHRONY_LOG_DIR}/tracking.log"
+TRACKING_READ_ROLES = ("edge", "fog", "cloud", "router")
+CSV_DIR = "~/verify"
 
 Runner = Callable[[list[str], float], tuple[int, str]]
 Fetcher = Callable[[str, float], tuple[int, str]]
@@ -207,6 +212,16 @@ def eval_textfile_dir(rc, out):
                   "root:<writer group> 2775 so the orchestrator can write agri_orchestrator.prom; run textfile-writer.sh")
 
 
+def eval_tracking_log(rc, out):
+    modes = out.strip().splitlines()
+    detail = f"the orchestrator user reads it over SSH: others need r-x on {CHRONY_LOG_DIR} and r on the file; run chrony/setup.sh"
+    if rc != 0 or len(modes) != 2 or not all(re.fullmatch(r"[0-7]{3,4}", mode) for mode in modes):
+        return Result("chrony-log-readable", TRACKING_LOG, FAIL, " ".join(modes)[:60] or "missing", detail)
+    folder, log = (int(mode, 8) for mode in modes)
+    ok = folder & 0o5 == 0o5 and log & 0o4 == 0o4
+    return Result("chrony-log-readable", TRACKING_LOG, _ok(ok), " ".join(modes), detail)
+
+
 def eval_iperf(label: str, ip: str, min_mbps: float):
     def ev(rc, out):
         try:
@@ -255,6 +270,8 @@ def build_checks(inv: Inventory, h: Host, opt) -> list[Check]:
         checks.append(Check("docker-driver", "docker info", ["docker", "info", "--format", "{{.Driver}}"], eval_docker_driver))
     if h.role == "monitoring":
         checks.append(Check("textfile-dir", TEXTFILE_DIR, ["stat", "-c", "%U:%G %a", TEXTFILE_DIR], eval_textfile_dir))
+    if h.role in TRACKING_READ_ROLES:
+        checks.append(Check("chrony-log-readable", TRACKING_LOG, ["stat", "-c", "%a", CHRONY_LOG_DIR, TRACKING_LOG], eval_tracking_log))
     if h.role == "edge":
         checks.append(Check("labels-dir", LABELS_DIR, ["stat", "-c", "%u", LABELS_DIR], eval_labels_dir))
     if h.role == "edge" and fog:
@@ -353,7 +370,7 @@ def main(argv: list[str] | None = None, runner: Runner = run_cmd, fetcher: Fetch
     p.add_argument("--inventory")
     p.add_argument("--edges", type=int)
     p.add_argument("--dry-run", action="store_true", help="list the checks, run nothing")
-    p.add_argument("--csv", help="CSV path (default verify-<host>-<UTC time>.csv)")
+    p.add_argument("--csv", help="CSV path (default ~/verify/verify-<host>-<UTC time>.csv)")
     p.add_argument("--no-csv", action="store_true")
     p.add_argument("--no-iperf", action="store_true")
     p.add_argument("--iperf-time", type=int, default=5)
@@ -373,7 +390,11 @@ def main(argv: list[str] | None = None, runner: Runner = run_cmd, fetcher: Fetch
     results = execute(build_checks(inv, h, a), a.dry_run, runner, fetcher)
     print(format_table(h.name, results))
     if not a.no_csv and not a.dry_run:
-        path = a.csv or f"verify-{h.name}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(ts))}.csv"
+        path = a.csv
+        if not path:
+            folder = os.path.expanduser(CSV_DIR)
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, f"verify-{h.name}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(ts))}.csv")
         write_csv(path, h.name, results, ts)
         print(f"csv: {path}")
     return 1 if any(r.status == FAIL for r in results) else 0
