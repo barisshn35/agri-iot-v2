@@ -37,8 +37,9 @@ class RecordingDecision(DecisionService):
 class Testbed:
     __test__ = False
 
-    def __init__(self, placement, tmp_path, edges=("edge1", "edge2"), devices=3, store_and_forward=True, anomaly=False, **extra):
+    def __init__(self, placement, tmp_path, edges=("edge1", "edge2"), devices=3, store_and_forward=True, anomaly=False, sync=False, **extra):
         self.placement = placement
+        self.sync = sync
         self.tmp_path = tmp_path
         self.edges = edges
         self.devices = devices
@@ -57,6 +58,8 @@ class Testbed:
             for edge in edges:
                 self.add_gateway(edge)
                 self.add_decision(edge)
+            if sync:
+                self.add_gateway(None)
         else:
             self.add_gateway(None)
             self.add_decision(None)
@@ -80,6 +83,11 @@ class Testbed:
             env["EDGE_ID"] = edge
         if self.placement == "cloud":
             env["UPSTREAM_MQTT_HOST"] = CLOUD_HOST
+        if self.sync:
+            env["UPSTREAM_SYNC"] = "on"
+            env["SYNC_SF_DB_PATH"] = str(self.tmp_path / f"sync-{name}.db")
+            if not edge:
+                env.update(SYNC_FORWARD="on", UPSTREAM_MQTT_HOST=CLOUD_HOST)
         env.update(self.extra.get("gateway", {}))
         return env
 
@@ -87,7 +95,8 @@ class Testbed:
         config = load_gateway(self.gateway_env(edge))
         device = self._client(config.mqtt)
         target = self._client(config.upstream) if config.upstream else device
-        gateway = Gateway(config, device, target, clock=self.clock)
+        sync_upstream = self._client(config.sync_upstream) if config.sync_upstream else None
+        gateway = Gateway(config, device, target, clock=self.clock, sync_upstream=sync_upstream)
         gateway.start(run_loop=False)
         self.gateways.append(gateway)
         return gateway
@@ -108,6 +117,8 @@ class Testbed:
         }
         if edge:
             env["EDGE_ID"] = edge
+        if self.sync:
+            env.update(UPSTREAM_SYNC="on", SYNC_SUMMARY_S="10")
         env.update(self.extra.get("decision", {}))
         config = load_decision(env)
         detector = AnomalyDetector() if self.anomaly else None
@@ -149,7 +160,7 @@ class Testbed:
 
     def tick_services(self):
         for gateway in self.gateways:
-            gateway.publisher.tick()
+            gateway.tick()
         for decision in self.decisions:
             decision.tick()
             decision.publisher.tick()
@@ -175,11 +186,18 @@ class Testbed:
             fleet.labels.close()
         for gateway in self.gateways:
             gateway.publisher.close()
+            if gateway.sync is not None:
+                gateway.sync.publisher.close()
         for decision in self.decisions:
             decision.publisher.close()
 
     def upstream(self):
         return self.gateways[0].target
+
+    def forwarder(self):
+        forwarders = [gateway for gateway in self.gateways if gateway.sync is not None]
+        assert len(forwarders) <= 1
+        return forwarders[0] if forwarders else None
 
     def readings_published(self):
         return [m.json() for m in self.fog.messages("raw/agri/+/sensors/+")]
@@ -256,7 +274,7 @@ class Testbed:
             assert self.fog.messages("agri/#") == []
             assert len(self.cloud.messages("agri/sensors/+")) >= len(self.accepted())
         else:
-            assert self.cloud.messages() == []
+            assert [m for m in self.cloud.messages() if not (self.sync and m.topic.startswith("sync/"))] == []
             assert self.fog.messages("agri/results/edge") or self.fog.messages("agri/results/fog")
 
 

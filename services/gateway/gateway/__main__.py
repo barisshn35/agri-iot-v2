@@ -21,7 +21,8 @@ def main() -> int:
         return 2
     device = MqttClient(config.mqtt)
     target = MqttClient(config.upstream) if config.upstream is not None else device
-    gateway = Gateway(config, device, target)
+    sync_upstream = MqttClient(config.sync_upstream) if config.sync_upstream is not None else None
+    gateway = Gateway(config, device, target, sync_upstream=sync_upstream)
     serve_metrics(gateway.metrics.registry, config.metrics_port)
     stop = threading.Event()
     for signal_number in (signal.SIGINT, signal.SIGTERM):

@@ -2,7 +2,8 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TABLE="$HERE/placement.tsv"
-ALLOWED_SET=" NET_PROFILE EXPERIMENT_DEVICES DEVICES SENSOR_INTERVAL_S VSENSORS_MODE SEED DURATION_S RUN_ID TIME_SCALE SIM_START_HOUR JITTER RATE_SKEW ANOMALY_RATE ACK_DELAY_MS ACK_TIMEOUT_S GATEWAY_PUBLISHER DECISION_STORE_AND_FORWARD SF_MAX_MESSAGES SCAN_STATION SCAN_START SCAN_END REPLAY_DEVICE LOG_LEVEL DEVICE_FILTER "
+SYNC_TABLE="$HERE/placement-sync.tsv"
+ALLOWED_SET=" NET_PROFILE EXPERIMENT_DEVICES DEVICES SENSOR_INTERVAL_S VSENSORS_MODE SEED DURATION_S RUN_ID TIME_SCALE SIM_START_HOUR JITTER RATE_SKEW ANOMALY_RATE ACK_DELAY_MS ACK_TIMEOUT_S GATEWAY_PUBLISHER DECISION_STORE_AND_FORWARD SF_MAX_MESSAGES SCAN_STATION SCAN_START SCAN_END REPLAY_DEVICE LOG_LEVEL DEVICE_FILTER UPSTREAM_SYNC SYNC_SUMMARY_S "
 
 usage() {
   cat >&2 <<'USAGE'
@@ -25,6 +26,7 @@ NO_INFRA=0
 WAIT=0
 DRY_RUN=0
 SETTINGS=()
+UPSTREAM_SYNC=off
 while [ $# -gt 0 ]; do
   case "$1" in
     --vm) VM_ARG="${2:?--vm needs a value}"; shift 2 ;;
@@ -76,21 +78,35 @@ for setting in "${SETTINGS[@]+"${SETTINGS[@]}"}"; do
   esac
   [ "$setting" != "$key" ] || { echo "error: --set needs KEY=VALUE, got '$setting'" >&2; exit 2; }
   [[ "$value" =~ ^[A-Za-z0-9_.:,*/-]*$ ]] || { echo "error: bad value for $key" >&2; exit 2; }
+  if [ "$key" = UPSTREAM_SYNC ]; then
+    case "$value" in
+      on|off) UPSTREAM_SYNC="$value" ;;
+      *) echo "error: UPSTREAM_SYNC must be on or off" >&2; exit 2 ;;
+    esac
+  fi
 done
 [ -f "$TABLE" ] || { echo "error: $TABLE not found" >&2; exit 2; }
 
 services_of() {
-  local wanted_placement="$1" wanted_vm="$2" placement vm services
+  local wanted_placement="$1" wanted_vm="$2" table="${3:-$TABLE}" placement vm services
   while IFS=$'\t' read -r placement vm services; do
     if [ "$placement" = "$wanted_placement" ] && [ "$vm" = "$wanted_vm" ]; then
       printf '%s\n' "$services"
       return 0
     fi
-  done < "$TABLE"
+  done < "$table"
   return 1
 }
 
 WANTED="$(services_of "$PLACEMENT" "$VM")" || { echo "error: no row for $PLACEMENT and $VM in $TABLE" >&2; exit 2; }
+if [ "$UPSTREAM_SYNC" = on ] && [ -f "$SYNC_TABLE" ]; then
+  for service in $(services_of "$PLACEMENT" "$VM" "$SYNC_TABLE" || true); do
+    case " $WANTED " in
+      *" $service "*) ;;
+      *) WANTED="$WANTED $service" ;;
+    esac
+  done
+fi
 ALL_SERVICES=""
 for candidate in edge fog cloud; do
   row="$(services_of "$candidate" "$VM")" || continue

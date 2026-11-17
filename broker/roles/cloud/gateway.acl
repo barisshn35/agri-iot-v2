@@ -3,3 +3,5 @@ topic write agri/actuator/+
 topic write agri/power/+
 topic write agri/status/+
 topic read agri/cmd/+
+topic write sync/event/+
+topic write sync/summary/+

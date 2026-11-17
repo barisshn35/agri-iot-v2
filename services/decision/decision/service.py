@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from agri_common import schema
+from agri_common import sync as sync_messages
 from agri_common.dedup import DedupCache
 from agri_common.mqtt import BrokerClient
 from agri_common.schema import InvalidMessage
@@ -16,7 +17,7 @@ from sfqueue import StoreAndForward
 
 from .anomaly import AnomalyDetector
 from .config import Config
-from .metrics import Metrics
+from .metrics import Metrics, SyncMetrics
 from .rule import IrrigationRule
 
 log = logging.getLogger("decision")
@@ -61,6 +62,11 @@ class DecisionService:
         self._lock = threading.Lock()
         self._scores: queue.Queue = queue.Queue(maxsize=config.anomaly_queue_size)
         self._worker: Optional[threading.Thread] = None
+        self.sync: Optional[sync_messages.SummaryWindows] = None
+        self.sync_metrics: Optional[SyncMetrics] = None
+        if config.sync.active:
+            self.sync = sync_messages.SummaryWindows(config.node_id, config.placement, config.sync.summary_s)
+            self.sync_metrics = SyncMetrics(self.metrics.registry, config.sync.summary_s)
 
     def start(self, run_loop: bool = True) -> None:
         self.client.subscribe(SENSORS, 1, self.on_sensor)
@@ -73,6 +79,8 @@ class DecisionService:
             "placement=%s node=%s store_and_forward=%s devices=%s",
             self.config.placement, self.config.node_id, self.config.store_and_forward, ",".join(self.config.device_filter.patterns),
         )
+        if self.sync is not None:
+            log.info("upstream sync on, summary window %d s", self.config.sync.summary_s)
 
     def stop(self) -> None:
         if self._worker is not None:
@@ -85,6 +93,9 @@ class DecisionService:
         with self._lock:
             self._expire_confirmations(self.clock())
         self.metrics.score_queue.set(self._scores.qsize())
+        if self.sync is not None:
+            for summary in self.sync.due(self.clock()):
+                self._publish_sync(summary)
 
     def on_sensor(self, topic: str, payload: bytes) -> None:
         metrics = self.metrics
@@ -104,6 +115,8 @@ class DecisionService:
             metrics.messages.labels("sensor", "duplicate").inc()
             return
         metrics.messages.labels("sensor", "ok").inc()
+        if self.sync is not None:
+            self.sync.add_reading(reading, self.clock())
         self.accept_reading(reading)
 
     def accept_reading(self, reading: dict[str, Any]) -> None:
@@ -151,6 +164,8 @@ class DecisionService:
         if not self.config.device_filter.allows(device_id):
             metrics.messages.labels("actuator", "filtered").inc()
             return
+        if self.sync is not None:
+            self.sync.set_actuator(device_id, confirmation["action"], confirmation["ts"])
         with self._lock:
             self._expire_confirmations(self.clock())
             pending = self.pending.get(device_id)
@@ -166,31 +181,29 @@ class DecisionService:
             self.confirmed.seen((device_id, confirmation["msg_id"]))
             metrics.pending.set(len(self.pending))
         metrics.messages.labels("actuator", "ok").inc()
-        self._publish_result(pending, confirmation["ts"])
+        self._publish_result(pending, confirmation["ts"], device_id)
 
     def _follow_device_state(self, device_id: str, confirmation: dict) -> None:
         state = self.rule.state(device_id)
         if state.changed_at is None or confirmation["ts"] >= state.changed_at:
             self.rule.restore(device_id, confirmation["action"] == "open", confirmation["ts"])
 
-    def _publish_result(self, pending: Pending, t_actuator: float) -> None:
+    def _publish_result(self, pending: Pending, t_actuator: float, device_id: str) -> None:
         self.metrics.end_to_end.observe(max(0.0, t_actuator - pending.t_sensor))
         devices = self.config.experiment_devices or max(1, len(self.rule.states))
         self.metrics.results.inc()
-        self._publish(
-            "results",
-            self.config.placement,
-            {
-                "msg_id": pending.msg_id,
-                "arch": self.config.placement,
-                "profile": self.config.profile,
-                "devices": devices,
-                "t_sensor": pending.t_sensor,
-                "t_decision": pending.t_decision,
-                "t_actuator": t_actuator,
-            },
-            pending.msg_id,
-        )
+        result = {
+            "msg_id": pending.msg_id,
+            "arch": self.config.placement,
+            "profile": self.config.profile,
+            "devices": devices,
+            "t_sensor": pending.t_sensor,
+            "t_decision": pending.t_decision,
+            "t_actuator": t_actuator,
+        }
+        self._publish("results", self.config.placement, result, pending.msg_id)
+        if self.sync is not None:
+            self._publish_sync(sync_messages.result_event(self.config.node_id, self.config.placement, device_id, result, pending.action))
 
     def _expire_confirmations(self, now: float) -> None:
         expired = [device for device, pending in self.pending.items() if pending.deadline <= now]
@@ -231,19 +244,18 @@ class DecisionService:
         self.metrics.inference.observe(result.infer_s)
         if result.is_anomaly:
             self.metrics.anomalies.inc()
-        self._publish(
-            "anomaly",
-            reading["device_id"],
-            {
-                "device_id": reading["device_id"],
-                "arch": self.config.placement,
-                "ts": to_ts(self.clock()),
-                "score": max(-1.0, min(1.0, result.score)),
-                "is_anomaly": result.is_anomaly,
-                "msg_id": reading["msg_id"],
-            },
-            reading["msg_id"],
-        )
+        anomaly = {
+            "device_id": reading["device_id"],
+            "arch": self.config.placement,
+            "ts": to_ts(self.clock()),
+            "score": max(-1.0, min(1.0, result.score)),
+            "is_anomaly": result.is_anomaly,
+            "msg_id": reading["msg_id"],
+        }
+        self._publish("anomaly", reading["device_id"], anomaly, reading["msg_id"])
+        if self.sync is not None and result.is_anomaly:
+            self.sync.add_anomaly(reading["device_id"], self.clock())
+            self._publish_sync(sync_messages.anomaly_event(self.config.node_id, anomaly, reading["ts"]))
 
     def _parse(self, kind: str, topic: str, payload: bytes) -> dict[str, Any]:
         _, device_id = schema.split_topic(topic, "agri")
@@ -251,6 +263,12 @@ class DecisionService:
         if message["device_id"] != device_id:
             raise InvalidMessage("id_mismatch")
         return message
+
+    def _publish_sync(self, message: dict[str, Any]) -> None:
+        kind = message["kind"]
+        result = self.publisher.publish(sync_messages.topic(kind, message["device_id"]), sync_messages.encode(message), 1, message["sync_id"])
+        self.sync_metrics.produced.labels(kind).inc()
+        self.sync_metrics.handoff.labels(kind, result.outcome).inc()
 
     def _publish(self, kind: str, key: str, message: dict[str, Any], msg_id: str) -> None:
         result = self.publisher.publish(schema.topic_for(kind, key), schema.encode(kind, message), 1, msg_id)

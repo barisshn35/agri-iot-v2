@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import __version__, collect, prom, sessions
-from .capture import Capture, topics_for
+from .capture import Capture, sync_topics, topics_for
 from .envconfig import MONITORING, Env
 from .live import LiveMonitor, StatePublisher
 from .matrix import Condition, Matrix
@@ -305,6 +305,8 @@ class Orchestrator:
             "window": None,
             "outage": None,
             "store_forward_check": None,
+            "sync_check": None,
+            "sync_settings": [],
             "panel_check": None,
             "profile_check": {"status": "skipped", "detail": "the run ended before the check"},
             "expected_containers": [],
@@ -338,7 +340,8 @@ class Orchestrator:
     def _lifecycle(self, condition: Condition, run_dir: Path, meta: dict[str, Any]) -> None:
         timing = condition.timing
         table = collect.load_placement(self.env.placement_table)
-        expected = collect.expected_services(condition.arch, self.env.edges, table)
+        extra = collect.load_placement(self.env.sync_table) if condition.sync else None
+        expected = collect.expected_services(condition.arch, self.env.edges, table, extra)
         meta["expected_containers"] = sorted(f"{vm}/{service}" for vm, service in expected)
         per_edge = split_devices(condition.devices, len(self.env.edges))
         meta["devices_per_edge"] = dict(zip(self.env.edges, per_edge))
@@ -387,7 +390,7 @@ class Orchestrator:
 
         self._phase(condition, meta, "capture")
         self._start_monitor(condition, expected)
-        self.capture.start(run_dir, topics_for(condition.has_outage))
+        self.capture.start(run_dir, topics_for(condition.has_outage), sync_topics())
         self._capture_active = True
 
         self._phase(condition, meta, "fleet")
@@ -545,6 +548,7 @@ class Orchestrator:
                 "ANOMALY_RATE": f"{condition.anomaly_rate:g}",
                 "SENSOR_INTERVAL_S": f"{condition.interval_s:g}",
                 "TIME_SCALE": f"{condition.time_scale:g}",
+                "UPSTREAM_SYNC": "on" if condition.sync else "off",
             }
             if vm in devices_by_edge:
                 settings["DEVICES"] = str(devices_by_edge[vm])
@@ -694,6 +698,9 @@ class Orchestrator:
         meta["messages"] = collect.derive_messages(run_dir, run_id, condition.arch, condition.has_outage, RAW_BROKERS)
         if meta["messages"]["results"]["rows"] == 0:
             meta["warnings"].append("no result records in this run")
+        sync_stats = collect.derive_sync(run_dir, run_id)
+        sync_times = sync_stats.pop("rx_ts")
+        meta["messages"]["sync"] = sync_stats
         collect.compress_raw(run_dir, RAW_BROKERS)
 
         collect.write_csv(run_dir / "router_counters.csv", collect.ROUTER_COLUMNS, meta.pop("_router_rows", []))
@@ -723,6 +730,7 @@ class Orchestrator:
         if dropped:
             meta["warnings"].append(f"anomaly scoring dropped {dropped:g} readings")
         self._verify_store_forward(condition, meta, expected, window_start, window_end)
+        self._verify_sync(condition, meta, expected, sync_times)
         if self.prometheus.failures:
             self._gap(meta, "prometheus", "; ".join(self.prometheus.failures))
 
@@ -854,6 +862,16 @@ class Orchestrator:
         if not check["verified"] and condition.store_forward:
             self._gap(meta, "store_forward_unverified", "; ".join(check["problems"]))
 
+    def _verify_sync(self, condition, meta, expected, sync_times) -> None:
+        window_start, window_end = meta["window"]["start"], meta["window"]["end"]
+        settings = prom.sync_settings(self.prometheus, window_start, expected)
+        if not any(entry["verifiable"] for entry in settings):
+            settings = prom.sync_settings(self.prometheus, window_end, expected)
+        meta["sync_settings"] = settings
+        check = collect.check_sync(condition.sync, condition.arch, sync_times, meta["window"], meta["outage"], settings)
+        meta["sync_check"] = check
+        meta["warnings"].extend(f"sync: {warning}" for warning in check["warnings"])
+
     def _classify(self, meta: dict[str, Any]) -> str:
         if self.dry:
             return OK
@@ -873,6 +891,9 @@ class Orchestrator:
         expected_off = not meta["condition"]["store_forward"]
         if check["mismatch"] or (expected_off and not check["verified"]):
             reasons.append("store-and-forward setting not verified: " + "; ".join(check["problems"]))
+        sync_check = meta.get("sync_check") or {}
+        if sync_check.get("status") == "fail":
+            reasons.append("upstream sync check failed: " + "; ".join(sync_check["problems"]))
         if reasons:
             meta["error"] = " | ".join(reasons)
             return INVALID

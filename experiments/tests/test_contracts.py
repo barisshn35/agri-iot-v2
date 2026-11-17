@@ -67,13 +67,15 @@ def test_capture_topics_are_all_readable_by_the_monitor_role():
 
 def test_metric_names_exist_in_the_services():
     sources = ""
-    for path in ("decision/decision/metrics.py", "gateway/gateway/metrics.py", "sfqueue/sfqueue/metrics.py", "vsensors/vsensors/metrics.py"):
+    for path in ("decision/decision/metrics.py", "gateway/gateway/metrics.py", "gateway/gateway/sync.py", "sfqueue/sfqueue/metrics.py", "vsensors/vsensors/metrics.py"):
         sources += (REPO / "services" / path).read_text(encoding="utf-8")
-    for metric in (*prom.SERVICE_METRICS, "gw_info", "decision_info", "sf_store_enabled"):
+    sync_queue = 'metric_prefix="sync"' in (REPO / "services" / "gateway" / "gateway" / "sync.py").read_text(encoding="utf-8")
+    for metric in (*prom.SERVICE_METRICS, "gw_info", "decision_info", "sf_store_enabled", "sync_info"):
         base = metric
         for suffix in ("_total", "_sum", "_count"):
             base = base.removesuffix(suffix)
-        assert f'"{base}"' in sources, metric
+        queue_name = sync_queue and base.startswith("sync_") and f'"sf_{base.removeprefix("sync_")}"' in sources
+        assert f'"{base}"' in sources or queue_name, metric
 
 
 def test_prometheus_jobs_match_the_monitor_configuration():

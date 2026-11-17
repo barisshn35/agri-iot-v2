@@ -6,6 +6,7 @@ from typing import Mapping
 from agri_common import config as common
 from agri_common.config import ConfigError, Env, MqttSettings
 from agri_common.ids import DeviceFilter
+from agri_common.sync import SyncSettings, load_sync
 from sfqueue import SFConfig
 
 METRICS_PORT = 9108
@@ -43,6 +44,7 @@ class Config:
     dedup_size: int = 100_000
     anomaly_queue_size: int = 1000
     metrics_port: int = METRICS_PORT
+    sync: SyncSettings = SyncSettings()
 
     @property
     def store_and_forward(self) -> str:
@@ -67,6 +69,7 @@ def load_config(values: Mapping[str, str] | None = None) -> Config:
         dedup_size=env.integer("DEDUP_SIZE", 100_000, 1, 10_000_000),
         anomaly_queue_size=env.integer("ANOMALY_QUEUE_SIZE", 1000, 1, 1_000_000),
         metrics_port=env.integer("METRICS_PORT", METRICS_PORT, 0, 65535),
+        sync=load_sync(env, placement),
     )
 
 

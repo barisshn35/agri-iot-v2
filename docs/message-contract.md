@@ -18,6 +18,10 @@ Value sets: `arch` is `edge`, `fog` or `cloud`. `source` is `esp32` or `virtual`
 
 The `ts` of a command is `t_decision`. Delivery is at least once, so every receiver drops repeats by `msg_id`. A reading is never rejected for being old: store-and-forward replays them after an outage. The hold time of the rule is measured between reading timestamps.
 
+## Upstream sync
+
+With `UPSTREAM_SYNC=on` in the `edge` and `fog` placements, the decision service also publishes `sync/event/<device_id>` and `sync/summary/<device_id>`. They do not use the schema files: the receiver checks `kind`, `device_id` and `sync_id` and drops repeats by `sync_id`. Formats and examples are in `docs/upstream-sync.md`.
+
 ## Fields per device kind
 
 A device sends only what it measures. A missing field means not measured: it is never `null`, and no receiver fills it with 0 or any other default.

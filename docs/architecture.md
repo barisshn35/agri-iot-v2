@@ -40,6 +40,10 @@ This table is the single definition of names not fixed elsewhere. Use them uncha
 | Queue variables | `SF_DB_PATH`, `SF_MAX_MESSAGES`, `SF_DRAIN_RATE`, `SF_MAX_INFLIGHT`, `SF_INFLIGHT_TIMEOUT_S`, `SF_STATUS_INTERVAL_S`, `SF_SQLITE_SYNC` |
 | Decision variables | `EXPERIMENT_DEVICES`, `ANOMALY_QUEUE_SIZE` |
 | Gateway variables | `RAW_PREFIX`, `MAX_PAYLOAD_BYTES`, `FUTURE_TOLERANCE_S` |
+| Upstream sync variables | `UPSTREAM_SYNC`, `SYNC_SUMMARY_S`, `SYNC_FORWARD`, `SYNC_SF_DB_PATH`, see `docs/upstream-sync.md` |
+| Upstream sync topics | `sync/event/<device_id>`, `sync/summary/<device_id>` |
+| Upstream sync metrics | `sync_info{role,upstream_sync,summary_s}`, `sync_produced_messages_total{kind}`, `sync_forwarded_messages_total{kind,outcome}`, `sync_queue_length`, `sync_lost_messages_total`, `sync_drain_seconds`; full list in `docs/upstream-sync.md` |
+| Placement extras with sync | `infra/compose/placement-sync.tsv` |
 | Sensor fleet variables | `DEVICES`, `SENSOR_INTERVAL_S`, `VSENSORS_MODE`, `SEED`, `DURATION_S`, `RUN_ID`, `TIME_SCALE`, `SIM_START_HOUR`, `JITTER`, `RATE_SKEW`, `DATASET_PATH`, `SCAN_STATION`, `SCAN_START`, `SCAN_END`, `REPLAY_PATH`, `REPLAY_DEVICE`, `LABELS_PATH`, `ACK_DELAY_MS` |
 | Infrastructure variables | `AGRI_VERSION`, `FIELD_IP`, `WAN_B_IP`, `VSENSORS_DATA_DIR`, `LOG_MAX_SIZE`, `LOG_MAX_FILE`, `<SERVICE>_MQTT_USER`, `<SERVICE>_MQTT_PASSWORD`, `<SERVICE>_MEM_LIMIT` |
 | Nodewatch variables | `NODEWATCH_TARGETS`, `NODEWATCH_INTERVAL_S`, `NODEWATCH_MISSED` |
@@ -49,7 +53,7 @@ This table is the single definition of names not fixed elsewhere. Use them uncha
 | Panel variables | `FOG_MQTT_*`, `CLOUD_MQTT_*`, `SESSION_SECRET`, `PROMETHEUS_TARGETS_DIR`, `SCRAPE_INTERVAL`, `RETENTION_DAYS`, `STALE_AFTER`, `FUTURE_TS_TOLERANCE`, `SESSION_HOURS`, `LOCKOUT_ATTEMPTS`, `LOCKOUT_SECONDS`, `ENERGY_MAX_GAP`, `COOKIE_SECURE`, `DB_PATH` |
 | Panel state variables | `HUB_MQTT_*`, `EXPERIMENT_STATE_DIR`, `RUN_DATA_DIR`, `ANALYSIS_OUTPUT_DIR`, `*_HOST_DIR`, `STATE_POLL_S`, `STATE_STALE_S`, `INTERNAL_BIND`, `INTERNAL_PORT` |
 | Broker roles | `device`, `edge-vm`, `gateway`, `decision`, `monitor`, `router`, `hub`, `exporter`, `nodewatch` |
-| MQTT client ids | `monitor-fog`, `monitor-cloud`, `monitor-hub`, `orchestrator-fog`, `orchestrator-cloud`, `decision-<NODE_ID>`, `gateway-<NODE_ID>`, `gateway-<NODE_ID>-up`, `vsensors-<EDGE_ID>`, `orchestrator-hub`, `nodewatch-<NODE_ID>`, `fieldfog-fault-<pid>-<state>` |
+| MQTT client ids | `monitor-fog`, `monitor-cloud`, `monitor-hub`, `orchestrator-fog`, `orchestrator-cloud`, `decision-<NODE_ID>`, `gateway-<NODE_ID>`, `gateway-<NODE_ID>-up`, `gateway-<NODE_ID>-sync`, `vsensors-<EDGE_ID>`, `orchestrator-hub`, `nodewatch-<NODE_ID>`, `fieldfog-fault-<pid>-<state>` |
 | Device ids | Virtual: `vs-<EDGE_ID>-<nnnn>`; field: `n1`, `n2` |
 | Reading `msg_id` | Virtual: `<RUN_ID>.<device_id>.<seq>` |
 | Reading status field | `sensor_faults`: optional array in `sensor.json`, see `docs/message-contract.md` |

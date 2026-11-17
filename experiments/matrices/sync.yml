@@ -1,0 +1,36 @@
+name: sync
+description: Upstream sync campaign, edge and fog placements with UPSTREAM_SYNC on, paired with the same conditions of full.yml
+seed: 20261101
+randomize: true
+defaults:
+  repetitions: 3
+  anomaly_rate: 0.02
+  time_scale: 360
+  timing:
+    warmup_s: 60
+    measure_s: 600
+    outage_at_s: 120
+    recovery_s: 600
+    drain_s: 15
+    cooldown_s: 10
+    overhead_s: 120
+  outage_mode: link
+experiments:
+  - name: latency
+    factors:
+      arch: [edge, fog]
+      profile: [good, rural, poor]
+      sync: [true]
+    points:
+      - {devices: 100, interval_s: 5}
+      - {devices: 500, interval_s: 5}
+      - {devices: 50, interval_s: 1}
+  - name: outage
+    factors:
+      arch: [edge, fog]
+      profile: [rural]
+      devices: [100]
+      interval_s: [5]
+      outage_s: [30s, 2m, 10m]
+      store_forward: [true, false]
+      sync: [true]

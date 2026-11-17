@@ -32,6 +32,8 @@ Each Edge decision service and each Edge gateway handles only its own devices, s
 | `fog` | Nothing from the decision path |
 | `cloud` | Readings, confirmations and commands |
 
+With `UPSTREAM_SYNC=on`, events and per-device summaries also cross the router in `edge` and `fog`: decision service, Fog broker, Fog gateway, wan-a, router, wan-b, Cloud broker. Raw readings never do. In `edge` this adds the gateway on the Fog VM, in a forwarding-only role, from `infra/compose/placement-sync.tsv`. In `cloud` the setting has no effect. See `docs/upstream-sync.md`.
+
 ## Known limit of the edge placement
 
 There is no broker on the Edge VM, so in `edge` the Edge services talk over the Fog broker on field-net. Raw readings reach the Fog broker but do not go further. Field-net has no netem and the same delay in every placement. The thesis text should state this as a threat to validity: the edge latency includes one field-net round trip to the broker.

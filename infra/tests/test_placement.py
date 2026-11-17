@@ -393,3 +393,57 @@ def test_argument_validation(compose_copy, tools, args):
     result = switch(compose_copy, tools, *args, "--dry-run")
     assert result.returncode == 2, (args, result.stdout)
     assert calls(tools) == []
+
+
+def sync_rows():
+    rows = {}
+    for line in (COMPOSE / "placement-sync.tsv").read_text(encoding="utf-8").splitlines():
+        placement, vm, services = line.split("\t")
+        rows[(placement, vm)] = services.split()
+    return rows
+
+
+def test_sync_table_adds_only_the_fog_forwarder_in_the_edge_placement():
+    data = (COMPOSE / "placement-sync.tsv").read_bytes()
+    assert b"\r" not in data and b"#" not in data
+    assert sync_rows() == {("edge", "fog"): ["gateway"]}
+    assert "gateway" in stack_profiles("fog")
+
+
+def started(tools):
+    starts = [line for line in calls(tools) if "up -d --no-deps" in line]
+    return sorted(starts[0].split("up -d --no-deps ", 1)[1].split()) if starts else []
+
+
+@needs_bash
+@pytest.mark.parametrize("placement,vm,sync,up", [
+    ("edge", "fog", "on", ["gateway"]),
+    ("edge", "fog", "off", []),
+    ("edge", "edge", "on", ["decision", "gateway", "vsensors"]),
+    ("edge", "cloud", "on", []),
+    ("fog", "fog", "on", ["decision", "gateway"]),
+    ("cloud", "fog", "on", ["gateway"]),
+    ("cloud", "cloud", "on", ["decision"]),
+])
+def test_upstream_sync_adds_services_only_where_the_table_says(compose_copy, tools, placement, vm, sync, up):
+    result = switch(compose_copy, tools, placement, "--vm", vm, "--set", f"UPSTREAM_SYNC={sync}")
+    assert result.returncode == 0, result.stderr
+    assert started(tools) == up
+    assert read_env_file(compose_copy / vm / "placement.env")["UPSTREAM_SYNC"] == sync
+
+
+@needs_bash
+def test_without_upstream_sync_the_edge_placement_still_removes_the_fog_gateway(compose_copy, tools):
+    result = switch(compose_copy, tools, "edge", "--vm", "fog")
+    assert result.returncode == 0, result.stderr
+    removals = [line for line in calls(tools) if "rm --stop --force" in line]
+    assert len(removals) == 1 and removals[0].endswith("rm --stop --force gateway decision")
+    assert "UPSTREAM_SYNC" not in read_env_file(compose_copy / "fog" / "placement.env")
+
+
+@needs_bash
+@pytest.mark.parametrize("value", ["yes", "ON", ""])
+def test_upstream_sync_accepts_only_on_or_off(compose_copy, tools, value):
+    result = switch(compose_copy, tools, "edge", "--vm", "fog", "--set", f"UPSTREAM_SYNC={value}", "--dry-run")
+    assert result.returncode == 2
+    assert "UPSTREAM_SYNC must be on or off" in result.stderr

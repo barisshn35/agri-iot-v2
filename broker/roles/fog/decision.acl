@@ -5,3 +5,5 @@ topic write agri/anomaly/+
 topic write agri/results/edge
 topic write agri/results/fog
 topic write agri/status/@USER@
+topic write sync/event/+
+topic write sync/summary/+

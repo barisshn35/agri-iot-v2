@@ -53,12 +53,15 @@ The upstream session is persistent. Commands published while the WAN is down wai
 | `METRICS_PORT` | 9110 | 0 disables |
 | `LOG_LEVEL` | `info` | |
 | `SF_*` | | See `services/sfqueue/README.md`. The image sets `SF_DB_PATH=/data/sf-gateway.db` |
+| `UPSTREAM_SYNC` | `off` | `on` with `SYNC_FORWARD=on` in `edge` or `fog`: forward `sync/event/+` and `sync/summary/+` to the Cloud broker. See `docs/upstream-sync.md` |
+| `SYNC_FORWARD` | `off` | This gateway is the sync forwarder; the Fog compose file sets `on`. With `PLACEMENT=edge` the gateway then only forwards sync and routes nothing |
+| `SYNC_SF_DB_PATH` | `sync-gateway.db` next to `SF_DB_PATH` | Queue file of the sync forwarder, MQTT client id `gateway-<NODE_ID>-sync` |
 
 Invalid values stop the service with exit code 2.
 
 ## Metrics
 
-`gw_info{placement,publisher}`, `gw_received_messages_total{kind}`, `gw_invalid_messages_total{kind,reason}`, `gw_filtered_messages_total{kind}`, `gw_deduplicated_messages_total{kind}`, `gw_routed_messages_total{kind,outcome}`, `gw_route_latency_seconds`, `gw_commands_received_total`, `gw_commands_forwarded_total`, `gw_commands_dropped_total{reason}`, `gw_link_up{link}`, and the `sf_*` set. `outcome` is `sent`, `queued` or `lost`.
+`gw_info{placement,publisher}`, `gw_received_messages_total{kind}`, `gw_invalid_messages_total{kind,reason}`, `gw_filtered_messages_total{kind}`, `gw_deduplicated_messages_total{kind}`, `gw_routed_messages_total{kind,outcome}`, `gw_route_latency_seconds`, `gw_commands_received_total`, `gw_commands_forwarded_total`, `gw_commands_dropped_total{reason}`, `gw_link_up{link}`, and the `sf_*` set. `outcome` is `sent`, `queued` or `lost`. A sync forwarder also exports `sync_info{role="forwarder"}`, `sync_received_messages_total{kind}`, `sync_invalid_messages_total{reason}`, `sync_deduplicated_messages_total{kind}`, `sync_forwarded_messages_total{kind,outcome}` and the `sf_*` set of its own queue under the prefix `sync_`.
 
 ## Image
 

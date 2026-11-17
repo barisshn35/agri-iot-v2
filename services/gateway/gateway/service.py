@@ -13,6 +13,7 @@ from sfqueue import LOST, StoreAndForward
 
 from .config import ANY_EDGE_PREFIX, RAW_ROOT, Config
 from .metrics import Metrics
+from .sync import SyncForwarder
 
 log = logging.getLogger("gateway")
 
@@ -21,7 +22,14 @@ CMD_FILTER = "agri/cmd/+"
 
 
 class Gateway:
-    def __init__(self, config: Config, device: BrokerClient, target: BrokerClient, clock: Callable[[], float] = time.time):
+    def __init__(
+        self,
+        config: Config,
+        device: BrokerClient,
+        target: BrokerClient,
+        clock: Callable[[], float] = time.time,
+        sync_upstream: BrokerClient | None = None,
+    ):
         self.config = config
         self.device = device
         self.target = target
@@ -32,21 +40,41 @@ class Gateway:
         self.routes: dict[str, str] = {}
         self.metrics.bind_link("device", device.is_connected)
         self.metrics.bind_link("target", target.is_connected)
+        self.sync: SyncForwarder | None = None
+        if config.forwards_sync:
+            if sync_upstream is None:
+                raise ValueError("sync forwarding needs an upstream client")
+            self.sync = SyncForwarder(config, device, sync_upstream, clock, self.metrics.registry)
 
     def start(self, run_loop: bool = True) -> None:
-        for kind in UPLINK_KINDS:
-            self.device.subscribe(f"{self.config.raw_prefix}/{schema.TOPIC_SEGMENT[kind]}/+", 1, self.on_device_message)
-        self.target.subscribe(CMD_FILTER, 1, self.on_command)
+        if self.config.routes:
+            for kind in UPLINK_KINDS:
+                self.device.subscribe(f"{self.config.raw_prefix}/{schema.TOPIC_SEGMENT[kind]}/+", 1, self.on_device_message)
+            self.target.subscribe(CMD_FILTER, 1, self.on_command)
+        if self.sync is not None:
+            self.sync.subscribe()
         self.publisher.start(run_loop=run_loop)
         if self.device is not self.target:
             self.device.start()
-        log.info(
-            "placement=%s node=%s publisher=%s raw_prefix=%s devices=%s",
-            self.config.placement, self.config.node_id, self.config.publisher, self.config.raw_prefix,
-            ",".join(self.config.device_filter.patterns),
-        )
+        if self.sync is not None:
+            self.sync.start(run_loop=run_loop)
+        if self.config.routes:
+            log.info(
+                "placement=%s node=%s publisher=%s raw_prefix=%s devices=%s",
+                self.config.placement, self.config.node_id, self.config.publisher, self.config.raw_prefix,
+                ",".join(self.config.device_filter.patterns),
+            )
+        else:
+            log.info("placement=%s node=%s role=%s", self.config.placement, self.config.node_id, self.config.role)
+
+    def tick(self) -> None:
+        self.publisher.tick()
+        if self.sync is not None:
+            self.sync.publisher.tick()
 
     def stop(self) -> None:
+        if self.sync is not None:
+            self.sync.stop()
         self.publisher.stop()
         if self.device is not self.target:
             self.device.stop()

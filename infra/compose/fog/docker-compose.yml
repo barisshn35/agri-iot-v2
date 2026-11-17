@@ -71,6 +71,8 @@ services:
       UPSTREAM_MQTT_CA_FILE: /certs/ca.crt
       GATEWAY_PUBLISHER: ${GATEWAY_PUBLISHER:-auto}
       SF_MAX_MESSAGES: ${SF_MAX_MESSAGES:-660000}
+      UPSTREAM_SYNC: "${UPSTREAM_SYNC:-off}"
+      SYNC_FORWARD: "on"
       METRICS_PORT: "9110"
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
@@ -114,6 +116,8 @@ services:
       ACK_TIMEOUT_S: ${ACK_TIMEOUT_S:-30}
       DECISION_STORE_AND_FORWARD: ${DECISION_STORE_AND_FORWARD:-on}
       SF_MAX_MESSAGES: ${SF_MAX_MESSAGES:-660000}
+      UPSTREAM_SYNC: "${UPSTREAM_SYNC:-off}"
+      SYNC_SUMMARY_S: "${SYNC_SUMMARY_S:-60}"
       METRICS_PORT: "9108"
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:

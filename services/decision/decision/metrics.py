@@ -32,3 +32,13 @@ class Metrics:
 
     def value(self, name: str, **labels: str) -> float:
         return self.registry.get_sample_value(name, labels) or 0.0
+
+
+class SyncMetrics:
+    def __init__(self, registry: CollectorRegistry, summary_s: int):
+        r = registry
+        Gauge("sync_info", "Upstream sync settings of this service, value 1", ["role", "upstream_sync", "summary_s"], registry=r).labels(
+            "producer", "on", str(summary_s)
+        ).set(1)
+        self.produced = Counter("sync_produced_messages", "Sync messages produced", ["kind"], registry=r)
+        self.handoff = Counter("sync_handoff_messages", "Sync messages handed to the local broker by publish outcome", ["kind", "outcome"], registry=r)

@@ -41,7 +41,10 @@ class Harness:
         self.target = self.device
         if self.config.upstream is not None:
             self.target = brokers[self.config.upstream.host].client(self.config.upstream.client_id)
-        self.gateway = Gateway(self.config, self.device, self.target, clock=self.clock)
+        self.sync_upstream = None
+        if self.config.sync_upstream is not None:
+            self.sync_upstream = brokers[self.config.sync_upstream.host].client(self.config.sync_upstream.client_id)
+        self.gateway = Gateway(self.config, self.device, self.target, clock=self.clock, sync_upstream=self.sync_upstream)
         self.gateway.start(run_loop=False)
 
     def send(self, topic, message):
@@ -63,6 +66,8 @@ def make_harness(tmp_path):
     yield factory
     for harness in created:
         harness.gateway.publisher.close()
+        if harness.gateway.sync is not None:
+            harness.gateway.sync.publisher.close()
 
 
 CLOUD_ENV = {"PLACEMENT": "cloud", "UPSTREAM_MQTT_HOST": CLOUD}

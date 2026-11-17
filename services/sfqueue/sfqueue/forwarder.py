@@ -38,11 +38,14 @@ class StoreAndForward:
         config: SFConfig | None = None,
         clock: Callable[[], float] = time.time,
         registry: CollectorRegistry | None = None,
+        metric_prefix: str = "sf",
+        status: bool = True,
     ):
         self.cfg = cfg = config or SFConfig()
         self.client = client
         self.clock = clock
-        self.metrics = SFMetrics(registry)
+        self.status = status
+        self.metrics = SFMetrics(registry, metric_prefix)
         self.queue: DurableQueue | None = DurableQueue(cfg.db_path, cfg.max_messages, cfg.sqlite_sync) if cfg.enabled else None
         now = clock()
         self._lock = threading.RLock()
@@ -98,7 +101,7 @@ class StoreAndForward:
         now = self.clock() if now is None else now
         sent = self.drain_once(now)
         self._finish_drain(now)
-        if now >= self._next_status and self.publish_status(now):
+        if self.status and now >= self._next_status and self.publish_status(now):
             self._next_status = now + self.cfg.status_interval_s
         return sent
 

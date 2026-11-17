@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from agri_common import schema
+from agri_common import sync as sync_messages
 
 from .capture import raw_file
 
@@ -22,6 +23,7 @@ LABEL_COLUMNS = ["run_id", "device_id", "ts", "seq", "kind", "field", "episode"]
 ROUTER_COLUMNS = ["run_id", "phase", "ts", "iface", "tx_bytes", "rx_bytes"]
 RESOURCE_COLUMNS = ["run_id", "series", "vm", "service", "ts", "value"]
 SERVICE_METRIC_COLUMNS = ["run_id", "phase", "ts", "job", "vm", "metric", "labels", "value"]
+SYNC_COLUMNS = ["run_id", "msg_id", "kind", "event", "device_id", "ts", "window_start", "window_end", "payload_bytes", "rx_ts"]
 OUTAGE_COLUMNS = ["run_id", "requested_s", "mode", "down_ts", "up_ts", "duration_s", "exit_code"]
 INDEX_COLUMNS = [
     "run_id", "experiment", "rep", "seed", "arch", "profile", "devices", "interval_s", "outage_s",
@@ -34,6 +36,7 @@ JUMP_TOLERANCE_S = 64.0
 WAN_LINE = re.compile(r'^agri_wan_(tx|rx)_bytes_total\{iface="(wan-[ab])"\}\s+(\d+)\s*$')
 OUTAGE_LINE = re.compile(r"^wan_state=(down|up) ts=(\d+(?:\.\d+)?)\s*$")
 TABLE_VMS = ("edge", "fog", "cloud")
+SYNC_PREFIX = f"{sync_messages.ROOT}/"
 ROUTER_EXITS = 2
 NETEM_DEFAULT_LIMIT = 1000
 NETEM_VALUES = {"delay": ("delay", "jitter"), "loss-random": ("loss",), "rate": ("rate",)}
@@ -90,13 +93,20 @@ def load_placement(path: Path) -> dict[tuple[str, str], list[str]]:
     return table
 
 
-def expected_services(arch: str, edges: Sequence[str], table: Mapping[tuple[str, str], list[str]]) -> list[tuple[str, str]]:
+def expected_services(
+    arch: str,
+    edges: Sequence[str],
+    table: Mapping[tuple[str, str], list[str]],
+    extra: Mapping[tuple[str, str], list[str]] | None = None,
+) -> list[tuple[str, str]]:
     expected = []
     for vm in ("cloud", "fog", *edges):
         role = vm if vm in ("cloud", "fog") else "edge"
         if (arch, role) not in table:
             raise ValueError(f"placement table has no row for {arch} and {role}")
-        expected.extend((vm, service) for service in table[(arch, role)])
+        services = list(table[(arch, role)])
+        services.extend(service for service in (extra or {}).get((arch, role), []) if service not in services)
+        expected.extend((vm, service) for service in services)
     return expected
 
 
@@ -516,6 +526,8 @@ def derive_messages(run_dir: Path, run_id: str, arch: str, has_outage: bool, bro
     try:
         for broker in order:
             for rx_ts, topic, payload in _records(raw_file(run_dir, broker)):
+                if topic.startswith(SYNC_PREFIX):
+                    continue
                 try:
                     kind, _key = schema.split_topic(topic, "agri")
                     if kind not in ("results", "anomaly", "sensor") or (kind == "sensor" and readings is None):
@@ -568,3 +580,111 @@ def compress_raw(run_dir: Path, brokers: Sequence[str]) -> list[str]:
         source.unlink()
         done.append(target.name)
     return done
+
+
+def derive_sync(run_dir: Path, run_id: str, broker: str = "cloud") -> dict[str, Any]:
+    seen: set[str] = set()
+    rows = []
+    stats: dict[str, Any] = {"rows": 0, "duplicates": 0, "invalid": 0, "events": 0, "summaries": 0, "rx_ts": []}
+    for rx_ts, topic, payload in _records(raw_file(run_dir, broker)):
+        if not topic.startswith(SYNC_PREFIX):
+            continue
+        data = payload.encode("utf-8")
+        try:
+            kind, device_id = sync_messages.split_topic(topic)
+            message = sync_messages.parse(kind, device_id, data)
+        except schema.InvalidMessage:
+            stats["invalid"] += 1
+            continue
+        stats["rx_ts"].append(rx_ts)
+        sync_id = message["sync_id"]
+        if sync_id in seen:
+            stats["duplicates"] += 1
+            continue
+        seen.add(sync_id)
+        if kind == "event":
+            stats["events"] += 1
+            ts = message.get("t_actuator") if message.get("event") == "result" else message.get("ts")
+            window_start = window_end = ""
+        else:
+            stats["summaries"] += 1
+            ts = ""
+            window_start, window_end = message.get("window_start", ""), message.get("window_end", "")
+        rows.append(
+            {
+                "run_id": run_id,
+                "msg_id": sync_id,
+                "kind": kind,
+                "event": message.get("event", ""),
+                "device_id": device_id,
+                "ts": ts,
+                "window_start": window_start,
+                "window_end": window_end,
+                "payload_bytes": len(data),
+                "rx_ts": rx_ts,
+            }
+        )
+    stats["rows"] = write_csv(run_dir / "sync.csv", SYNC_COLUMNS, rows)
+    return stats
+
+
+def sync_segments(start: float, end: float, outage: Mapping[str, Any] | None) -> list[tuple[float, float]]:
+    down = (outage or {}).get("down_ts")
+    up = (outage or {}).get("up_ts")
+    if down is None or up is None:
+        return [(start, end)]
+    segments = []
+    if down > start:
+        segments.append((start, min(down, end)))
+    if up < end:
+        segments.append((max(up, start), end))
+    return segments
+
+
+def check_sync(
+    sync: bool,
+    arch: str,
+    rx_times: Sequence[float],
+    window: Mapping[str, float],
+    outage: Mapping[str, Any] | None,
+    settings: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    start, end = window["start"], window["end"]
+    in_window = [ts for ts in rx_times if start <= ts <= end]
+    record: dict[str, Any] = {
+        "expected": "on" if sync else "off",
+        "status": "pass",
+        "arrivals": len(rx_times),
+        "arrivals_in_window": len(in_window),
+        "segments": [],
+        "settings": list(settings),
+        "problems": [],
+        "warnings": [],
+    }
+    if not sync:
+        if rx_times:
+            record["status"] = "warning"
+            record["warnings"].append(f"{len(rx_times)} sync messages reached the cloud in a run without sync")
+        on = [f"{entry['vm']}/{entry['service']}" for entry in settings if entry.get("upstream_sync") == "on"]
+        if on:
+            record["status"] = "warning"
+            record["warnings"].append("UPSTREAM_SYNC on in a run without sync: " + ", ".join(on))
+        return record
+    if arch not in sync_messages.SYNC_PLACEMENTS:
+        record["status"] = "not_applicable"
+        record["warnings"].append(f"UPSTREAM_SYNC has no effect in the {arch} placement")
+        return record
+    for entry in settings:
+        if not entry.get("participant", True):
+            continue
+        if entry["verifiable"] and entry.get("upstream_sync") != "on":
+            record["problems"].append(f"{entry['vm']}/{entry['service']} runs with UPSTREAM_SYNC {entry.get('upstream_sync')}")
+        elif not entry["verifiable"]:
+            record["warnings"].append(f"{entry['vm']}/{entry['service']}: no sync_info series, setting not verified")
+    for low, high in sync_segments(start, end, outage):
+        count = sum(1 for ts in rx_times if low <= ts <= high)
+        record["segments"].append({"start": low, "end": high, "arrivals": count})
+        if high > low and count == 0:
+            record["problems"].append(f"no sync message reached the cloud between {low:.3f} and {high:.3f}")
+    record["status"] = "fail" if record["problems"] else "pass"
+    return record
