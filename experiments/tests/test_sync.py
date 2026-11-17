@@ -72,6 +72,13 @@ def test_sync_yml_has_90_paired_runs():
     assert [c.run_id for c in sync.plan()] == [c.run_id for c in load_matrix(MATRICES / "sync.yml").plan()]
 
 
+def test_longest_sync_run_id_is_the_one_the_gateway_test_uses():
+    sync = load_matrix(MATRICES / "sync.yml")
+    longest = max(len(condition.run_id) for condition in sync.conditions)
+    assert longest == 42
+    assert "outage-edge-rural-n100-i5-o600-sf0-sy1-k02" in {c.run_id for c in sync.conditions if len(c.run_id) == longest}
+
+
 def matrix_with_points(points, **factors):
     chosen = {"arch": ["fog"], "profile": ["good"], **factors}
     return build_matrix({"name": "p", "experiments": [{"name": "p", "factors": chosen, "points": points}]})

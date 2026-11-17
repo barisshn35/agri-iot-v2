@@ -76,8 +76,23 @@ Summary rules:
 - `count` is the number of accepted readings (duplicates, filtered and wrong-arch readings are not counted). `fields` has `count`, `min`, `mean` and `max` for every numeric measurement present in at least one reading of the window: `soil_moisture`, `temp_c`, `humidity`, `soil_moisture_30`, `soil_temp_c`, `pressure_hpa`, `lux`, `rain`.
 - `anomalies` counts readings of the device flagged by the Isolation Forest while the window was open.
 - `actuator_state` is the last confirmed valve state of the device by confirmation timestamp, `open` or `closed`, or `null` before the first confirmation. It carries over across windows.
-- A device without readings in a window gets no summary for it.
-- A window is sent at the first one-second tick after it closes. A window still open when the service stops is not sent.
+- A device without readings in a window gets no summary for it, not even an empty one, so a silent device shows up as missing summaries.
+- A window is sent at the first one-second tick after it closes. A window still open when the service stops is not sent, so the last partial window of a run never reaches the cloud.
+
+## Id lengths
+
+The `RUN_ID` limit is 48 characters (`experiments/agri_exp/matrix.py`, `services/vsensors`); the longest run id of `sync.yml` has 42 (`outage-edge-rural-n100-i5-o600-sf0-sy1-k02`). Every other limit is longer than what a 48-character run id produces:
+
+| Where | Limit | Longest value from a 48-character run id |
+|---|---|---|
+| `msg_id` of readings, commands, results, anomalies (`agri_common/schema.py`, `schemas/*.json`, checked by the gateway, decision and vsensors) | 128 | `<run_id>.<device_id>.<seq>`: 48 + 1 + 13 (`vs-edge1-0500`) + 1 + seq, 69 with a six-digit seq |
+| `device_id` (`ID_PATTERN`) | 64 | not built from the run id |
+| `sync_id` of an event | 128, longer ids are replaced by `h.<sha256>` | `anomaly.<msg_id>`, 77 with the value above |
+| ESP32 firmware (`MSG_ID_CAPACITY` 129, `PAYLOAD_CAPACITY` 512) | 128 | The field nodes build their own `msg_id` (`n1.<boot>.<epoch_ms>.<seq>`) and never carry a run id; commands to them reuse those ids |
+| Analysis (`analysis/load.py`) | none, ids are read as text | |
+| Monitor run folder names (`monitor/app/campaign.py`, `comparison.py`) | 128 | the run folder, named after the run id |
+
+`services/gateway/tests/test_long_ids.py` pushes a reading, a command and a sync event with the longest `sync.yml` run id and with a 48-character run id through the gateway in the `edge` and `fog` placements.
 
 ## Store-and-forward
 
