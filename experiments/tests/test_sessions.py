@@ -4,6 +4,8 @@ import json
 
 from conftest import Rig, one_run_matrix
 
+from agri_common.sync import forwarder_client_id
+
 from agri_exp import sessions
 
 OLD_RESULT = {"msg_id": "older-run.vs-edge1-0000.1", "arch": "fog", "profile": "good", "devices": 10, "t_sensor": 1790000000.0, "t_decision": 1790000000.1, "t_actuator": 1790000000.2}
@@ -184,3 +186,57 @@ def test_dry_run_prints_the_purge_and_connects_nothing(rig):
     rig.orchestrator(one_run_matrix()).run_one(one_run_matrix().conditions[0], 1)
     assert not [entry for entry in rig.connections if entry[3]]
     assert [line for line in rig.output if "clean_session connect and disconnect" in line and "orchestrator-fog" in line]
+
+
+def sync_backlog(rig):
+    forwarder, _ = service_session(rig, "cloud", "gateway-fog-sync", "sync/#")
+    forwarder.stop()
+    edge_forwarder, _ = service_session(rig, "fog", "gateway-edge1-sync", "sync/#")
+    edge_forwarder.stop()
+    broker(rig, "cloud").inject("sync/event/vs-edge1-0000", {"sync_id": "result.older-run.vs-edge1-0000.1"})
+    broker(rig, "fog").inject("sync/event/vs-edge1-0000", {"sync_id": "result.older-run.vs-edge1-0000.1"})
+
+
+def test_client_ids_include_the_sync_forwarder_of_every_node(rig):
+    ids = sessions.client_ids(rig.env)
+    for node in (*rig.env.edges, "fog", "cloud"):
+        assert forwarder_client_id(node) in ids
+    assert forwarder_client_id("fog") == "gateway-fog-sync"
+    assert len(ids) == len(set(ids))
+
+
+def test_queues_of_sync_clients_are_purged_and_the_check_passes(rig):
+    sync_backlog(rig)
+    for name in ("fog", "cloud"):
+        assert rig.testbed.broker_gauges(name)["broker_store_messages_count"] > rig.testbed.retained
+    status, meta = run(rig, one_run_matrix(arch=["fog"]))
+    assert status == "ok", meta["error"]
+    purge = meta["session_purge"]
+    assert purge["status"] == "pass"
+    for name in ("fog", "cloud"):
+        assert purge["purge"]["brokers"][name]["failed"] == []
+        assert purge["queues"]["brokers"][name]["queued"] == 0
+    assert "gateway-fog-sync" not in broker(rig, "cloud").sessions or not broker(rig, "cloud").sessions["gateway-fog-sync"].offline
+
+
+def test_without_the_sync_ids_their_queues_fail_the_run(rig, monkeypatch):
+    sync_backlog(rig)
+    original = sessions.client_ids
+    monkeypatch.setattr(sessions, "client_ids", lambda env: [client_id for client_id in original(env) if not client_id.endswith("-sync")])
+    status, meta = run(rig, one_run_matrix(arch=["fog"]))
+    assert status == "failed"
+    assert "fog: 1 messages still stored besides the retained ones" in meta["error"]
+    assert "cloud: 1 messages still stored besides the retained ones" in meta["error"]
+
+
+def test_purging_sync_ids_without_sync_sessions_is_harmless(rig):
+    assert not any(client_id.endswith("-sync") for broker_name in ("fog", "cloud") for client_id in broker(rig, broker_name).sessions)
+    status, _, meta = rig.run_single(one_run_matrix(arch=["edge"]))
+    assert status == "ok"
+    purge = meta["session_purge"]
+    assert purge["status"] == "pass"
+    assert set(purge["purge"]["client_ids"]) >= {forwarder_client_id(node) for node in ("fog", "cloud", *rig.env.edges)}
+    for name in ("fog", "cloud"):
+        assert purge["purge"]["brokers"][name]["failed"] == []
+        assert purge["queues"]["brokers"][name]["queued"] == 0
+

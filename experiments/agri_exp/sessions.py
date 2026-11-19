@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import Any, Callable, Sequence
 
 from agri_common.mqtt import BrokerClient, MqttClient
+from agri_common.sync import forwarder_client_id
 
 from . import prom
 from .envconfig import Env
@@ -24,7 +25,7 @@ BROKERS = ("fog", "cloud")
 def client_ids(env: Env) -> list[str]:
     ids = [f"vsensors-{edge}" for edge in env.edges]
     for node in [*env.edges, "fog", "cloud"]:
-        ids.extend((f"gateway-{node}", f"gateway-{node}-up", f"decision-{node}"))
+        ids.extend((f"gateway-{node}", f"gateway-{node}-up", forwarder_client_id(node), f"decision-{node}"))
     ids.extend(f"orchestrator-{name}" for name in BROKERS if name in env.brokers)
     return ids
 

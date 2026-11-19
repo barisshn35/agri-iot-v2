@@ -8,7 +8,7 @@ from typing import Mapping
 from agri_common import config as common
 from agri_common.config import ConfigError, Env, MqttSettings
 from agri_common.ids import DeviceFilter
-from agri_common.sync import SyncSettings, load_sync
+from agri_common.sync import SyncSettings, forwarder_client_id, load_sync
 from sfqueue import SFConfig
 
 METRICS_PORT = 9110
@@ -88,9 +88,9 @@ def load_config(values: Mapping[str, str] | None = None) -> Config:
     sync_upstream = None
     sync_sf = None
     if sync.active and sync_forward:
-        sync_upstream = common.load_mqtt(env, "UPSTREAM_MQTT_", f"gateway-{node_id}-sync", tls_default=True)
+        sync_upstream = common.load_mqtt(env, "UPSTREAM_MQTT_", forwarder_client_id(node_id), tls_default=True)
         sync_sf = SFConfig(
-            node=f"gateway-{node_id}-sync",
+            node=forwarder_client_id(node_id),
             enabled=sf.enabled,
             db_path=_sync_db_path(env, sf),
             max_messages=sf.max_messages,

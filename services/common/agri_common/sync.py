@@ -40,6 +40,10 @@ def load_sync(env: Env, placement: str) -> SyncSettings:
     )
 
 
+def forwarder_client_id(node_id: str) -> str:
+    return f"gateway-{node_id}-sync"
+
+
 def topic(kind: str, device_id: str) -> str:
     return f"{ROOT}/{kind}/{device_id}"
 
