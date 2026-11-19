@@ -89,9 +89,11 @@ The virtual energy family is in the old repository only. Its `full.yml` had six 
 | `latency` | `arch{edge,fog}` × `profile{good,rural,poor}` × `(devices, interval_s){(100, 5), (500, 5), (50, 1)}` | 18 | 54 |
 | `outage` | `arch{edge,fog}` × `outage_s{30,120,600}` × `store_forward{true,false}`, `rural`, 100 devices, 5 s | 12 | 36 |
 
+`matrices/procml.yml`: 36 runs in 18 conditions, estimated 8 h 3 min, own seed, randomized round order. Experiment `latency`, `profile` `good`, store-and-forward on, sync off, `arch{edge,fog,cloud}` × `(devices, interval_s){(10, 5), (50, 5), (100, 5)}`: `anomaly_mode: process` with 3 repetitions (27 runs) and `anomaly_mode: thread` as control with 1 repetition (9 runs). See "Anomaly process campaign".
+
 A matrix has `name`, `seed`, `randomize`, `defaults` (`repetitions`, `anomaly_rate`, `timing`, `outage_mode`) and `experiments`, each with `name`, `factors` and optional overrides. Durations accept `30`, `30s`, `2m`, `1h`. Unknown keys are refused.
 
-Factors: `arch`, `profile`, `devices`, `interval_s`, `outage_s` (default 0), `store_forward` (default `true`), `sync` (default `false`). All levels of `factors` are crossed. An experiment may add `points`, a list of mappings that each fix the same set of factors, such as `{devices: 100, interval_s: 5}`. Each point is crossed with the levels of the other factors, so pairs that are not a full cross can be named. A factor is either in `factors` or in `points`, not both.
+Factors: `arch`, `profile`, `devices`, `interval_s`, `outage_s` (default 0), `store_forward` (default `true`), `sync` (default `false`), `anomaly_mode` (`thread` or `process`, default `thread`). All levels of `factors` are crossed. An experiment may add `points`, a list of mappings that each fix the same set of factors, such as `{devices: 100, interval_s: 5}`. Each point is crossed with the levels of the other factors, so pairs that are not a full cross can be named. A factor is either in `factors` or in `points`, not both. An experiment name may appear more than once, for example with other repetitions; run ids must stay unique.
 
 | Timing key | Meaning |
 |---|---|
@@ -118,7 +120,7 @@ The same offline model with the real Isolation Forest, 40 devices at 5 s, 600 s,
 
 `anomaly_rate` is 0.02 in both matrices, the same as the contamination of the Isolation Forest, so `labels.csv` has content. The specification gives no value. This is a choice to review.
 
-Run id: `<experiment>-<arch>-<profile>-n<devices>-i<interval>[-o<outage_s>][-sf<0|1>][-sy1]-k<rep>`, `rep` counted from 0, at most 48 characters, the `RUN_ID` rule of `services/vsensors`. `-sy1` is added only when `sync` is `true`, so the run ids, seeds and plan of a matrix without `sync` are those it had before the factor existed. It appears in every reading as `msg_id` `<run_id>.<device_id>.<seq>`. Seed: the first 31 bits of `sha256("<matrix seed>:<run id>")`, so it does not depend on the order.
+Run id: `<experiment>-<arch>-<profile>-n<devices>-i<interval>[-o<outage_s>][-sf<0|1>][-sy1][-ap1]-k<rep>`, `rep` counted from 0, at most 48 characters, the `RUN_ID` rule of `services/vsensors`. `-sy1` is added only when `sync` is `true` and `-ap1` only when `anomaly_mode` is `process`, so the run ids, seeds and plan of a matrix without `sync` are those it had before the factor existed. It appears in every reading as `msg_id` `<run_id>.<device_id>.<seq>`. Seed: the first 31 bits of `sha256("<matrix seed>:<run id>")`, so it does not depend on the order.
 
 Order: repetition k of every condition forms round k, and each round is a permutation seeded with the matrix seed. The first round finishes before the second starts. The state file stores the plan, so a resumed campaign keeps its order.
 
@@ -147,6 +149,8 @@ The phases below are the only states of the run loop, apart from `idle` in `stat
 Devices are split evenly over the Edge VMs in inventory order, earlier VMs taking the remainder. Store-and-forward on is `--gateway-publisher sf_queue --store-and-forward on`; off is `direct` and `off` on every VM.
 
 Every run passes `--set UPSTREAM_SYNC=on` when `sync` is `true` and `--set UPSTREAM_SYNC=off` otherwise. With `on`, the expected containers and the `placement_check` also take the rows of `infra/compose/placement-sync.tsv`, today `fog/gateway` in the `edge` placement. The capture subscribes to `sync/event/+` and `sync/summary/+` on the Cloud broker in every run, so sync messages in a run without sync are seen too.
+
+A run with `anomaly_mode: process` also passes `--set ANOMALY_MODE=process`, and in the `edge` placement `--set DECISION_MEM_LIMIT=320m` to the Edge VMs, because the main process and the scoring process together come close to the default 256m (`services/decision/README.md`). A `thread` run passes nothing, so its commands are those of a matrix without the factor, and the compose default `thread` applies.
 
 ### Outage
 
@@ -367,7 +371,7 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `attempt` | int | From 1 |
 | `plan_index` | int | Position among the runs of this start, from 1 |
 | `matrix` | object | `name`, `sha256`, `seed` |
-| `condition` | object | `experiment`, `rep`, `arch`, `profile`, `devices`, `interval_s`, `outage_s`, `store_forward`, `sync`, `anomaly_rate`, `time_scale`, `outage_mode` (null without an outage) |
+| `condition` | object | `experiment`, `rep`, `arch`, `profile`, `devices`, `interval_s`, `outage_s`, `store_forward`, `sync`, `anomaly_mode`, `anomaly_rate`, `time_scale`, `outage_mode` (null without an outage) |
 | `timing` | object | The timing keys above, in seconds |
 | `edges` | list | Edge VM names |
 | `devices_per_edge` | object | VM name to device count |
@@ -377,6 +381,7 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `store_forward_check` | object or null | `expected`, `checked_at`, `verified`, `ok`, `mismatch`, `problems`, `services`. Each service: `vm`, `service`, `observed_info`, `observed_placement`, `observed_store_enabled`, `expected_info`, `expected_store_enabled`, `verifiable`, `ok` |
 | `sync_settings` | list | Effective upstream sync setting of every expected `decision` and `gateway`, from `sync_info` at the window start (window end if nothing is readable then): `vm`, `service`, `participant` (the decision services and the Fog gateway take part in sync), `verifiable`, `role` (`producer`, `forwarder` or empty), `upstream_sync` (`on`, `off`, or null when the service has no series), `summary_s` (`SYNC_SUMMARY_S` of a producer, `-` for the forwarder) |
 | `sync_check` | object or null | `expected` (`on` or `off`), `status`, `arrivals`, `arrivals_in_window`, `segments` (`start`, `end`, `arrivals`: the window without the outage, from `down_ts` to `up_ts`), `settings`, `problems`, `warnings`. With `sync`: `fail` when a segment has no sync arrival at the Cloud broker or a participant runs with `UPSTREAM_SYNC` off; `fail` makes the run `invalid`. `not_applicable` in the `cloud` placement. Without `sync`: `warning` when sync messages arrive or a service has it on, also copied to `warnings` |
+| `anomaly_mode_check` | object or null | `expected` (`thread` or `process`), `status` (`pass`, `fail`, `unverified`), `settings` (each expected decision service: `vm`, `service`, `verifiable`, `anomaly_mode`, from `decision_anomaly_mode` and `decision_info` at the window start, window end if nothing is readable then; no `decision_anomaly_mode` series means `thread`), `problems`. `fail` when a decision service runs another mode, or with `process` when a decision service cannot be read; `fail` makes the run `invalid`. With `thread` an unreadable service gives `unverified` and no failure |
 | `profile_check` | object | `status` (`pass`, `fail`, `skipped`), `detail`, `exits` (device to `delay_ms`, `jitter_ms`, `distribution`, `loss_pct`, `rate_kbit`, `limit`, `handle`, `record`). `skipped` means the run ended before the check. `fail` makes the run `failed` before the measurement |
 | `panel_check` | object or null | `status` (`skipped`, `clear`, `connected`, `unreachable`), `url`, `checked_at`, `attempts`, `brokers` (panel answer), `detail` |
 | `expected_containers` | list | `<vm>/<service>` from `placement.tsv`, without hub rows |
@@ -518,6 +523,17 @@ Everything received from that broker, one JSON object per line: `rx_ts`, `topic`
 5. `python run.py matrices/sync.yml`.
 
 Compare each sync run with its twin in `full`: the twin's run id is the sync run id without `-sy1`. `router_wan` and `router_counters.csv` hold the sync traffic on wan-a and wan-b, `sync.csv` what reached the cloud, and `service_metrics.csv` the `sync_*` counters.
+
+## Anomaly process campaign
+
+`matrices/procml.yml` measures the decision service with Isolation Forest scoring in a child process (`ANOMALY_MODE=process`, `services/decision/README.md`) against a `thread` control. It is its own campaign with its own state file and folder `<data_dir>/procml/`, run when no other campaign is running.
+
+1. Update the checkout on Monitoring, Fog, Cloud and every Edge VM.
+2. Rebuild only the decision image: `bash infra/compose/compose.sh --vm edge build decision` on every Edge VM, `--vm fog build decision` on Fog, `--vm cloud build decision` on Cloud. No other image changes and the broker ACLs stay as they are.
+3. `python run.py matrices/procml.yml --dry-run` shows 36 runs and the estimate, 8 h 3 min.
+4. `python run.py matrices/procml.yml`.
+
+A process run and its control share the run id except for `-ap1`. `anomaly_mode_check` in `meta.json` shows the mode each decision service ran.
 
 ## Field target
 

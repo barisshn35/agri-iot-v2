@@ -447,3 +447,24 @@ def test_upstream_sync_accepts_only_on_or_off(compose_copy, tools, value):
     result = switch(compose_copy, tools, "edge", "--vm", "fog", "--set", f"UPSTREAM_SYNC={value}", "--dry-run")
     assert result.returncode == 2
     assert "UPSTREAM_SYNC must be on or off" in result.stderr
+
+
+@needs_bash
+def test_anomaly_mode_and_decision_memory_are_kept_in_placement_env(compose_copy, tools):
+    result = switch(compose_copy, tools, "edge", "--vm", "edge", "--set", "ANOMALY_MODE=process", "--set", "DECISION_MEM_LIMIT=320m")
+    assert result.returncode == 0, result.stderr
+    env = read_env_file(compose_copy / "edge" / "placement.env")
+    assert env["ANOMALY_MODE"] == "process" and env["DECISION_MEM_LIMIT"] == "320m"
+
+
+@needs_bash
+@pytest.mark.parametrize("setting,message", [
+    ("ANOMALY_MODE=fork", "ANOMALY_MODE must be thread or process"),
+    ("ANOMALY_MODE=", "ANOMALY_MODE must be thread or process"),
+    ("DECISION_MEM_LIMIT=lots", "DECISION_MEM_LIMIT must be a size"),
+    ("DECISION_MEM_LIMIT=0m", "DECISION_MEM_LIMIT must be a size"),
+])
+def test_anomaly_mode_and_decision_memory_are_validated(compose_copy, tools, setting, message):
+    result = switch(compose_copy, tools, "edge", "--vm", "edge", "--set", setting, "--dry-run")
+    assert result.returncode == 2
+    assert message in result.stderr

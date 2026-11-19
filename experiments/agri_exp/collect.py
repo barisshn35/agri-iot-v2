@@ -688,3 +688,20 @@ def check_sync(
             record["problems"].append(f"no sync message reached the cloud between {low:.3f} and {high:.3f}")
     record["status"] = "fail" if record["problems"] else "pass"
     return record
+
+
+def check_anomaly_mode(expected: str, settings: list[dict[str, Any]]) -> dict[str, Any]:
+    record: dict[str, Any] = {"expected": expected, "status": "pass", "settings": settings, "problems": []}
+    for entry in settings:
+        name = f"{entry['vm']}/{entry['service']}"
+        if not entry["verifiable"]:
+            if expected != "thread":
+                record["problems"].append(f"{name}: no decision_info or decision_anomaly_mode series")
+            continue
+        if entry["anomaly_mode"] != expected:
+            record["problems"].append(f"{name} scores in mode {entry['anomaly_mode']}, expected {expected}")
+    if record["problems"]:
+        record["status"] = "fail"
+    elif not settings or not all(entry["verifiable"] for entry in settings):
+        record["status"] = "unverified"
+    return record

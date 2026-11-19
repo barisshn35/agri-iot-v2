@@ -180,6 +180,7 @@ class Testbed:
         self.forced_publisher: dict[str, str] = {}
         self.forced_enabled: dict[tuple[str, str], float] = {}
         self.no_sf_series = False
+        self.forced_anomaly_mode: dict[str, str] = {}
         self.metric_values: dict[str, float] = {}
         self.missing_metrics: set[str] = set()
         self.emit_results = True
@@ -359,6 +360,7 @@ class Testbed:
             devices=int(settings["EXPERIMENT_DEVICES"]),
             sync=sync,
             upstream_sync=settings.get("UPSTREAM_SYNC"),
+            anomaly_mode=settings.get("ANOMALY_MODE", "thread"),
         )
 
     def _chrony(self, vm: str) -> str:
@@ -527,6 +529,10 @@ class Testbed:
                 rows.append({"metric": {**base, "placement": self.config["arch"], "publisher": publisher}, "value": [at, "1"]})
             elif name == "decision_info" and service == "decision" and not self.no_sf_series:
                 rows.append({"metric": {**base, "placement": self.config["arch"], "store_and_forward": self.config["store_forward"]}, "value": [at, "1"]})
+            elif name == "decision_anomaly_mode" and service == "decision" and not self.no_sf_series:
+                mode = self.forced_anomaly_mode.get(vm, self.config.get("anomaly_mode", "thread"))
+                if mode != "thread":
+                    rows.append({"metric": {**base, "mode": mode}, "value": [at, "1"]})
             elif name == "sync_info" and service != "vsensors" and self.config.get("sync") and self.config["arch"] in ("edge", "fog"):
                 role = "producer" if service == "decision" else "forwarder"
                 if service == "gateway" and vm != "fog":

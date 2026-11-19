@@ -347,6 +347,16 @@ def test_edge_decision_limit():
     assert decision["mem_limit"] == "256m"
 
 
+def test_edge_decision_memory_can_be_raised_per_run():
+    assert stack("edge", {"DECISION_MEM_LIMIT": "320m"})["services"]["decision"]["mem_limit"] == "320m"
+
+
+@pytest.mark.parametrize("vm", ["edge", "fog", "cloud"])
+def test_decision_anomaly_mode_defaults_to_thread(vm):
+    assert services(vm)["decision"]["environment"]["ANOMALY_MODE"] == "thread"
+    assert stack(vm, {"ANOMALY_MODE": "process"})["services"]["decision"]["environment"]["ANOMALY_MODE"] == "process"
+
+
 @pytest.mark.parametrize("vm,cpus,memory", [("edge", 0.1, "96m"), ("fog", 0.2, "128m"), ("cloud", 0.2, "128m"), ("hub", 0.2, "128m")])
 def test_cadvisor(vm, cpus, memory):
     cadvisor = services(vm)["cadvisor"]

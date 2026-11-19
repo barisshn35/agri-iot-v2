@@ -38,7 +38,7 @@ This table is the single definition of names not fixed elsewhere. Use them uncha
 | Images | `agri-iot/<service>:<version>` |
 | Shared variables | `PLACEMENT`, `EDGE_ID`, `NODE_ID`, `NET_PROFILE`, `MQTT_HOST`, `MQTT_PORT`, `MQTT_USER`, `MQTT_PASSWORD`, `MQTT_TLS`, `MQTT_CA_FILE`, `UPSTREAM_MQTT_HOST`, `UPSTREAM_MQTT_PORT`, `UPSTREAM_MQTT_USER`, `UPSTREAM_MQTT_PASSWORD`, `DEVICE_FILTER`, `MGMT_IP`, `METRICS_PORT`, `DECISION_STORE_AND_FORWARD`, `GATEWAY_PUBLISHER`, `ANOMALY_RATE`, `ACK_TIMEOUT_S`, `UPSTREAM_MQTT_TLS`, `UPSTREAM_MQTT_CA_FILE`, `MQTT_KEEPALIVE_S`, `DEDUP_SIZE`, `LOG_LEVEL` |
 | Queue variables | `SF_DB_PATH`, `SF_MAX_MESSAGES`, `SF_DRAIN_RATE`, `SF_MAX_INFLIGHT`, `SF_INFLIGHT_TIMEOUT_S`, `SF_STATUS_INTERVAL_S`, `SF_SQLITE_SYNC` |
-| Decision variables | `EXPERIMENT_DEVICES`, `ANOMALY_QUEUE_SIZE` |
+| Decision variables | `EXPERIMENT_DEVICES`, `ANOMALY_QUEUE_SIZE`, `ANOMALY_MODE` (`thread` default, `process` scores in a child process, see `services/decision/README.md`) |
 | Gateway variables | `RAW_PREFIX`, `MAX_PAYLOAD_BYTES`, `FUTURE_TOLERANCE_S` |
 | Upstream sync variables | `UPSTREAM_SYNC`, `SYNC_SUMMARY_S`, `SYNC_FORWARD`, `SYNC_SF_DB_PATH`, see `docs/upstream-sync.md` |
 | Upstream sync topics | `sync/event/<device_id>`, `sync/summary/<device_id>` |
