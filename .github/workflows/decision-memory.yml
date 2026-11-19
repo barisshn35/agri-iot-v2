@@ -1,0 +1,91 @@
+name: decision-memory
+
+on:
+  workflow_dispatch:
+    inputs:
+      readings:
+        description: Readings per device
+        default: "130"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'feat/anomaly-process'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [thread, process]
+        memory: [256m, 320m]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the load generator client
+        run: python -m pip install paho-mqtt==2.1.0
+      - name: Build the decision image
+        run: docker build -f services/decision/Dockerfile -t agri-iot/decision:ci services
+      - name: Pull the broker image
+        run: docker pull eclipse-mosquitto:2.0.20
+      - name: Measure
+        run: |
+          python .github/scripts/decision_memory.py \
+            --mode "${{ matrix.mode }}" --memory "${{ matrix.memory }}" --cpus 0.25 \
+            --devices 50 --rate 10 --readings "${{ inputs.readings || '130' }}" \
+            --output "memory-${{ matrix.mode }}-${{ matrix.memory }}.json"
+      - name: Job summary
+        if: always()
+        run: |
+          python - "memory-${{ matrix.mode }}-${{ matrix.memory }}.json" >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json, sys
+          from pathlib import Path
+          path = Path(sys.argv[1])
+          if not path.exists():
+              print(f"no result file {path}")
+              sys.exit(0)
+          r = json.loads(path.read_text())
+          print(f"### decision {r['mode']} at {r['memory']}, cpus {r['cpus']}")
+          print()
+          print("| Field | Value |")
+          print("|---|---|")
+          for key in ("memory_peak_mb", "memory_current_max_mb", "memory_current_end_mb", "main_rss_peak_mb", "child_rss_peak_mb", "oom_killed", "oom_kill", "oom_events", "running_at_end", "published", "accepted", "scored", "no_model", "dropped", "trainings", "elapsed_s", "error"):
+              if key in r:
+                  print(f"| {key} | {r[key]} |")
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: memory-${{ matrix.mode }}-${{ matrix.memory }}
+          path: memory-${{ matrix.mode }}-${{ matrix.memory }}.json
+          if-no-files-found: warn
+
+  summary:
+    needs: measure
+    if: always() && needs.measure.result != 'skipped'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: memory-*
+          merge-multiple: true
+      - name: Summary table
+        run: |
+          python - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json
+          from pathlib import Path
+          rows = [json.loads(path.read_text()) for path in sorted(Path(".").glob("memory-*.json"))]
+          order = {"thread": 0, "process": 1}
+          rows.sort(key=lambda r: (order.get(r["mode"], 9), r["memory"]))
+          print("## Decision memory, Edge settings (cpus 0.25)")
+          print()
+          print("| Mode | mem_limit | memory.peak MB | memory.current max MB | Main RSS peak MB | Child RSS peak MB | OOMKilled | oom_kill | Running at end | Scored | no_model | Dropped | Trainings |")
+          print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+          for r in rows:
+              print(f"| {r['mode']} | {r['memory']} | {r.get('memory_peak_mb')} | {r.get('memory_current_max_mb')} | {r.get('main_rss_peak_mb')} | {r.get('child_rss_peak_mb')} | {r.get('oom_killed')} | {r.get('oom_kill')} | {r.get('running_at_end')} | {r.get('scored')} | {r.get('no_model')} | {r.get('dropped')} | {r.get('trainings')} |")
+          EOF
+          cat "$GITHUB_STEP_SUMMARY"
