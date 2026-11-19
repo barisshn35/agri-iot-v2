@@ -15,9 +15,9 @@ ARCHES = ("edge", "fog", "cloud")
 PROFILES = ("good", "rural", "poor")
 PROFILE_ALIASES = {"bad": "poor"}
 OUTAGE_MODES = ("link", "loss")
-FACTORS = ("arch", "profile", "devices", "interval_s", "outage_s", "store_forward")
+FACTORS = ("arch", "profile", "devices", "interval_s", "outage_s", "store_forward", "sync")
 REQUIRED_FACTORS = ("arch", "profile", "devices", "interval_s")
-FACTOR_DEFAULTS: dict[str, Any] = {"outage_s": 0, "store_forward": True}
+FACTOR_DEFAULTS: dict[str, Any] = {"outage_s": 0, "store_forward": True, "sync": False}
 TIMING_DEFAULTS = {
     "warmup_s": 60.0,
     "measure_s": 600.0,
@@ -27,7 +27,7 @@ TIMING_DEFAULTS = {
     "cooldown_s": 5.0,
     "overhead_s": 90.0,
 }
-RE_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_:-]{0,39}")
+RE_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_:-]{0,47}")
 RE_NAME = re.compile(r"[a-z0-9][a-z0-9_]{0,15}")
 MAX_OUTAGE_S = 86400
 DEFAULT_TIME_SCALE = 60.0
@@ -64,6 +64,7 @@ class Condition:
     time_scale: float
     outage_mode: str
     timing: Timing
+    sync: bool = False
 
     @property
     def base_key(self) -> str:
@@ -93,6 +94,7 @@ class Condition:
             "interval_s": self.interval_s,
             "outage_s": self.outage_s,
             "store_forward": self.store_forward,
+            "sync": self.sync,
             "anomaly_rate": self.anomaly_rate,
             "time_scale": self.time_scale,
             "outage_mode": self.outage_mode if self.has_outage else None,
@@ -172,7 +174,7 @@ def _normalise_factor(key: str, value: Any) -> Any:
         if seconds != int(seconds) or seconds > MAX_OUTAGE_S:
             raise MatrixError(f"outage_s must be whole seconds up to {MAX_OUTAGE_S}, got {value!r}")
         return int(seconds)
-    if key == "store_forward":
+    if key in ("store_forward", "sync"):
         return _as_bool(value)
     raise MatrixError(f"unknown factor {key!r}, allowed: {', '.join(FACTORS)}")
 
@@ -198,10 +200,12 @@ def make_run_id(experiment: str, factors: Mapping[str, Any], rep: int) -> str:
         parts.append(f"o{factors['outage_s']}")
     if factors["outage_s"] > 0 or not factors["store_forward"]:
         parts.append("sf1" if factors["store_forward"] else "sf0")
+    if factors.get("sync"):
+        parts.append("sy1")
     parts.append(f"k{rep:02d}")
     run_id = "-".join(parts)
     if not RE_RUN_ID.fullmatch(run_id):
-        raise MatrixError(f"run id {run_id!r} breaks the RUN_ID rule, at most 40 characters")
+        raise MatrixError(f"run id {run_id!r} breaks the RUN_ID rule, at most 48 characters")
     return run_id
 
 
@@ -222,9 +226,11 @@ def _time_scale(value: Any) -> float:
     return float(value)
 
 
-def _levels(name: str, factors: Mapping[str, Any]) -> dict[str, list[Any]]:
+def _levels(name: str, factors: Mapping[str, Any], skip: Iterable[str] = ()) -> dict[str, list[Any]]:
     levels: dict[str, list[Any]] = {}
     for key in FACTORS:
+        if key in skip:
+            continue
         raw = factors.get(key, FACTOR_DEFAULTS.get(key))
         raw = raw if isinstance(raw, list) else [raw]
         if not raw:
@@ -245,7 +251,7 @@ def _build_experiment(experiment, index, defaults, base_timing, seed, names, war
     if name in names:
         raise MatrixError(f"duplicate experiment name {name!r}")
     names.add(name)
-    unknown = set(experiment) - {"name", "factors", "repetitions", "timing", "anomaly_rate", "time_scale", "outage_mode", "description"}
+    unknown = set(experiment) - {"name", "factors", "points", "repetitions", "timing", "anomaly_rate", "time_scale", "outage_mode", "description"}
     if unknown:
         raise MatrixError(f"{name}: unknown keys {sorted(unknown)}")
     repetitions = experiment.get("repetitions", defaults.get("repetitions", 1))
@@ -263,15 +269,22 @@ def _build_experiment(experiment, index, defaults, base_timing, seed, names, war
     for key in factors:
         if key not in FACTORS:
             raise MatrixError(f"{name}: unknown factor {key!r}")
+    points = _points(name, experiment.get("points"), factors)
+    point_keys = set(points[0])
     for key in REQUIRED_FACTORS:
-        if key not in factors:
+        if key not in factors and key not in point_keys:
             raise MatrixError(f"{name}: factor {key!r} is required")
-    levels = _levels(name, factors)
-    if len(levels["store_forward"]) > 1 and not any(level > 0 for level in levels["outage_s"]):
+    levels = _levels(name, factors, point_keys)
+    if len(levels.get("store_forward", [])) > 1 and not any(level > 0 for level in levels.get("outage_s", [0])):
         warnings.append(f"{name}: store_forward varies without an outage, the factor has no effect")
+    free = [key for key in FACTORS if key not in point_keys]
+    combinations = []
+    for combination in itertools.product(*(levels[key] for key in free)):
+        for point in points:
+            merged = {**dict(zip(free, combination)), **point}
+            combinations.append({key: merged[key] for key in FACTORS})
     conditions = []
-    for combination in itertools.product(*(levels[key] for key in FACTORS)):
-        chosen = dict(zip(FACTORS, combination))
+    for chosen in combinations:
         for rep in range(repetitions):
             run_id = make_run_id(name, chosen, rep)
             conditions.append(
@@ -288,6 +301,26 @@ def _build_experiment(experiment, index, defaults, base_timing, seed, names, war
                 )
             )
     return conditions
+
+
+def _points(name: str, raw: Any, factors: Mapping[str, Any]) -> list[dict[str, Any]]:
+    if raw is None:
+        return [{}]
+    if not isinstance(raw, list) or not raw or not all(isinstance(point, dict) and point for point in raw):
+        raise MatrixError(f"{name}: points must be a non-empty list of mappings")
+    keys = set(raw[0])
+    for point in raw:
+        if set(point) != keys:
+            raise MatrixError(f"{name}: every point must name the same factors")
+    for key in sorted(keys):
+        if key not in FACTORS:
+            raise MatrixError(f"{name}: unknown factor {key!r} in points")
+        if key in factors:
+            raise MatrixError(f"{name}: factor {key!r} is given in factors and in points")
+    points = [{key: _normalise_factor(key, point[key]) for key in sorted(keys)} for point in raw]
+    if len({tuple(point.items()) for point in points}) != len(points):
+        raise MatrixError(f"{name}: duplicate points")
+    return points
 
 
 def build_matrix(data: Any) -> Matrix:

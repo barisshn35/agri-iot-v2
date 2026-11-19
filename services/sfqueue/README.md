@@ -35,6 +35,8 @@ Registered into the registry the service passes in.
 | `sf_oldest_message_age_seconds` | Age of the oldest row |
 | `sf_link_up` | 1 when the broker link is up |
 
+A second queue in the same process passes `metric_prefix`, for example `sync`, and gets the same set as `sync_queue_length`, `sync_drain_seconds` and so on. `status=False` turns off its status messages. The gateway's sync forwarder uses both.
+
 ## Environment
 
 `SF_DB_PATH`, `SF_MAX_MESSAGES` (100000), `SF_DRAIN_RATE` (2000), `SF_MAX_INFLIGHT` (500), `SF_INFLIGHT_TIMEOUT_S` (30), `SF_STATUS_INTERVAL_S` (5), `SF_SQLITE_SYNC` (`normal` survives a killed process, `full` also survives power loss).

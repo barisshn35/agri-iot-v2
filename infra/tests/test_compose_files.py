@@ -457,3 +457,17 @@ def test_docker_compose_config(vm):
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_upstream_sync_is_off_by_default_and_only_on_the_sync_path():
+    fog = services("fog")
+    assert fog["gateway"]["environment"]["UPSTREAM_SYNC"] == "off"
+    assert fog["gateway"]["environment"]["SYNC_FORWARD"] == "on"
+    for vm in ("fog", "edge"):
+        decision = services(vm)["decision"]["environment"]
+        assert decision["UPSTREAM_SYNC"] == "off" and decision["SYNC_SUMMARY_S"] == "60"
+    assert "SYNC_FORWARD" not in services("edge")["gateway"]["environment"]
+    assert "UPSTREAM_SYNC" not in services("cloud")["decision"]["environment"]
+    on = stack("fog", {"UPSTREAM_SYNC": "on", "SYNC_SUMMARY_S": "30"})["services"]
+    assert on["gateway"]["environment"]["UPSTREAM_SYNC"] == "on"
+    assert on["decision"]["environment"]["SYNC_SUMMARY_S"] == "30"

@@ -11,7 +11,7 @@ from agri_common.config import ConfigError, Env, MqttSettings
 METRICS_PORT = 9109
 MODES = ("synthetic", "dataset", "replay")
 DEFAULT_TIME_SCALE = {"synthetic": 60.0, "dataset": 60.0, "replay": 1.0}
-_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_:-]{0,39}")
+_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_:-]{0,47}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -59,7 +59,7 @@ def load_settings(values: Mapping[str, str] | None = None) -> Settings:
     mode = env.choice("VSENSORS_MODE", MODES, "synthetic")
     run_id = env.text("RUN_ID", f"{edge_id}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}")
     if not _RUN_ID.fullmatch(run_id):
-        raise ConfigError(f"RUN_ID must be letters, digits, '_', ':' or '-', at most 40, got {run_id!r}")
+        raise ConfigError(f"RUN_ID must be letters, digits, '_', ':' or '-', at most 48, got {run_id!r}")
     return Settings(
         placement=placement,
         edge_id=edge_id,

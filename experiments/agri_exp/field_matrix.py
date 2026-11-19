@@ -99,7 +99,7 @@ def make_run_id(experiment: str, arch: str, tls: bool, fault: str | None, fault_
     parts.append(f"k{rep:02d}")
     run_id = "-".join(parts)
     if not RE_RUN_ID.fullmatch(run_id):
-        raise MatrixError(f"run id {run_id!r} breaks the RUN_ID rule, at most 40 characters")
+        raise MatrixError(f"run id {run_id!r} breaks the RUN_ID rule, at most 48 characters")
     return run_id
 
 

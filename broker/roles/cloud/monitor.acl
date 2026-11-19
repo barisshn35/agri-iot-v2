@@ -4,3 +4,5 @@ topic read agri/anomaly/+
 topic read agri/power/+
 topic read agri/status/+
 topic read agri/results/+
+topic read sync/event/+
+topic read sync/summary/+

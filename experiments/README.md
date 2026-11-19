@@ -82,7 +82,16 @@ The virtual energy family is in the old repository only. Its `full.yml` had six 
 | `latency` | `arch{edge,fog,cloud}` × `profile{good,rural,poor}` × `devices{10,50,100,500,1000}` × `interval_s{5,1}` | 90 | 270 |
 | `outage` | `arch{edge,fog,cloud}` × `outage_s{30,120,600}` × `store_forward{true,false}`, `rural`, 100 devices, 5 s | 18 | 54 |
 
+`matrices/sync.yml`: 90 runs in 30 conditions, estimated 23 h 49 min 30 s, every run with `sync: true` (upstream sync on, `docs/upstream-sync.md`). Same seed, timing, repetitions, `anomaly_rate`, `time_scale` and randomized round order as `full.yml`. Each run is the twin of a `full.yml` run: the same factors and the same experiment name, so the run id differs only by `-sy1`.
+
+| Family | Factors | Conditions | Runs |
+|---|---|---|---|
+| `latency` | `arch{edge,fog}` × `profile{good,rural,poor}` × `(devices, interval_s){(100, 5), (500, 5), (50, 1)}` | 18 | 54 |
+| `outage` | `arch{edge,fog}` × `outage_s{30,120,600}` × `store_forward{true,false}`, `rural`, 100 devices, 5 s | 12 | 36 |
+
 A matrix has `name`, `seed`, `randomize`, `defaults` (`repetitions`, `anomaly_rate`, `timing`, `outage_mode`) and `experiments`, each with `name`, `factors` and optional overrides. Durations accept `30`, `30s`, `2m`, `1h`. Unknown keys are refused.
+
+Factors: `arch`, `profile`, `devices`, `interval_s`, `outage_s` (default 0), `store_forward` (default `true`), `sync` (default `false`). All levels of `factors` are crossed. An experiment may add `points`, a list of mappings that each fix the same set of factors, such as `{devices: 100, interval_s: 5}`. Each point is crossed with the levels of the other factors, so pairs that are not a full cross can be named. A factor is either in `factors` or in `points`, not both.
 
 | Timing key | Meaning |
 |---|---|
@@ -109,7 +118,7 @@ The same offline model with the real Isolation Forest, 40 devices at 5 s, 600 s,
 
 `anomaly_rate` is 0.02 in both matrices, the same as the contamination of the Isolation Forest, so `labels.csv` has content. The specification gives no value. This is a choice to review.
 
-Run id: `<experiment>-<arch>-<profile>-n<devices>-i<interval>[-o<outage_s>][-sf<0|1>]-k<rep>`, `rep` counted from 0, at most 40 characters, the `RUN_ID` rule of `services/vsensors`. It appears in every reading as `msg_id` `<run_id>.<device_id>.<seq>`. Seed: the first 31 bits of `sha256("<matrix seed>:<run id>")`, so it does not depend on the order.
+Run id: `<experiment>-<arch>-<profile>-n<devices>-i<interval>[-o<outage_s>][-sf<0|1>][-sy1]-k<rep>`, `rep` counted from 0, at most 48 characters, the `RUN_ID` rule of `services/vsensors`. `-sy1` is added only when `sync` is `true`, so the run ids, seeds and plan of a matrix without `sync` are those it had before the factor existed. It appears in every reading as `msg_id` `<run_id>.<device_id>.<seq>`. Seed: the first 31 bits of `sha256("<matrix seed>:<run id>")`, so it does not depend on the order.
 
 Order: repetition k of every condition forms round k, and each round is a permutation seeded with the matrix seed. The first round finishes before the second starts. The state file stores the plan, so a resumed campaign keeps its order.
 
@@ -136,6 +145,8 @@ The phases below are the only states of the run loop, apart from `idle` in `stat
 | `collect` | Writes the data files and decides the status |
 
 Devices are split evenly over the Edge VMs in inventory order, earlier VMs taking the remainder. Store-and-forward on is `--gateway-publisher sf_queue --store-and-forward on`; off is `direct` and `off` on every VM.
+
+Every run passes `--set UPSTREAM_SYNC=on` when `sync` is `true` and `--set UPSTREAM_SYNC=off` otherwise. With `on`, the expected containers and the `placement_check` also take the rows of `infra/compose/placement-sync.tsv`, today `fog/gateway` in the `edge` placement. The capture subscribes to `sync/event/+` and `sync/summary/+` on the Cloud broker in every run, so sync messages in a run without sync are seen too.
 
 ### Outage
 
@@ -314,6 +325,7 @@ All paths are below `<data_dir>/<matrix name>/`. Timestamps are epoch seconds, U
     router_counters.csv
     resources.csv
     service_metrics.csv
+    sync.csv
     mqtt_fog.jsonl.gz
     mqtt_cloud.jsonl.gz
 ```
@@ -355,7 +367,7 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `attempt` | int | From 1 |
 | `plan_index` | int | Position among the runs of this start, from 1 |
 | `matrix` | object | `name`, `sha256`, `seed` |
-| `condition` | object | `experiment`, `rep`, `arch`, `profile`, `devices`, `interval_s`, `outage_s`, `store_forward`, `anomaly_rate`, `time_scale`, `outage_mode` (null without an outage) |
+| `condition` | object | `experiment`, `rep`, `arch`, `profile`, `devices`, `interval_s`, `outage_s`, `store_forward`, `sync`, `anomaly_rate`, `time_scale`, `outage_mode` (null without an outage) |
 | `timing` | object | The timing keys above, in seconds |
 | `edges` | list | Edge VM names |
 | `devices_per_edge` | object | VM name to device count |
@@ -363,6 +375,8 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `window` | object or null | `start`, `end`, `seconds`. Measurement window on the Monitoring clock. Null if not reached |
 | `outage` | object or null | `requested_s`, `mode`, `down_ts`, `up_ts`, `duration_s`, `exit_code`, `source` (`outage.sh stdout`) |
 | `store_forward_check` | object or null | `expected`, `checked_at`, `verified`, `ok`, `mismatch`, `problems`, `services`. Each service: `vm`, `service`, `observed_info`, `observed_placement`, `observed_store_enabled`, `expected_info`, `expected_store_enabled`, `verifiable`, `ok` |
+| `sync_settings` | list | Effective upstream sync setting of every expected `decision` and `gateway`, from `sync_info` at the window start (window end if nothing is readable then): `vm`, `service`, `participant` (the decision services and the Fog gateway take part in sync), `verifiable`, `role` (`producer`, `forwarder` or empty), `upstream_sync` (`on`, `off`, or null when the service has no series), `summary_s` (`SYNC_SUMMARY_S` of a producer, `-` for the forwarder) |
+| `sync_check` | object or null | `expected` (`on` or `off`), `status`, `arrivals`, `arrivals_in_window`, `segments` (`start`, `end`, `arrivals`: the window without the outage, from `down_ts` to `up_ts`), `settings`, `problems`, `warnings`. With `sync`: `fail` when a segment has no sync arrival at the Cloud broker or a participant runs with `UPSTREAM_SYNC` off; `fail` makes the run `invalid`. `not_applicable` in the `cloud` placement. Without `sync`: `warning` when sync messages arrive or a service has it on, also copied to `warnings` |
 | `profile_check` | object | `status` (`pass`, `fail`, `skipped`), `detail`, `exits` (device to `delay_ms`, `jitter_ms`, `distribution`, `loss_pct`, `rate_kbit`, `limit`, `handle`, `record`). `skipped` means the run ended before the check. `fail` makes the run `failed` before the measurement |
 | `panel_check` | object or null | `status` (`skipped`, `clear`, `connected`, `unreachable`), `url`, `checked_at`, `attempts`, `brokers` (panel answer), `detail` |
 | `expected_containers` | list | `<vm>/<service>` from `placement.tsv`, without hub rows |
@@ -374,7 +388,7 @@ The folder of an earlier attempt, moved when the run starts again. `<n>` is the 
 | `gaps` | list | `{"kind", "detail"}` |
 | `warnings` | list | Text |
 | `brokers` | object | `fog`, `cloud`, each `address`, `tls`, `user`, `ever_connected`, `connected_at_stop`, `disconnects`, `messages` |
-| `messages` | object or null | `primary_broker`, `results`, `anomaly`, `readings` (null without an outage), each `rows`, `duplicates`, `per_broker`; `rejected` (reason to count), `foreign_run`, `wrong_arch` |
+| `messages` | object or null | `primary_broker`, `results`, `anomaly`, `readings` (null without an outage), each `rows`, `duplicates`, `per_broker`; `rejected` (reason to count), `foreign_run`, `wrong_arch`; `sync` with `rows`, `duplicates` (repeats by `sync_id`), `invalid`, `events`, `summaries` |
 | `labels` | object or null | `file`, `rows`, `missing_edges`, `edges`. Each edge: `found`, `rows`, `stale_rows` |
 | `clock_offset` | object | `reference` (`monitoring`), `threshold_ms`, `max_abs_offset_ms` (largest `\|offset_ms\|`, against Monitoring). `start`, `end`: VM to null or `basis` (`reference` for Monitoring, `sourcestats` otherwise), `offset_ms` (sourcestats `Offset` of 10.20.0.10; null when it is missing), `std_dev_ms`, `last_sample_ms` (raw last sample of `sources`, information only), `system_offset_ms` (tracking `System time`), `reference_id`, `reference`, `stratum`, `leap`, `last_offset_ms`, `rms_offset_ms`, `max_error_ms`, `ok`. Monitoring adds `local_reference`; the others add `tracks_reference`, `source` (`state`, `stratum`, `reach`, `offset_ms`, `error_ms`) and `sourcestats` (`samples`, `span_s`, `offset_ms`, `std_dev_ms`) |
 | `clock_window` | object | Clock check over the measurement window: `status` (`pass`, `fail`, `incomplete`, `skipped`), `threshold_ms`, `reference` (Monitoring address), `path` (VMs whose clocks stamp the run's times), `vms` (VM to `on_path`, `basis` (`tracking.log`, or `chronyc tracking` for Monitoring), from `tracking.log`: `updates`, `references`, `max_abs_offset_ms`, `max_offset_sd_ms`, `over_threshold_from`, `over_threshold_to`; for Monitoring `tracking` with `start` and `end` (`reference_id`, `reference`, `stratum`, `leap`); from Prometheus: `sync_status_min`, and as information `timex_max_abs_offset_ms`, `timex_max_estimated_error_ms`), `problems`, `missing`, and as information `reference_jump_suspected` (bool), `vm_jump_suspected` (VM or null). `fail` makes the run `invalid` |
@@ -475,13 +489,35 @@ run_id,phase,ts,job,vm,metric,labels,value
 
 `job` is `decision`, `gateway` or `vsensors`. `labels` is `key=value` pairs joined by `,`, sorted, for example `kind=sensors,result=accepted`, without `job`, `vm`, `instance`, `role`. Parse this column with the CSV reader, since it is quoted when it has commas.
 
-Metrics: `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `decision_messages_total`, `decision_commands_total`, `decision_results_total`, `decision_outputs_total`, `decision_anomalies_total`, `decision_inference_seconds_sum`, `decision_inference_seconds_count`, `gw_received_messages_total`, `gw_routed_messages_total`, `gw_invalid_messages_total`, `sf_queue_length`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `sf_drain_seconds`, `sf_drains_total`, `vs_messages_published_total`, `vs_publish_errors_total`, `vs_skipped_ticks_total`.
+Metrics: `decision_anomaly_dropped_total`, `decision_ack_timeouts_total`, `decision_messages_total`, `decision_commands_total`, `decision_results_total`, `decision_outputs_total`, `decision_anomalies_total`, `decision_inference_seconds_sum`, `decision_inference_seconds_count`, `gw_received_messages_total`, `gw_routed_messages_total`, `gw_invalid_messages_total`, `sf_queue_length`, `sf_lost_messages_total`, `sf_dropped_messages_total`, `sf_drain_seconds`, `sf_drains_total`, `vs_messages_published_total`, `vs_publish_errors_total`, `vs_skipped_ticks_total`, and for upstream sync `sync_produced_messages_total`, `sync_handoff_messages_total`, `sync_received_messages_total`, `sync_forwarded_messages_total`, `sync_deduplicated_messages_total`, `sync_queue_length`, `sync_lost_messages_total`, `sync_dropped_messages_total`, `sync_drained_messages_total`, `sync_drain_seconds`, `sync_drains_total`. The `sync_*` series exist only in runs with sync on.
 
 Services restart in every run, so counters start near 0 when the fleet starts. A counter at `final` is the total since the service started: for `decision` and `gateway`, which run until `teardown`, the value at the end of `drain`; for `vsensors`, the last scrape before its container stopped, so up to one scrape interval (10 s) of the last messages can be missing; `end` minus `start` is the count inside the window. `sf_drain_seconds` is a gauge and holds the last completed drain, so read it at `final`. A store-and-forward-off run counts its losses in `sf_lost_messages_total` of each service.
 
+### sync.csv
+
+One row per `sync_id` that reached the Cloud broker, in arrival order, written in every run (header only without sync). Repeats are counted in `messages.sync.duplicates`, messages that fail the check in `messages.sync.invalid`.
+
+```
+run_id,msg_id,kind,event,device_id,ts,window_start,window_end,payload_bytes,rx_ts
+```
+
+`msg_id` is the `sync_id`. `kind` is `event` or `summary`; `event` is `result` or `anomaly` for events, empty for summaries. `ts` is `t_actuator` of a result event or `ts` of an anomaly event, empty for summaries; `window_start` and `window_end` are set for summaries only. `payload_bytes` is the payload size as received. `rx_ts` is the arrival at the orchestrator.
+
 ### mqtt_fog.jsonl.gz and mqtt_cloud.jsonl.gz
 
-Everything received from that broker, one JSON object per line: `rx_ts`, `topic`, `payload` (the message as a string, unparsed). Topics: `agri/results/+`, `agri/actuator/+`, `agri/anomaly/+`, `agri/status/+`, and `agri/sensors/+` in outage runs. Latency runs do not capture readings, to keep the disk usage low; use `vs_messages_published_total` and `decision_messages_total` there. Compare `agri/status/router` to `outage.csv` only as a check.
+Everything received from that broker, one JSON object per line: `rx_ts`, `topic`, `payload` (the message as a string, unparsed). Topics: `agri/results/+`, `agri/actuator/+`, `agri/anomaly/+`, `agri/status/+`, and `agri/sensors/+` in outage runs; on the Cloud broker also `sync/event/+` and `sync/summary/+`. Latency runs do not capture readings, to keep the disk usage low; use `vs_messages_published_total` and `decision_messages_total` there. Compare `agri/status/router` to `outage.csv` only as a check.
+
+## Upstream sync campaign
+
+`matrices/sync.yml` runs after `full.yml` has finished, with a checkout of this branch on every VM and images built from it. It is its own campaign: its own `state.json`, `campaign.json` and folder `<data_dir>/sync/`, so it never touches the `full` campaign or its state file.
+
+1. Let `full.yml` finish. Do not change the checkout during a campaign: the state file checks the matrix sha256, and the VMs must run the code the campaign started with.
+2. Update the checkout on Monitoring, Fog, Cloud and every Edge VM, and rebuild the images: `bash infra/compose/compose.sh --vm <role> build` on each VM.
+3. Rebuild the ACL files of the Fog and the Cloud broker, so `decision` and `gateway` on Fog and `gateway` and `monitor` on Cloud get the `sync/` grants: every `broker/add-user.sh` call rewrites the whole `acl` file of its tier from `broker/roles/`, so one call per tier for an existing user with its current password is enough (`broker/README.md`). Then restart both brokers.
+4. `python run.py matrices/sync.yml --dry-run` shows 90 runs and the estimate, 23 h 49 min 30 s.
+5. `python run.py matrices/sync.yml`.
+
+Compare each sync run with its twin in `full`: the twin's run id is the sync run id without `-sy1`. `router_wan` and `router_counters.csv` hold the sync traffic on wan-a and wan-b, `sync.csv` what reached the cloud, and `service_metrics.csv` the `sync_*` counters.
 
 ## Field target
 

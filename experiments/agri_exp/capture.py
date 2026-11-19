@@ -4,14 +4,17 @@ import json
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Protocol, Sequence
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
+from agri_common import sync as sync_messages
 from agri_common.mqtt import BrokerClient, MqttClient
 
 from .envconfig import Env
 
 BASE_TOPICS = ("agri/results/+", "agri/actuator/+", "agri/anomaly/+", "agri/status/+")
 SENSOR_TOPIC = "agri/sensors/+"
+SYNC_BROKER = "cloud"
+SYNC_TOPICS = tuple(sync_messages.TOPIC_FILTERS)
 
 
 def topics_for(has_outage: bool) -> list[str]:
@@ -22,8 +25,12 @@ def raw_file(run_dir: Path, broker: str) -> Path:
     return run_dir / f"mqtt_{broker}.jsonl"
 
 
+def sync_topics() -> dict[str, list[str]]:
+    return {SYNC_BROKER: list(SYNC_TOPICS)}
+
+
 class Capture(Protocol):
-    def start(self, run_dir: Path, topics: Sequence[str]) -> None: ...
+    def start(self, run_dir: Path, topics: Sequence[str], broker_topics: Mapping[str, Sequence[str]] | None = None) -> None: ...
 
     def stop(self) -> dict[str, dict[str, Any]]: ...
 
@@ -99,10 +106,11 @@ class BrokerCapture:
         self._clients[name] = client
         client.start()
 
-    def start(self, run_dir: Path, topics: Sequence[str]) -> None:
+    def start(self, run_dir: Path, topics: Sequence[str], broker_topics: Mapping[str, Sequence[str]] | None = None) -> None:
         run_dir.mkdir(parents=True, exist_ok=True)
+        extra = broker_topics or {}
         for name in self.env.brokers:
-            self._attach(name, run_dir, topics)
+            self._attach(name, run_dir, [*topics, *extra.get(name, ())])
         deadline = time.monotonic() + self.connect_wait_s
         while time.monotonic() < deadline and not all(client.is_connected() for client in self._clients.values()):
             time.sleep(0.2)
@@ -138,9 +146,11 @@ class NullCapture:
         self.env = env
         self.out = out
 
-    def start(self, run_dir: Path, topics: Sequence[str]) -> None:
-        for broker in self.env.brokers.values():
-            self.out(f"    [mqtt {broker.name} {broker.host}:{broker.port} tls={broker.tls} user={broker.user}] subscribe {' '.join(topics)}")
+    def start(self, run_dir: Path, topics: Sequence[str], broker_topics: Mapping[str, Sequence[str]] | None = None) -> None:
+        extra = broker_topics or {}
+        for name, broker in self.env.brokers.items():
+            subscribed = [*topics, *extra.get(name, ())]
+            self.out(f"    [mqtt {broker.name} {broker.host}:{broker.port} tls={broker.tls} user={broker.user}] subscribe {' '.join(subscribed)}")
 
     def stop(self) -> dict[str, dict[str, Any]]:
         return {}

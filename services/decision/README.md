@@ -42,6 +42,8 @@ Scoring is slow compared with the rule. When its queue is full the reading is de
 | `NET_PROFILE` | `clear` | `profile` in results; `bad` becomes `poor` |
 | `EXPERIMENT_DEVICES` | 0 | `devices` in results; 0 means devices seen so far |
 | `DECISION_STORE_AND_FORWARD` | `on` | `on` or `off` |
+| `UPSTREAM_SYNC` | `off` | `on` publishes events and summaries on `sync/event/<device_id>` and `sync/summary/<device_id>`, only in `edge` and `fog`. See `docs/upstream-sync.md` |
+| `SYNC_SUMMARY_S` | 60 | Summary window in seconds |
 | `DEDUP_SIZE` | 100000 | Remembered `(device_id, msg_id)` pairs |
 | `ANOMALY_QUEUE_SIZE` | 1000 | Readings waiting for scoring |
 | `METRICS_PORT` | 9108 | 0 disables |
@@ -52,7 +54,7 @@ Invalid values stop the service with exit code 2.
 
 ## Metrics
 
-`decision_info{placement,store_and_forward}`, `decision_ack_timeouts_total`, `decision_messages_total{kind,result}`, `decision_commands_total{action}`, `decision_results_total`, `decision_outputs_total{kind,outcome}`, `decision_anomalies_total`, `decision_anomaly_dropped_total`, `decision_latency_seconds`, `decision_processing_seconds`, `decision_e2e_seconds`, `decision_inference_seconds`, `decision_training_seconds`, `decision_pending_confirmations`, `decision_anomaly_queue`, and the `sf_*` set.
+`decision_info{placement,store_and_forward}`, `decision_ack_timeouts_total`, `decision_messages_total{kind,result}`, `decision_commands_total{action}`, `decision_results_total`, `decision_outputs_total{kind,outcome}`, `decision_anomalies_total`, `decision_anomaly_dropped_total`, `decision_latency_seconds`, `decision_processing_seconds`, `decision_e2e_seconds`, `decision_inference_seconds`, `decision_training_seconds`, `decision_pending_confirmations`, `decision_anomaly_queue`, and the `sf_*` set. With upstream sync active also `sync_info{role="producer",upstream_sync,summary_s}`, `sync_produced_messages_total{kind}` and `sync_handoff_messages_total{kind,outcome}`; with it off these are not registered.
 
 ## Image
 

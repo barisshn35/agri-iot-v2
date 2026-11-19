@@ -52,6 +52,17 @@ SERVICE_METRICS = (
     "vs_messages_published_total",
     "vs_publish_errors_total",
     "vs_skipped_ticks_total",
+    "sync_produced_messages_total",
+    "sync_handoff_messages_total",
+    "sync_received_messages_total",
+    "sync_forwarded_messages_total",
+    "sync_deduplicated_messages_total",
+    "sync_queue_length",
+    "sync_lost_messages_total",
+    "sync_dropped_messages_total",
+    "sync_drained_messages_total",
+    "sync_drain_seconds",
+    "sync_drains_total",
 )
 REQUIRED_METRICS = {
     "decision": (
@@ -280,3 +291,30 @@ def check_store_forward(prometheus: Prometheus, at: float, arch: str, services: 
         "services": entries,
         "problems": problems,
     }
+
+
+SYNC_FORWARDER_VM = "fog"
+
+
+def sync_settings(prometheus: Prometheus, at: float, services: Iterable[tuple[str, str]]) -> list[dict[str, Any]]:
+    info = prometheus.query('sync_info{job=~"gateway|decision"}', at)
+    present = {
+        (str(labels.get("vm", "")), service)
+        for service, query in (("gateway", 'gw_info{job="gateway"}'), ("decision", 'decision_info{job="decision"}'))
+        for labels, value in prometheus.query(query, at)
+        if value == 1
+    }
+    entries = []
+    for vm, service in services:
+        if service not in ("gateway", "decision"):
+            continue
+        found = [labels for labels, value in info if labels.get("vm") == vm and labels.get("job") == service and value == 1]
+        participant = service == "decision" or vm == SYNC_FORWARDER_VM
+        entry: dict[str, Any] = {"vm": vm, "service": service, "participant": participant, "verifiable": bool(found) or (vm, service) in present}
+        if found:
+            labels = found[0]
+            entry.update(role=labels.get("role", ""), upstream_sync=labels.get("upstream_sync", ""), summary_s=labels.get("summary_s", ""))
+        else:
+            entry.update(role="", upstream_sync="off" if entry["verifiable"] else None, summary_s=None)
+        entries.append(entry)
+    return entries

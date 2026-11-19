@@ -213,3 +213,31 @@ def test_generated_acl_has_no_comment_and_no_anonymous_grant():
     text = mosq_users.build_acl("cloud", {"router": "router", "hub": "hub"})
     assert "#" not in text
     assert text.splitlines()[0].startswith("user ")
+
+
+SYNC_TOPICS = ("sync/event/vs-edge1-0001", "sync/summary/vs-edge1-0001")
+SYNC_FILTERS = ("sync/event/+", "sync/summary/+")
+SYNC_GRANTS = {
+    ("fog", "decision"): "write",
+    ("fog", "gateway"): "read",
+    ("cloud", "gateway"): "write",
+    ("cloud", "monitor"): "read",
+}
+
+
+def test_sync_filters_match_the_service_constants():
+    text = (REPO / "services" / "common" / "agri_common" / "sync.py").read_text(encoding="utf-8")
+    assert service_constant("services/common/agri_common/sync.py", "ROOT") == "sync"
+    assert 'KINDS = ("event", "summary")' in text
+
+
+@pytest.mark.parametrize("tier", ROLES)
+def test_sync_topics_are_granted_only_along_the_sync_path(tier):
+    for role in sorted(ROLES[tier]):
+        user, acl = build(tier, role)
+        grant = SYNC_GRANTS.get((tier, role))
+        for topic in SYNC_TOPICS:
+            assert acl.can_publish(user, topic) == (grant == "write"), (tier, role, topic)
+            assert acl.can_receive(user, topic) == (grant == "read"), (tier, role, topic)
+        for filter_text in SYNC_FILTERS:
+            assert acl.can_subscribe(user, filter_text) == (grant == "read"), (tier, role, filter_text)

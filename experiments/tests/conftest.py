@@ -134,6 +134,11 @@ class Testbed:
         self.seq = 0
         self.router_bytes = 1000
         self.table = collect.load_placement(env.placement_table)
+        self.sync_table = collect.load_placement(env.sync_table)
+        self.emit_sync = True
+        self.stray_sync = False
+        self.sync_pause: tuple[float, float] | None = None
+        self.sync_seq = 0
         self.results = {}
         self.fail_on: dict[str, Result] = {}
         self.labels_missing: set[str] = set()
@@ -189,7 +194,26 @@ class Testbed:
     def _publish_for_arch(self) -> str:
         return self.env.brokers["cloud" if self.config["arch"] == "cloud" else "fog"].host
 
+    def _sync_tick(self) -> None:
+        wanted = self.config.get("sync") and self.config["arch"] in ("edge", "fog") and self.emit_sync
+        if not (wanted or self.stray_sync) or not self.fleet:
+            return
+        now = self.clock.now()
+        if self.sync_pause and self.sync_pause[0] <= now <= self.sync_pause[1]:
+            return
+        cloud = self.brokers[self.env.brokers["cloud"].host]
+        for edge in sorted(self.fleet):
+            device = f"vs-{edge}-0000"
+            self.sync_seq += 1
+            msg_id = f"{self.config.get('run_id', 'x')}.{device}.{self.sync_seq}"
+            body = {"kind": "event", "event": "result", "sync_id": f"result.{msg_id}", "msg_id": msg_id, "device_id": device,
+                    "arch": self.config["arch"], "node": edge, "t_actuator": round(now, 3)}
+            cloud.inject(f"sync/event/{device}", body)
+            if self.sync_seq % 5 == 0:
+                cloud.inject(f"sync/event/{device}", body)
+
     def tick(self) -> None:
+        self._sync_tick()
         if not self.fleet or not self.emit_results:
             return
         run_id = self.config["run_id"]
@@ -317,12 +341,15 @@ class Testbed:
             self._remove(vm, self.running.get(vm, set()) - INFRA_SERVICES)
             self.config = {"arch": arch}
             return
+        settings = dict(arguments[index + 1].split("=", 1) for index, value in enumerate(arguments) if value == "--set")
+        sync = settings.get("UPSTREAM_SYNC") == "on"
         wanted = set(self.table[(arch, role)]) - {"vsensors", "mosquitto"}
+        if sync:
+            wanted |= set(self.sync_table.get((arch, role), []))
         self._remove(vm, self.running.get(vm, set()) - wanted - INFRA_SERVICES)
         self.running[vm] = self.running.get(vm, set()) | wanted
         if "--no-infra" not in arguments:
             self.running[vm] |= self.infra_of(vm)
-        settings = dict(arguments[index + 1].split("=", 1) for index, value in enumerate(arguments) if value == "--set")
         self.config.update(
             arch=arch,
             profile=arguments[arguments.index("--net-profile") + 1],
@@ -330,6 +357,8 @@ class Testbed:
             store_forward=arguments[arguments.index("--store-and-forward") + 1],
             run_id=settings["RUN_ID"],
             devices=int(settings["EXPERIMENT_DEVICES"]),
+            sync=sync,
+            upstream_sync=settings.get("UPSTREAM_SYNC"),
         )
 
     def _chrony(self, vm: str) -> str:
@@ -398,7 +427,8 @@ class Testbed:
         return OutageHandle(self, int(command.argv[1]))
 
     def services(self):
-        return collect.expected_services(self.config["arch"], self.env.edges, self.table)
+        extra = self.sync_table if self.config.get("sync") else None
+        return collect.expected_services(self.config["arch"], self.env.edges, self.table, extra)
 
     def http_get(self, url: str) -> str:
         if self.prometheus_down:
@@ -497,6 +527,12 @@ class Testbed:
                 rows.append({"metric": {**base, "placement": self.config["arch"], "publisher": publisher}, "value": [at, "1"]})
             elif name == "decision_info" and service == "decision" and not self.no_sf_series:
                 rows.append({"metric": {**base, "placement": self.config["arch"], "store_and_forward": self.config["store_forward"]}, "value": [at, "1"]})
+            elif name == "sync_info" and service != "vsensors" and self.config.get("sync") and self.config["arch"] in ("edge", "fog"):
+                role = "producer" if service == "decision" else "forwarder"
+                if service == "gateway" and vm != "fog":
+                    continue
+                summary = "60" if role == "producer" else "-"
+                rows.append({"metric": {**base, "role": role, "upstream_sync": "on", "summary_s": summary}, "value": [at, "1"]})
             elif name == "sf_store_enabled" and service != "vsensors" and not self.no_sf_series:
                 wanted = 1.0 if self.config["store_forward"] == "on" else 0.0
                 rows.append({"metric": base, "value": [at, str(self.forced_enabled.get((vm, service), wanted))]})

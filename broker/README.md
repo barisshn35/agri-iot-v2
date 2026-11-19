@@ -57,6 +57,8 @@ The Cloud certificate must list `mosquitto`, because the Cloud decision service 
 | `nodewatch` | hub | `nodewatch` | Node heartbeat watcher | Read `raw/agri/status/+`, write `agri/status/nodewatch` |
 | `exporter` | all | `exporter` | mosquitto-exporter | Read `$SYS/#` |
 
+Upstream sync adds four grants (`docs/upstream-sync.md`): Fog `decision` writes `sync/event/+` and `sync/summary/+`, Fog `gateway` reads them, Cloud `gateway` writes them, Cloud `monitor` reads them. No other role gets a `sync/` topic, and the forwarder logs in to the Cloud broker as the existing user `gateway-fog`.
+
 On the hub `per_listener_settings` is `true`, so each listener names its own `password_file` and `acl_file`. `add-user.sh hub monitor monitor` writes the user `monitor` only to `secrets/passwd-monitor` and `secrets/acl-monitor`, the files of listener 1884. No other user can log in there, and `monitor` cannot log in on the field listeners. The user `orchestrator`, also role `monitor`, stays in the normal files and connects locally. Add at least one hub user before starting the broker, because Mosquitto refuses to start when a named file is missing. A real Mosquitto has not checked this setup; the tests use a model.
 
 `exporter` and `nodewatch` are additions to the role list of the specification: the exporter needs `$SYS`, and nodewatch must not hold gateway rights.

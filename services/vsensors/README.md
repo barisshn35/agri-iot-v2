@@ -58,7 +58,7 @@ A command is applied once per `msg_id`. A repeated delivery sends the same confi
 | `SEED` | 42 | |
 | `ANOMALY_RATE` | 0 | Below 1 |
 | `DURATION_S` | 0 | 0 runs until SIGTERM |
-| `RUN_ID` | `<EDGE_ID>-<UTC time>` | Letters, digits, `_`, `:`, `-`, at most 40 |
+| `RUN_ID` | `<EDGE_ID>-<UTC time>` | Letters, digits, `_`, `:`, `-`, at most 48 |
 | `TIME_SCALE` | 60, `replay` 1 | Simulated seconds per real second |
 | `SIM_START_HOUR` | 6 | |
 | `JITTER`, `RATE_SKEW` | 0.05, 0.02 | Fractions of the interval |
