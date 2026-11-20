@@ -112,7 +112,7 @@ Other settings that the services depend on:
 
 | Setting | Value | Why |
 |---|---|---|
-| `persistence`, `persistent_client_expiration 7d` | on | Commands issued during an outage wait on the broker. Client ids `decision-<NODE_ID>`, `gateway-<NODE_ID>`, `gateway-<NODE_ID>-up`, `vsensors-<EDGE_ID>` use `clean_session=false`. Sessions survive a broker restart in the `mosquitto-data` volume |
+| `persistence`, `persistent_client_expiration 7d` | on | Commands issued during an outage wait on the broker. Client ids `decision-<NODE_ID>`, `gateway-<NODE_ID>`, `gateway-<NODE_ID>-up`, `gateway-<NODE_ID>-sync`, `vsensors-<EDGE_ID>` use `clean_session=false`. Sessions survive a broker restart in the `mosquitto-data` volume |
 | `autosave_interval 300` | 5 min | Saving a large queue blocks the broker. A clean stop always saves. The compose stop grace is 60 s for this reason |
 | `queue_qos0_messages false` | | All traffic is QoS 1 |
 | `max_inflight_messages 100` | | Above rate x RTT on the local links |

@@ -154,3 +154,9 @@ def test_parse_checks_id_kind_and_device():
         with pytest.raises(InvalidMessage) as error:
             sync.parse(kind, device, body)
         assert error.value.reason == reason
+
+
+def test_forwarder_client_id():
+    assert sync.forwarder_client_id("fog") == "gateway-fog-sync"
+    assert sync.forwarder_client_id("edge1") == "gateway-edge1-sync"
+
