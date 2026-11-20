@@ -150,7 +150,7 @@ Devices are split evenly over the Edge VMs in inventory order, earlier VMs takin
 
 Every run passes `--set UPSTREAM_SYNC=on` when `sync` is `true` and `--set UPSTREAM_SYNC=off` otherwise. With `on`, the expected containers and the `placement_check` also take the rows of `infra/compose/placement-sync.tsv`, today `fog/gateway` in the `edge` placement. The capture subscribes to `sync/event/+` and `sync/summary/+` on the Cloud broker in every run, so sync messages in a run without sync are seen too.
 
-A run with `anomaly_mode: process` also passes `--set ANOMALY_MODE=process`, and in the `edge` placement `--set DECISION_MEM_LIMIT=320m` to the Edge VMs, because the main process and the scoring process together come close to the default 256m (`services/decision/README.md`). A `thread` run passes nothing, so its commands are those of a matrix without the factor, and the compose default `thread` applies.
+A run with `anomaly_mode: process` also passes `--set ANOMALY_MODE=process`. Both modes run with the default memory limits; on Edge the decision container keeps 256m, which the Linux measurement shows to be enough (`services/decision/README.md`). A `thread` run passes nothing, so its commands are those of a matrix without the factor, and the compose default `thread` applies.
 
 ### Outage
 

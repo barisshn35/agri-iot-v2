@@ -34,7 +34,6 @@ PHASES = (
     "collect",
 )
 OUTAGE_GRACE_S = 120.0
-PROCESS_EDGE_MEM_LIMIT = "320m"
 OUTAGE_STOP_WAIT_S = 60.0
 OUTAGE_DURATION_TOLERANCE_S = 5.0
 OUTAGE_NOT_RESTORED = 4
@@ -554,8 +553,6 @@ class Orchestrator:
             }
             if condition.anomaly_mode != "thread":
                 settings["ANOMALY_MODE"] = condition.anomaly_mode
-                if condition.arch == "edge" and vm in devices_by_edge:
-                    settings["DECISION_MEM_LIMIT"] = PROCESS_EDGE_MEM_LIMIT
             if vm in devices_by_edge:
                 settings["DEVICES"] = str(devices_by_edge[vm])
             self.executor.run(self.commands.switch_up(vm, condition.arch, condition.profile, publisher, store_forward, settings))

@@ -33,7 +33,7 @@ Scoring is slow compared with the rule. When its queue is full the reading is de
 
 In `process` the main process and the child do not share the GIL, so scoring cannot hold back the network thread that writes the command. On SIGTERM the child is asked to stop, then terminated after 5 s and reaped. If the child dies, the service logs the reason and exits with code 1 instead of running on without scoring.
 
-Memory: with 50 devices at 10 readings/s for 650 s (100 trainings, no drops), measured natively on Windows, the working set was 220 MB in `thread` and 42 MB (main, without scikit-learn) plus 216 MB (child) in `process`. That is close to the Edge limit of 256m, so the Edge compose file takes `DECISION_MEM_LIMIT` (default `256m`) and the orchestrator passes `320m` for `process` runs in the `edge` placement. A measurement in the Linux container is still to be made.
+Memory, measured in CI (`.github/workflows/decision-memory.yml`) in a Linux container with the Edge limits, `cpus 0.25` and 256m, under 50 devices at 10 readings/s for 650 s (100 trainings, 3500 scored readings, no drops): cgroup `memory.peak` 156.5 MB in `thread` and 185.5 MB in `process` (main process RSS 42 MB, child 180 MB, shared pages counted in both), without OOM. Both modes run with the default 256m. The Edge compose file still takes `DECISION_MEM_LIMIT` (default `256m`) for a manual change.
 
 ## Environment
 

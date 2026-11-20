@@ -89,9 +89,7 @@ def test_process_run_sets_the_mode_and_verifies_it(rig):
     assert meta["run_id"].endswith("-ap1-k00") and meta["condition"]["anomaly_mode"] == "process"
     for vm in ("fog", "cloud", *rig.env.edges):
         assert settings_of(switch_commands(rig, vm)[0])["ANOMALY_MODE"] == "process"
-    for edge in rig.env.edges:
-        assert settings_of(switch_commands(rig, edge)[0])["DECISION_MEM_LIMIT"] == "320m"
-    for vm in ("fog", "cloud"):
+    for vm in ("fog", "cloud", *rig.env.edges):
         assert "DECISION_MEM_LIMIT" not in settings_of(switch_commands(rig, vm)[0])
     check = meta["anomaly_mode_check"]
     assert check["status"] == "pass" and check["expected"] == "process"
