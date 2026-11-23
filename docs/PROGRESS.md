@@ -367,6 +367,12 @@ Tests: common 152, sfqueue 32, decision 85, gateway 64, vsensors 60, nodewatch 2
 
 Not run: real brokers, Docker, the VMs. Shellcheck and the compose validation run in CI only.
 
+## Sync clients in the session purge
+
+Before: the `reset` phase emptied the sessions of `vsensors-<edge>`, `gateway-<node>`, `gateway-<node>-up`, `decision-<node>` and the orchestrator, but not of the upstream sync forwarder `gateway-<node>-sync`, which keeps a persistent session on the Cloud broker.
+
+Done: `agri_common.sync.forwarder_client_id` names the forwarder client; the gateway uses it, and `experiments/agri_exp/sessions.py` adds it for every Edge VM, `fog` and `cloud` to the clean-session purge. Tests: queues left in `gateway-fog-sync` and `gateway-edge1-sync` are emptied and the stored-messages check passes; without the new ids the same queues fail the run; without any sync session the purge passes. The dry-run output changes only in the two purge lines per run, which now list the `-sync` ids.
+
 ## Anomaly scoring in a separate process
 
 Before: in Fog and Cloud the command latency after `t_decision` rose by about 12 ms once the models were trained. Scoring runs on a thread of the decision process; paho queues the command in `publish()` and the network thread writes it on its next loop, and the scoring thread woken by `put_nowait` takes the GIL first. Edge, with one vCPU, showed about 2 ms.
