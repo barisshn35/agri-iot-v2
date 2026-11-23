@@ -11,6 +11,7 @@ from sfqueue import SFConfig
 
 METRICS_PORT = 9108
 STORE_AND_FORWARD = ("on", "off")
+ANOMALY_MODES = ("thread", "process")
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class Config:
     experiment_devices: int = 0
     dedup_size: int = 100_000
     anomaly_queue_size: int = 1000
+    anomaly_mode: str = "thread"
     metrics_port: int = METRICS_PORT
     sync: SyncSettings = SyncSettings()
 
@@ -68,9 +70,10 @@ def load_config(values: Mapping[str, str] | None = None) -> Config:
         experiment_devices=env.integer("EXPERIMENT_DEVICES", 0, 0, 1_000_000),
         dedup_size=env.integer("DEDUP_SIZE", 100_000, 1, 10_000_000),
         anomaly_queue_size=env.integer("ANOMALY_QUEUE_SIZE", 1000, 1, 1_000_000),
+        anomaly_mode=env.choice("ANOMALY_MODE", ANOMALY_MODES, "thread"),
         metrics_port=env.integer("METRICS_PORT", METRICS_PORT, 0, 65535),
         sync=load_sync(env, placement),
     )
 
 
-__all__ = ["AnomalyConfig", "Config", "ConfigError", "RuleConfig", "load_config"]
+__all__ = ["ANOMALY_MODES", "AnomalyConfig", "Config", "ConfigError", "RuleConfig", "load_config"]

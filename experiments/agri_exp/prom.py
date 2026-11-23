@@ -296,6 +296,19 @@ def check_store_forward(prometheus: Prometheus, at: float, arch: str, services: 
 SYNC_FORWARDER_VM = "fog"
 
 
+def anomaly_mode_settings(prometheus: Prometheus, at: float, services: Iterable[tuple[str, str]]) -> list[dict[str, Any]]:
+    modes = prometheus.query('decision_anomaly_mode{job="decision"}', at)
+    present = {str(labels.get("vm", "")) for labels, value in prometheus.query('decision_info{job="decision"}', at) if value == 1}
+    entries = []
+    for vm, service in services:
+        if service != "decision":
+            continue
+        found = [str(labels.get("mode", "")) for labels, value in modes if labels.get("vm") == vm and value == 1]
+        verifiable = bool(found) or vm in present
+        entries.append({"vm": vm, "service": service, "verifiable": verifiable, "anomaly_mode": found[0] if found else ("thread" if verifiable else None)})
+    return entries
+
+
 def sync_settings(prometheus: Prometheus, at: float, services: Iterable[tuple[str, str]]) -> list[dict[str, Any]]:
     info = prometheus.query('sync_info{job=~"gateway|decision"}', at)
     present = {

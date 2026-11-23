@@ -106,7 +106,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 20s
     cpus: 0.25
-    mem_limit: 256m
+    mem_limit: ${DECISION_MEM_LIMIT:-256m}
     ports:
       - "${MGMT_IP:-127.0.0.1}:9108:9108"
     environment:
@@ -124,6 +124,7 @@ services:
       SF_MAX_MESSAGES: ${SF_MAX_MESSAGES:-660000}
       UPSTREAM_SYNC: "${UPSTREAM_SYNC:-off}"
       SYNC_SUMMARY_S: "${SYNC_SUMMARY_S:-60}"
+      ANOMALY_MODE: "${ANOMALY_MODE:-thread}"
       METRICS_PORT: "9108"
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:

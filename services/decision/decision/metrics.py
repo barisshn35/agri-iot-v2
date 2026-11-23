@@ -30,6 +30,9 @@ class Metrics:
         self.pending = Gauge("decision_pending_confirmations", "Commands waiting for a confirmation", registry=r)
         self.score_queue = Gauge("decision_anomaly_queue", "Readings waiting for scoring", registry=r)
 
+    def add_anomaly_mode(self, mode: str) -> None:
+        Gauge("decision_anomaly_mode", "Where Isolation Forest scoring runs, value 1", ["mode"], registry=self.registry).labels(mode).set(1)
+
     def value(self, name: str, **labels: str) -> float:
         return self.registry.get_sample_value(name, labels) or 0.0
 

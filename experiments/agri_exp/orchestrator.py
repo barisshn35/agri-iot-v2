@@ -306,6 +306,7 @@ class Orchestrator:
             "outage": None,
             "store_forward_check": None,
             "sync_check": None,
+            "anomaly_mode_check": None,
             "sync_settings": [],
             "panel_check": None,
             "profile_check": {"status": "skipped", "detail": "the run ended before the check"},
@@ -550,6 +551,8 @@ class Orchestrator:
                 "TIME_SCALE": f"{condition.time_scale:g}",
                 "UPSTREAM_SYNC": "on" if condition.sync else "off",
             }
+            if condition.anomaly_mode != "thread":
+                settings["ANOMALY_MODE"] = condition.anomaly_mode
             if vm in devices_by_edge:
                 settings["DEVICES"] = str(devices_by_edge[vm])
             self.executor.run(self.commands.switch_up(vm, condition.arch, condition.profile, publisher, store_forward, settings))
@@ -731,6 +734,7 @@ class Orchestrator:
             meta["warnings"].append(f"anomaly scoring dropped {dropped:g} readings")
         self._verify_store_forward(condition, meta, expected, window_start, window_end)
         self._verify_sync(condition, meta, expected, sync_times)
+        self._verify_anomaly_mode(condition, meta, expected)
         if self.prometheus.failures:
             self._gap(meta, "prometheus", "; ".join(self.prometheus.failures))
 
@@ -872,6 +876,13 @@ class Orchestrator:
         meta["sync_check"] = check
         meta["warnings"].extend(f"sync: {warning}" for warning in check["warnings"])
 
+    def _verify_anomaly_mode(self, condition, meta, expected) -> None:
+        window_start, window_end = meta["window"]["start"], meta["window"]["end"]
+        settings = prom.anomaly_mode_settings(self.prometheus, window_start, expected)
+        if not any(entry["verifiable"] for entry in settings):
+            settings = prom.anomaly_mode_settings(self.prometheus, window_end, expected)
+        meta["anomaly_mode_check"] = collect.check_anomaly_mode(condition.anomaly_mode, settings)
+
     def _classify(self, meta: dict[str, Any]) -> str:
         if self.dry:
             return OK
@@ -894,6 +905,9 @@ class Orchestrator:
         sync_check = meta.get("sync_check") or {}
         if sync_check.get("status") == "fail":
             reasons.append("upstream sync check failed: " + "; ".join(sync_check["problems"]))
+        mode_check = meta.get("anomaly_mode_check") or {}
+        if mode_check.get("status") == "fail":
+            reasons.append("anomaly mode check failed: " + "; ".join(mode_check["problems"]))
         if reasons:
             meta["error"] = " | ".join(reasons)
             return INVALID

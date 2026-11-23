@@ -8,7 +8,6 @@ from agri_common.config import ConfigError, Env, setup_logging
 from agri_common.metrics import serve_metrics
 from agri_common.mqtt import MqttClient
 
-from .anomaly import AnomalyDetector
 from .config import load_config
 from .service import DecisionService
 
@@ -21,18 +20,28 @@ def main() -> int:
     except ConfigError as exc:
         print(f"configuration error: {exc}", file=sys.stderr)
         return 2
-    service = DecisionService(config, MqttClient(config.mqtt), detector=AnomalyDetector())
+    if config.anomaly_mode == "process":
+        service = DecisionService(config, MqttClient(config.mqtt))
+    else:
+        from .anomaly import AnomalyDetector
+
+        service = DecisionService(config, MqttClient(config.mqtt), detector=AnomalyDetector())
     serve_metrics(service.metrics.registry, config.metrics_port)
     stop = threading.Event()
     for signal_number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signal_number, lambda *_: stop.set())
     service.start()
+    code = 0
     try:
         while not stop.wait(1.0):
             service.tick()
+            if service.fatal is not None:
+                print(f"fatal: {service.fatal}", file=sys.stderr)
+                code = 1
+                break
     finally:
         service.stop()
-    return 0
+    return code
 
 
 if __name__ == "__main__":

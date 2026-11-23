@@ -5,7 +5,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from agri_common import schema
 from agri_common import sync as sync_messages
@@ -15,10 +15,13 @@ from agri_common.schema import InvalidMessage
 from agri_common.timeutil import to_ts
 from sfqueue import StoreAndForward
 
-from .anomaly import AnomalyDetector
 from .config import Config
 from .metrics import Metrics, SyncMetrics
 from .rule import IrrigationRule
+from .scoring import Outcome, ProcessScorer
+
+if TYPE_CHECKING:
+    from .anomaly import AnomalyDetector
 
 log = logging.getLogger("decision")
 
@@ -45,6 +48,7 @@ class DecisionService:
         detector: Optional[AnomalyDetector] = None,
         clock: Callable[[], float] = time.time,
         anomaly_inline: bool = False,
+        scorer_target: Optional[Callable[..., None]] = None,
     ):
         self.config = config
         self.client = client
@@ -62,6 +66,14 @@ class DecisionService:
         self._lock = threading.Lock()
         self._scores: queue.Queue = queue.Queue(maxsize=config.anomaly_queue_size)
         self._worker: Optional[threading.Thread] = None
+        self.fatal: Optional[str] = None
+        self.scorer: Optional[ProcessScorer] = None
+        if config.anomaly_mode == "process":
+            if detector is not None:
+                raise ValueError("ANOMALY_MODE=process scores in a child process and takes no detector")
+            extra = {} if scorer_target is None else {"target": scorer_target}
+            self.scorer = ProcessScorer(config.anomaly_queue_size, self._on_outcome, self._on_scorer_failure, **extra)
+            self.metrics.add_anomaly_mode(config.anomaly_mode)
         self.sync: Optional[sync_messages.SummaryWindows] = None
         self.sync_metrics: Optional[SyncMetrics] = None
         if config.sync.active:
@@ -69,6 +81,8 @@ class DecisionService:
             self.sync_metrics = SyncMetrics(self.metrics.registry, config.sync.summary_s)
 
     def start(self, run_loop: bool = True) -> None:
+        if self.scorer is not None:
+            self.scorer.start()
         self.client.subscribe(SENSORS, 1, self.on_sensor)
         self.client.subscribe(ACTUATOR, 1, self.on_confirmation)
         if self.detector is not None and not self.anomaly_inline:
@@ -83,6 +97,8 @@ class DecisionService:
             log.info("upstream sync on, summary window %d s", self.config.sync.summary_s)
 
     def stop(self) -> None:
+        if self.scorer is not None:
+            self.scorer.stop()
         if self._worker is not None:
             self._scores.put(None)
             self._worker.join(timeout=5)
@@ -92,7 +108,7 @@ class DecisionService:
     def tick(self) -> None:
         with self._lock:
             self._expire_confirmations(self.clock())
-        self.metrics.score_queue.set(self._scores.qsize())
+        self.metrics.score_queue.set(self._scores.qsize() if self.scorer is None else self.scorer.qsize())
         if self.sync is not None:
             for summary in self.sync.due(self.clock()):
                 self._publish_sync(summary)
@@ -216,6 +232,10 @@ class DecisionService:
             self.metrics.pending.set(len(self.pending))
 
     def _submit_score(self, reading: dict[str, Any]) -> None:
+        if self.scorer is not None:
+            if not self.scorer.submit(reading):
+                self.metrics.dropped_scores.inc()
+            return
         if self.detector is None:
             return
         if self.anomaly_inline:
@@ -241,19 +261,34 @@ class DecisionService:
         if result is None:
             self.metrics.messages.labels("anomaly", "no_model").inc()
             return
-        self.metrics.inference.observe(result.infer_s)
-        if result.is_anomaly:
+        self._publish_score(reading, result.score, result.is_anomaly, result.infer_s)
+
+    def _on_outcome(self, outcome: Outcome) -> None:
+        for seconds in outcome.trainings:
+            self.metrics.training.observe(seconds)
+        if outcome.score is None:
+            self.metrics.messages.labels("anomaly", "no_model").inc()
+            return
+        self._publish_score(outcome.reading, outcome.score.score, outcome.score.is_anomaly, outcome.score.infer_s)
+
+    def _on_scorer_failure(self, reason: str) -> None:
+        log.error("%s", reason)
+        self.fatal = reason
+
+    def _publish_score(self, reading: dict[str, Any], score: float, is_anomaly: bool, infer_s: float) -> None:
+        self.metrics.inference.observe(infer_s)
+        if is_anomaly:
             self.metrics.anomalies.inc()
         anomaly = {
             "device_id": reading["device_id"],
             "arch": self.config.placement,
             "ts": to_ts(self.clock()),
-            "score": max(-1.0, min(1.0, result.score)),
-            "is_anomaly": result.is_anomaly,
+            "score": max(-1.0, min(1.0, score)),
+            "is_anomaly": is_anomaly,
             "msg_id": reading["msg_id"],
         }
         self._publish("anomaly", reading["device_id"], anomaly, reading["msg_id"])
-        if self.sync is not None and result.is_anomaly:
+        if self.sync is not None and is_anomaly:
             self.sync.add_anomaly(reading["device_id"], self.clock())
             self._publish_sync(sync_messages.anomaly_event(self.config.node_id, anomaly, reading["ts"]))
 

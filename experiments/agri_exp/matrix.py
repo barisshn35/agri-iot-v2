@@ -15,9 +15,10 @@ ARCHES = ("edge", "fog", "cloud")
 PROFILES = ("good", "rural", "poor")
 PROFILE_ALIASES = {"bad": "poor"}
 OUTAGE_MODES = ("link", "loss")
-FACTORS = ("arch", "profile", "devices", "interval_s", "outage_s", "store_forward", "sync")
+FACTORS = ("arch", "profile", "devices", "interval_s", "outage_s", "store_forward", "sync", "anomaly_mode")
 REQUIRED_FACTORS = ("arch", "profile", "devices", "interval_s")
-FACTOR_DEFAULTS: dict[str, Any] = {"outage_s": 0, "store_forward": True, "sync": False}
+FACTOR_DEFAULTS: dict[str, Any] = {"outage_s": 0, "store_forward": True, "sync": False, "anomaly_mode": "thread"}
+ANOMALY_MODES = ("thread", "process")
 TIMING_DEFAULTS = {
     "warmup_s": 60.0,
     "measure_s": 600.0,
@@ -65,6 +66,7 @@ class Condition:
     outage_mode: str
     timing: Timing
     sync: bool = False
+    anomaly_mode: str = "thread"
 
     @property
     def base_key(self) -> str:
@@ -95,6 +97,7 @@ class Condition:
             "outage_s": self.outage_s,
             "store_forward": self.store_forward,
             "sync": self.sync,
+            "anomaly_mode": self.anomaly_mode,
             "anomaly_rate": self.anomaly_rate,
             "time_scale": self.time_scale,
             "outage_mode": self.outage_mode if self.has_outage else None,
@@ -176,6 +179,10 @@ def _normalise_factor(key: str, value: Any) -> Any:
         return int(seconds)
     if key in ("store_forward", "sync"):
         return _as_bool(value)
+    if key == "anomaly_mode":
+        if value not in ANOMALY_MODES:
+            raise MatrixError(f"anomaly_mode must be one of {ANOMALY_MODES}, got {value!r}")
+        return value
     raise MatrixError(f"unknown factor {key!r}, allowed: {', '.join(FACTORS)}")
 
 
@@ -202,6 +209,8 @@ def make_run_id(experiment: str, factors: Mapping[str, Any], rep: int) -> str:
         parts.append("sf1" if factors["store_forward"] else "sf0")
     if factors.get("sync"):
         parts.append("sy1")
+    if factors.get("anomaly_mode", "thread") == "process":
+        parts.append("ap1")
     parts.append(f"k{rep:02d}")
     run_id = "-".join(parts)
     if not RE_RUN_ID.fullmatch(run_id):
@@ -248,8 +257,6 @@ def _build_experiment(experiment, index, defaults, base_timing, seed, names, war
     name = str(experiment.get("name", ""))
     if not RE_NAME.fullmatch(name):
         raise MatrixError(f"experiments[{index}].name {name!r}: lower-case letters, digits, '_', at most 16")
-    if name in names:
-        raise MatrixError(f"duplicate experiment name {name!r}")
     names.add(name)
     unknown = set(experiment) - {"name", "factors", "points", "repetitions", "timing", "anomaly_rate", "time_scale", "outage_mode", "description"}
     if unknown:

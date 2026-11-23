@@ -118,6 +118,7 @@ services:
       SF_MAX_MESSAGES: ${SF_MAX_MESSAGES:-660000}
       UPSTREAM_SYNC: "${UPSTREAM_SYNC:-off}"
       SYNC_SUMMARY_S: "${SYNC_SUMMARY_S:-60}"
+      ANOMALY_MODE: "${ANOMALY_MODE:-thread}"
       METRICS_PORT: "9108"
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
