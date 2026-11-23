@@ -337,18 +337,37 @@ def test_container_of_the_previous_run_is_not_reported(rig):
     assert status == "ok"
     assert meta["unexpected_containers"] == []
     assert not [warning for warning in meta["warnings"] if "containers outside the placement" in warning]
-    assert not [row for row in read_csv(run_dir / "resources.csv") if row["vm"] == "cloud" and row["service"] == "decision"]
+    assert meta["missing_containers"] == []
+    assert [row for row in read_csv(run_dir / "resources.csv") if row["vm"] == "cloud" and row["service"] == "decision"]
 
 
 def test_container_really_running_outside_the_placement_is_still_reported(rig):
+    rig.testbed.extra_containers.add(("cloud", "decision"))
+    status, _, meta = rig.run_single(one_run_matrix(arch=["fog"]))
+    assert status == "ok"
+    assert meta["unexpected_containers"] == ["cloud/decision"]
+    assert "containers outside the placement: cloud/decision" in meta["warnings"]
+
+
+def test_stale_sync_containers_of_the_previous_placement_are_not_reported(rig):
+    for edge in rig.env.edges:
+        rig.testbed.stale_containers.update({(edge, "decision"), (edge, "gateway")})
+    status, _, meta = rig.run_single(one_run_matrix(arch=["fog"]))
+    assert status == "ok"
+    assert meta["unexpected_containers"] == []
+    assert not [warning for warning in meta["warnings"] if "containers outside the placement" in warning]
+
+
+def test_stale_and_running_foreign_containers_only_the_running_one_is_reported(rig):
+    rig.testbed.stale_containers.add(("edge1", "decision"))
     rig.testbed.extra_containers.add(("cloud", "decision"))
     _, _, meta = rig.run_single(one_run_matrix(arch=["fog"]))
     assert meta["unexpected_containers"] == ["cloud/decision"]
     assert "containers outside the placement: cloud/decision" in meta["warnings"]
 
 
-def test_without_last_seen_series_every_container_is_kept(rig):
-    rig.testbed.no_last_seen = True
+def test_without_last_sample_series_every_container_is_kept(rig):
+    rig.testbed.no_last_sample = True
     rig.testbed.stale_containers.add(("cloud", "decision"))
     _, _, meta = rig.run_single(one_run_matrix(arch=["fog"]))
     assert meta["unexpected_containers"] == ["cloud/decision"]
