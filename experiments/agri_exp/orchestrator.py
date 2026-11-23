@@ -839,14 +839,17 @@ class Orchestrator:
         return record
 
     def _collect_resources(self, condition, run_dir, meta, expected, window_start, window_end) -> None:
-        rows, seen = prom.collect_resources(self.prometheus, condition.run_id, window_start, window_end, self.env.prometheus_step_s)
+        rows, seen, running = prom.collect_resources(self.prometheus, condition.run_id, window_start, window_end, self.env.prometheus_step_s)
         collect.write_csv(run_dir / "resources.csv", collect.RESOURCE_COLUMNS, rows)
         wanted = set(expected)
         missing = sorted({f"{vm}/{service}/{kind}" for kind, found in seen.items() for vm, service in wanted - found})
         meta["missing_containers"] = missing
         if missing:
             self._gap(meta, "container_series", "missing " + ", ".join(missing))
-        unexpected = sorted({f"{vm}/{service}" for found in seen.values() for vm, service in found - wanted})
+        present = set().union(*seen.values())
+        if running is not None:
+            present &= running
+        unexpected = sorted(f"{vm}/{service}" for vm, service in present - wanted)
         meta["unexpected_containers"] = unexpected
         if unexpected:
             meta["warnings"].append("containers outside the placement: " + ", ".join(unexpected))

@@ -165,7 +165,7 @@ class Testbed:
         self.tracking_reads: list[tuple[str, str, str]] = []
         self.stale_containers: set[tuple[str, str]] = set()
         self.extra_containers: set[tuple[str, str]] = set()
-        self.no_last_seen = False
+        self.no_last_sample = False
         self.running: dict[str, set[str]] = {vm: set(INFRA_BY_ROLE[env.role_of(vm)]) for vm in env.stack_vms()}
         self.leftover: set[tuple[str, str]] = set()
         self.infra_health: dict[tuple[str, str], str] = {}
@@ -445,9 +445,9 @@ class Testbed:
         return json.dumps({"status": "success", "data": {"resultType": "vector", "result": self._instant(query, at)}})
 
     def _range(self, query: str, start: float) -> list[dict]:
-        if "container_last_seen" in query:
+        if query.startswith("max by (vm, name) (timestamp(container_cpu_usage_seconds_total"):
             series = []
-            if self.no_last_seen:
+            if self.no_last_sample:
                 return series
             for vm, service in [*self.services(), *self.stale_containers, *self.extra_containers, *((vm, "cadvisor") for vm in self.env.stack_vms())]:
                 stale = (vm, service) in self.stale_containers

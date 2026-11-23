@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import http.server
 import json
+import re
 import threading
+import urllib.parse
 from types import SimpleNamespace
 
 import pytest
-from conftest import CHRONY_OK, EXPERIMENTS, Rig
+from conftest import CHRONY_OK, EXPERIMENTS, REPO, Rig
 
 from agri_exp import collect, prom
 from agri_exp.envconfig import PLACEMENT_TABLE
@@ -47,12 +49,13 @@ def test_real_http_client_against_a_local_fake_prometheus(tmp_path):
         client = prom.Prometheus(f"http://127.0.0.1:{server.server_address[1]}")
         services = collect.expected_services("fog", rig.env.edges, rig.testbed.table)
         check = prom.check_store_forward(client, 1790000000.0, "fog", services, False)
-        rows, seen = prom.collect_resources(client, "r", 1790000000.0, 1790000100.0, 10)
+        rows, seen, running = prom.collect_resources(client, "r", 1790000000.0, 1790000100.0, 10)
     finally:
         server.shutdown()
         server.server_close()
     assert check["ok"]
     assert ("fog", "decision") in seen["cpu_cores"]
+    assert ("fog", "decision") in running
     assert any(row["series"] == "vm_cpu_pct" for row in rows)
     assert client.failures == []
 
@@ -294,3 +297,37 @@ def collect_table():
     from agri_exp.envconfig import PLACEMENT_TABLE
 
     return PLACEMENT_TABLE
+
+
+def last_sample_client(series):
+    def get(url):
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["query"][0]
+        result = series if query == prom.LAST_SAMPLE else []
+        return json.dumps({"status": "success", "data": {"resultType": "matrix", "result": result}})
+
+    return prom.Prometheus("http://x", get=get)
+
+
+def test_series_whose_last_sample_is_before_the_window_is_not_running():
+    start = 1790000000.0
+    stale = {"metric": {"vm": "cloud", "name": "agri-cloud-decision-1"}, "values": [[start, str(start - 90)], [start + 60, str(start - 90)]]}
+    live = {"metric": {"vm": "fog", "name": "agri-fog-decision-1"}, "values": [[start, str(start - 4)], [start + 60, str(start + 58)]]}
+    running = prom.running_in_window(last_sample_client([stale, live]), start, start + 600, 10)
+    assert running == {("fog", "decision")}
+
+
+def test_foreign_container_with_samples_inside_the_window_is_running():
+    start = 1790000000.0
+    foreign = {"metric": {"vm": "edge1", "name": "agri-edge-gateway-1"}, "values": [[start + 10, str(start + 9)]]}
+    assert prom.running_in_window(last_sample_client([foreign]), start, start + 600, 10) == {("edge1", "gateway")}
+
+
+def test_no_last_sample_series_gives_no_filter():
+    assert prom.running_in_window(last_sample_client([]), 1790000000.0, 1790000600.0, 10) is None
+
+
+def test_container_queries_use_only_cadvisor_metrics_prometheus_keeps():
+    config = (REPO / "monitor" / "prometheus" / "prometheus.yml").read_text(encoding="utf-8")
+    kept = set(re.search(r"regex: (container_\S+)", config).group(1).split("|"))
+    used = set(re.findall(r"(container_[a-z_]+)\{", " ".join([prom.LAST_SAMPLE, *prom.CONTAINER_QUERIES.values()])))
+    assert used and used <= kept
