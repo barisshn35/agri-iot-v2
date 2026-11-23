@@ -213,6 +213,43 @@ Ported from the old `analysis/`: statistics, bootstrap, Dunn, Holm, Cliff delta,
 
 Removed: the `agri_exp` cross-check and bridge, parquet input, the `continuous` and `local` energy modes, and ECDF and box plots. Add them back from the old code if the thesis needs them.
 
+## Thesis scripts
+
+`analysis/thesis/` holds the scripts that produced the thesis results of the `full`, `sync` and `procml` matrices (November 2026). They are separate from `analysis.run`, read the run folders directly and are kept as they were run; `code_sha256` does not cover them. Dependencies are the pinned `numpy`, `pandas`, `scipy` and `matplotlib` of `requirements.txt`.
+
+Run from the repository root with the Python of `analysis/.venv`, in this order:
+
+```
+python -m analysis.thesis.analyze        <data/full> <out_full>
+python -m analysis.thesis.stats          <data/full> <out_full>
+python -m analysis.thesis.decompose      <data/full> <out_full>
+python -m analysis.thesis.analyze        <data/sync> <out_sync>
+python -m analysis.thesis.sync_analyze   <data/sync> <out_sync> <out_full>
+python -m analysis.thesis.sync_figures   <out_sync>
+python -m analysis.thesis.thesis_stats   <data/full> <out_full> <out_thesis>
+python -m analysis.thesis.thesis_figures <out_full> <out_sync> <out_thesis>
+python -m analysis.thesis.analyze        <data/procml> <out_procml>
+python -m analysis.thesis.decompose      <data/procml> <out_procml>
+```
+
+`<data/...>` is a matrix folder of `experiments/data`. Every subfolder with a `meta.json` is a run; for a repeated run the highest `attempt` is kept. `analyze` also takes `--no-figures`.
+
+Inputs per run: `meta.json` (`condition`, `window`, `status`, `attempt`, `outage`, `counters`, `clock_window`), `results.csv`, `anomaly.csv`, `labels.csv`, `resources.csv`, `service_metrics.csv`, `router_counters.csv`, for outage runs `readings.csv`, for sync runs `sync.csv`.
+
+| Script | Output |
+|---|---|
+| `analyze` | `runs.csv` (one row per run), `outage.csv`, `latency_by_condition.csv`, `capacity.csv`, `figures/fig_latency_stable`, `fig_capacity`, `fig_anomaly_coverage`, `fig_wan_traffic`, `fig_outage` (PNG, Turkish labels) |
+| `stats` | `latency_stats_by_condition.csv` (cluster bootstrap CI of the median), `latency_comparisons.csv` (pairwise, Welch test on log run medians, Holm), `outage_by_condition.csv` |
+| `decompose` | `latency_decomposition_runs.csv`, `latency_decomposition.csv`: sensor to decision and decision to actuator before and after the model onset, 5 s interval, stable runs |
+| `sync_analyze` | In `<out_sync>`: `sync_latency_runs.csv`, `sync_traffic_by_condition.csv` (WAN against the cloud runs of `<out_full>`), `sync_outage_runs.csv`, `sync_outage_by_condition.csv` |
+| `sync_figures` | `<out_sync>/figures/fig_sync_wan.png`, `fig_sync_outage.png` (Turkish labels) |
+| `thesis_stats` | In `<out_thesis>`: `runlevel_tests.csv` (Kruskal-Wallis with exact permutation p, Dunn, Holm), `conditions.csv`, `scalability_limits.csv`, `clock_offsets.csv`, `clock_offsets_summary.csv`, `server_power_estimate.csv`, `anomaly_quality.csv` |
+| `thesis_figures` | `<out_thesis>/figures/fig4_latency.png`, `fig5_scalability.png`, `fig6_outage.png`, `fig7_wan.png` (English labels) |
+
+Latency statistics are computed from the part of the window after anomaly scoring started (`model_onset`, the first `anomaly.csv` row, written as `latency_from_ts` in `runs.csv`), and the statistics are at run level: each run's percentile is one observation.
+
+`tests/test_thesis.py` builds a small synthetic campaign with `tests/thesis_data.py`, runs every script in the order above and checks the CSV files and figures. The values are invented and mean nothing.
+
 ## Tests
 
 Linux: `python3.12 tools/run_tests.py analysis`
