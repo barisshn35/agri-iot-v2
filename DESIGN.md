@@ -2,6 +2,10 @@
 
 Visual system of Agri-IoT Monitor (`monitor/frontend`), written from the built panel. Product facts are in `PRODUCT.md`; the direction contract is in `.impeccable/surfaces/monitor-frontend.md`.
 
+## Mark
+
+A leaf whose veins carry three stations: agriculture first, network second. `src/components/LeafMark.tsx` draws it for the top bar (28 px, on the bar) and the sign-in page (220 px); `public/favicon.svg` is the same shape. It replaced a circle-and-bar mark that was too close to a transit operator's registered sign.
+
 ## World
 
 The testbed is a transit network. Networks are lines with fixed colours, VMs are stations, the active placement is the line in service. The run is a calendar strip of phases. Everything else on screen is a standard working dashboard: top navigation, panels, tables, charts.
@@ -37,6 +41,7 @@ Overpass (400, 600, 700, 800) for the interface and Overpass Mono (400, 600) for
 - Service notices: list of alerts grouped by VM, each with severity, title and why it matters, standby count at the foot.
 - Segmented control: ink fill for the selected option; arrow keys move.
 - Tiles (Field): label, optional sensor tag, large value; a missing value is a muted dash.
+- Server card (Resources): name and layer line, health badge, CPU figure with a 15 min trace and a bar, memory and disk bars, a definition list of rates and counters, the busiest containers, and the threshold badges; the card border takes the worst threshold colour.
 
 ## Signature views
 

@@ -98,6 +98,9 @@ def prom_answer(topology: dict[str, Any], scenario: dict[str, Any], path: str, p
             result.append({"metric": {"alertname": item["name"], "severity": item["severity"], "vm": item["vm"],
                                       "alertstate": "firing"}, "values": values})
         return {"status": "success", "data": {"resultType": "matrix", "result": result}}
+    resource = resource_answer(topology, path, query, params, now)
+    if resource is not None:
+        return resource
     anomalies = scenario.get("anomalies") or {}
     for name, key in (("decision_anomalies_total", "detected"), ("vs_anomalies_injected_total", "injected")):
         if path == "/api/v1/query" and name in query:
@@ -111,6 +114,55 @@ def prom_answer(topology: dict[str, Any], scenario: dict[str, Any], path: str, p
                            "value": [now, str(now - node["age_s"])]})
         return {"status": "success", "data": {"resultType": "vector", "result": result}}
     return None
+
+
+SIZING = {"access": (1, 1), "monitoring": (2, 4), "cloud": (4, 8), "fog": (2, 4), "router": (1, 1), "edge": (1, 1)}
+DISK_GB = {"access": 20, "monitoring": 40, "cloud": 40, "fog": 30, "router": 20, "edge": 20}
+HOT = {"fog": {"ram": 0.93}, "edge1": {"disk": 0.88}}
+
+
+def resource_rows(topology: dict[str, Any], now: float) -> dict[str, dict[str, float]]:
+    rows: dict[str, dict[str, float]] = {}
+    for node in topology.get("nodes") or []:
+        if node.get("kind") != "vm":
+            continue
+        name, role = node["name"], node["role"]
+        cores, ram_gb = SIZING.get(role, (1, 1))
+        seed = sum(map(ord, name))
+        ram_used = HOT.get(name, {}).get("ram", 0.35 + (seed % 30) / 100)
+        disk_used = HOT.get(name, {}).get("disk", 0.30 + (seed % 25) / 100)
+        rows[name] = {
+            "load1": round(cores * (0.2 + (seed % 50) / 100), 2), "cores": cores,
+            "mem_total": ram_gb * 1e9, "mem_avail": ram_gb * 1e9 * (1 - ram_used),
+            "root_size": DISK_GB.get(role, 20) * 1e9, "root_avail": DISK_GB.get(role, 20) * 1e9 * (1 - disk_used),
+            "boot": now - 3600 * (20 + seed % 200), "ram_pct": ram_used * 100,
+        }
+    return rows
+
+
+RESOURCE_MATCH = (("node_load1", "load1"), ("count by (vm, instance) (node_cpu", "cores"), ("100 * (1 - max by", "ram_pct"),
+                  ("MemTotal_bytes{job=\"node\"})", "mem_total"), ("MemAvailable_bytes{job=\"node\"})", "mem_avail"),
+                  ("node_filesystem_size_bytes{job=\"node\",mountpoint", "root_size"),
+                  ("node_filesystem_avail_bytes{job=\"node\",mountpoint", "root_avail"), ("node_boot_time_seconds", "boot"))
+
+
+def resource_answer(topology: dict[str, Any], path: str, query: str, params: dict[str, str], now: float) -> dict[str, Any] | None:
+    key = next((k for needle, k in RESOURCE_MATCH if needle in query), None)
+    if key is None:
+        return None
+    rows = resource_rows(topology, now)
+    if path == "/api/v1/query_range":
+        start, end, step = (float(params[k]) for k in ("start", "end", "step"))
+        result = []
+        for vm, row in rows.items():
+            values, t = [], start
+            while t <= end:
+                values.append([t, str(round(row[key] + 3 * math.sin(t / 120 + len(vm)), 2))])
+                t += step
+            result.append({"metric": {"vm": vm}, "values": values})
+        return {"status": "success", "data": {"resultType": "matrix", "result": result}}
+    result = [{"metric": {"vm": vm}, "value": [now, str(row[key])]} for vm, row in rows.items()]
+    return {"status": "success", "data": {"resultType": "vector", "result": result}}
 
 
 def wan_rows() -> list[tuple[str, str, int]]:

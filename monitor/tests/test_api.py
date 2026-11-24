@@ -11,7 +11,7 @@ from .conftest import NOW, ROOT, actuator, anomaly, command, feed, power, result
 
 PROTECTED = [
     "/api/me", "/api/config", "/api/vms", "/api/vm/series", "/api/targets", "/api/containers", "/api/brokers", "/api/alerts",
-    "/api/overview", "/api/status", "/api/network", "/api/alerts/history", "/api/run/current", "/api/run/live", "/api/campaign", "/api/campaign/runs.csv",
+    "/api/overview", "/api/status", "/api/resources", "/api/network", "/api/alerts/history", "/api/run/current", "/api/run/live", "/api/campaign", "/api/campaign/runs.csv",
     "/api/comparison/outputs", "/api/comparison", "/api/comparison/csv", "/api/field/nodes", "/api/field/node-events",
     "/api/field/sensors", "/api/field/events", "/api/field/power", "/api/ingest/status",
     "/api/export/results.csv", "/api/export/sensors.csv", "/api/export/events.csv", "/api/export/power.csv",

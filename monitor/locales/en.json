@@ -15,7 +15,8 @@
     "infra": "Infrastructure",
     "compare_short": "Compare",
     "network": "Network",
-    "alerts": "Alerts"
+    "alerts": "Alerts",
+    "resources": "Resources"
   },
   "page": {
     "field": "Field",
@@ -25,7 +26,8 @@
     "compare": "Comparison",
     "infra": "Infrastructure",
     "network": "Network",
-    "alerts": "Alerts"
+    "alerts": "Alerts",
+    "resources": "Resources"
   },
   "lang": {
     "label": "Language",
@@ -637,5 +639,26 @@
     "col_duration": "Duration",
     "ongoing": "ongoing",
     "folded": "Shown as service state on Overview, not as an alert."
+  },
+  "resources": {
+    "intro": "Live state of every server, refreshed with the page; thresholds colour a card, they do not raise alerts.",
+    "order": "Order",
+    "by_layer": "By layer",
+    "worst_first": "Worst first",
+    "mode": "Layout",
+    "cards": "Cards",
+    "list": "List",
+    "server": "Server",
+    "health": "Health",
+    "cpu": "CPU",
+    "ram": "Memory",
+    "disk": "Disk",
+    "net": "Network",
+    "load": "Load / cores",
+    "steal": "CPU steal",
+    "offset": "Clock offset",
+    "uptime": "Uptime",
+    "containers": "Containers: {count}",
+    "table_caption": "Live resources of every server"
   }
 }

@@ -31,12 +31,15 @@ from .mqtt_client import BrokerGate
 from .prom import SERIES_METRICS, PromClient, PromError
 from .runstate import RunState
 from . import status as status_model
+from . import resources as resources_model
 
 TOPOLOGY_FILE = Path(__file__).resolve().parent / "topology.json"
 ANOMALY_WINDOW_S = 600
 HISTORY_WINDOW_S = 86400
 HISTORY_STEP_S = 60
 HISTORY_TTL_S = 60
+RESOURCE_HISTORY_RANGE = "15m"
+RESOURCE_HISTORY_POINTS = 90
 EMPTY_RATES: dict[str, Any] = {"field-net": None, "wan-a": None, "wan-b": None, "brokers": {}}
 
 log = logging.getLogger("agri.monitor")
@@ -418,6 +421,34 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
             db.mark_hub_seen(now)
         return {**view, "available": True, "rules_available": rule_error is None, "run": run,
                 "rates": rates, "router_profile": router_profile, "topology": topology, "ts": now}
+
+    resource_cache: dict[str, Any] = {"at": None, "body": None}
+    resource_lock = threading.Lock()
+
+    def _resources_body(now: float) -> dict[str, Any]:
+        view = cached_status(now)
+        health = {vm["vm"]: vm["health"] for vm in view.get("vms", [])}
+        try:
+            values = prom.resource_values(now)
+            try:
+                containers = prom.containers(now)
+            except PromError:
+                containers = []
+            w = window_for(RESOURCE_HISTORY_RANGE, RESOURCE_HISTORY_POINTS)
+            history = prom.resource_history(w)
+        except PromError as exc:
+            return {"available": False, "error": str(exc), "servers": [], "ts": now}
+        servers = resources_model.build(topology, health, values, containers, history, now)
+        return {"available": True, "servers": servers, "history": {**_win(w)}, "ts": now}
+
+    @app.get("/api/resources")
+    def resources():
+        now = clock()
+        with resource_lock:
+            if not _fresh(resource_cache["at"], now):
+                resource_cache["body"] = _resources_body(now)
+                resource_cache["at"] = now
+            return resource_cache["body"]
 
     @app.get("/api/network")
     def network(range: str = DEFAULT_RANGE, points: int = Query(600, ge=1, le=10000)):

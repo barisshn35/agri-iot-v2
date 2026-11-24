@@ -184,6 +184,7 @@ The design system now comes before the pages, so that Field and Run are built on
 | 3 | `feat/panel-field-run` | Field and Run pages in the new design, demo scenarios `cloud-outage-run` and `field-two-nodes`. Needed before the 5 December pilot | same |
 | 4 | `feat/panel-topology-3d` | three.js 3D view, cameras, side panel, particles, screenshot mode, WebGL fallback | same |
 | 5 | `feat/panel-redesign` | Infrastructure, Network, Alerts, Campaign, Comparison and Login in the new design, accessibility pass, DESIGN.md | same |
+| 6 | `feat/panel-resources` | Resources page with live server cards (`/api/resources`), leaf mark on the top bar, sign-in page and favicon | same, monitor image rebuild |
 | side | `feat/router-profile-metric` | `agri_router_profile_info{profile}` from `router/traffic-counters.sh`, before PR 5 | `git pull` and `setup-router.sh` on the router VM |
 
 No PR changes Prometheus, Nginx or compose, so only the `monitor` image is rebuilt. If `topology.json` changes, `infra/prometheus/gen-targets.sh` is rerun before the build.

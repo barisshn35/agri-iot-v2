@@ -15,7 +15,8 @@
     "infra": "Altyapı",
     "compare_short": "Kıyas",
     "network": "Ağ",
-    "alerts": "Uyarılar"
+    "alerts": "Uyarılar",
+    "resources": "Kaynaklar"
   },
   "page": {
     "field": "Tarla",
@@ -25,7 +26,8 @@
     "compare": "Karşılaştırma",
     "infra": "Altyapı",
     "network": "Ağ",
-    "alerts": "Uyarılar"
+    "alerts": "Uyarılar",
+    "resources": "Kaynaklar"
   },
   "lang": {
     "label": "Dil",
@@ -637,5 +639,26 @@
     "col_duration": "Süre",
     "ongoing": "sürüyor",
     "folded": "Genel bakışta uyarı olarak değil, servis durumu olarak gösterilir."
+  },
+  "resources": {
+    "intro": "Her sunucunun anlık durumu, sayfayla birlikte yenilenir; eşikler kartı renklendirir, uyarı üretmez.",
+    "order": "Sıralama",
+    "by_layer": "Katmana göre",
+    "worst_first": "En kötü üstte",
+    "mode": "Düzen",
+    "cards": "Kartlar",
+    "list": "Liste",
+    "server": "Sunucu",
+    "health": "Sağlık",
+    "cpu": "İşlemci",
+    "ram": "Bellek",
+    "disk": "Disk alanı",
+    "net": "Ağ",
+    "load": "Yük / çekirdek",
+    "steal": "CPU çalınma",
+    "offset": "Saat sapması",
+    "uptime": "Çalışma süresi",
+    "containers": "Konteyner: {count}",
+    "table_caption": "Her sunucunun anlık kaynakları"
   }
 }

@@ -38,7 +38,19 @@ BROKER_QUERIES = {
 ALERT_LIMIT = 200
 UP_ALL = "up"
 EVER_UP = 'max_over_time(up{vm="{vm}"}[30d])'
-ROUTER_PROFILE = "agri_router_profile_info == 1"
+RESOURCE_QUERIES: dict[str, str] = {
+    "load1": 'max by (vm, instance) (node_load1{job="node"})',
+    "cores": 'count by (vm, instance) (node_cpu_seconds_total{job="node",mode="idle"})',
+    "mem_total": 'max by (vm, instance) (node_memory_MemTotal_bytes{job="node"})',
+    "mem_avail": 'max by (vm, instance) (node_memory_MemAvailable_bytes{job="node"})',
+    "root_size": 'max by (vm, instance) (node_filesystem_size_bytes{job="node",mountpoint="/"})',
+    "root_avail": 'max by (vm, instance) (node_filesystem_avail_bytes{job="node",mountpoint="/"})',
+    "boot": 'max by (vm, instance) (node_boot_time_seconds{job="node"})',
+    "ram_pct": '100 * (1 - max by (vm, instance) (node_memory_MemAvailable_bytes{job="node"}) / max by (vm, instance) (node_memory_MemTotal_bytes{job="node"}))',
+}
+RESOURCE_KEYS = ("cpu", "net_rx", "net_tx", "steal", "offset_ms", "load1", "cores", "mem_total", "mem_avail",
+                 "root_size", "root_avail", "boot")
+ROUTER_PROFILE ="agri_router_profile_info == 1"
 WAN_DIRECTIONS = 'rate({__name__=~"agri_wan_tx_bytes_total|agri_wan_rx_bytes_total"}[{w}s])'
 ALERTS_FIRING = 'ALERTS{alertstate="firing"}'
 WAN_RATE ='sum by (iface) (rate({__name__=~"agri_wan_tx_bytes_total|agri_wan_rx_bytes_total"}[{w}s]))'
@@ -147,6 +159,31 @@ class PromClient:
                 continue
             rows.append({"job": str(labels.get("job", ""))[:64], "vm": _vm_name(labels), "up": value >= 1})
         return rows
+
+    def resource_values(self, now: float) -> dict[str, dict[str, float]]:
+        window = rate_interval(self.scrape_s, self.scrape_s)
+        out: dict[str, dict[str, float]] = {}
+        for key in RESOURCE_KEYS:
+            query = (QUERIES.get(key) or RESOURCE_QUERIES[key]).replace("{w}", str(int(window)))
+            values: dict[str, float] = {}
+            for item in self._get("/api/v1/query", {"query": query, "time": now}):
+                value = _finite((item.get("value") or [None, None])[1])
+                if value is not None:
+                    values[_vm_name(item.get("metric", {}))] = value
+            out[key] = values
+        return out
+
+    def resource_history(self, window: Window) -> dict[str, dict[str, list[list[float]]]]:
+        out: dict[str, dict[str, list[list[float]]]] = {}
+        for key, query in (("cpu", QUERIES["cpu"]), ("ram_pct", RESOURCE_QUERIES["ram_pct"])):
+            params = {"query": query.replace("{w}", str(window.rate_window)), "start": window.start,
+                      "end": window.end, "step": window.step}
+            series: dict[str, list[list[float]]] = {}
+            for item in self._get("/api/v1/query_range", params):
+                points = [[float(t), f] for t, v in item.get("values", []) if (f := _finite(v)) is not None]
+                series[_vm_name(item.get("metric", {}))] = points
+            out[key] = series
+        return out
 
     def router_profile(self, now: float) -> str | None:
         for item in self._get("/api/v1/query", {"query": ROUTER_PROFILE, "time": now}):

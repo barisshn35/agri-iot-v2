@@ -3,6 +3,7 @@ import { useI18n } from "../i18n";
 import { ApiError, apiPost } from "../lib/api";
 import { fmtInt } from "../lib/format";
 import { LangSwitch, ThemeSwitch } from "../components/Controls";
+import { LeafMark } from "../components/LeafMark";
 import { Icon, errorKey } from "../components/ui";
 
 export function LoginView() {
@@ -62,10 +63,7 @@ export function LoginView() {
     <div className="flex min-h-dvh flex-col bg-ground">
       <header className="flex flex-wrap items-center justify-between gap-3 bg-bar px-4 py-2 text-bar-ink sm:px-6">
         <span className="flex min-h-10 items-center gap-2.5 font-extrabold tracking-tight">
-          <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
-            <circle cx="13" cy="13" r="9.5" fill="none" stroke="var(--l-field)" strokeWidth="4" />
-            <rect x="1" y="10.5" width="24" height="5" rx="1" fill="var(--bar-ink)" />
-          </svg>
+          <LeafMark size={28} onBar />
           <span className="text-[17px]">{t("app.title")}</span>
         </span>
         <div className="flex items-center gap-2">
@@ -76,15 +74,9 @@ export function LoginView() {
 
       <main className="mx-auto grid w-full max-w-5xl flex-1 items-center gap-10 px-4 pb-16 pt-10 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div aria-hidden="true" className="hidden lg:block">
-          <svg viewBox="0 0 520 160" className="w-full">
-            <path d="M20 120 L140 120 L200 60 L320 60" fill="none" stroke="var(--l-field)" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />
-            <path d="M320 60 L420 60" fill="none" stroke="var(--l-wan-a)" strokeWidth="12" strokeLinecap="round" />
-            <path d="M420 60 L500 20" fill="none" stroke="var(--l-wan-b)" strokeWidth="12" strokeLinecap="round" />
-            {[[20, 120], [140, 120], [320, 60], [420, 60], [500, 20]].map(([x, y]) => (
-              <circle key={`${x}-${y}`} cx={x} cy={y} r="11" fill="var(--station)" stroke="var(--station-ring)" strokeWidth="5" />
-            ))}
-          </svg>
-          <p className="mt-6 max-w-md text-lg text-ink-2">{t("login.tagline")}</p>
+          <LeafMark size={220} />
+          <p className="mt-8 max-w-md text-xl font-semibold text-ink">{t("app.title")}</p>
+          <p className="mt-2 max-w-md text-lg text-ink-2">{t("login.tagline")}</p>
         </div>
         <div className="w-full rounded-xl border border-line bg-surface p-6 shadow-[0_16px_40px_-24px_rgba(0,0,0,0.35)]">
           <h1 className="text-3xl font-extrabold tracking-tight text-ink">{t("login.title")}</h1>

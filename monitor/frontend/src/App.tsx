@@ -4,7 +4,9 @@ import { apiGet, apiPost } from "./lib/api";
 import { hashRoute, screenshotMode } from "./lib/hashparams";
 import { LangSwitch, ThemeSwitch, TimeControls } from "./components/Controls";
 import { Icon, type IconName } from "./components/ui";
+import { LeafMark } from "./components/LeafMark";
 import { OverviewView } from "./views/OverviewView";
+import { ResourcesView } from "./views/ResourcesView";
 import { LiveRunView } from "./views/LiveRunView";
 import { CampaignView } from "./views/CampaignView";
 import { ComparisonView } from "./views/ComparisonView";
@@ -14,9 +16,10 @@ import { AlertsView } from "./views/AlertsView";
 import { FieldView } from "./views/FieldView";
 import { LoginView } from "./views/LoginView";
 
-type Route = "overview" | "live" | "field" | "infra" | "network" | "alerts" | "campaign" | "compare";
+type Route = "overview" | "resources" | "live" | "field" | "infra" | "network" | "alerts" | "campaign" | "compare";
 const ROUTES: { id: Route; icon: IconName; key: string; titleKey: string; shortKey?: string }[] = [
   { id: "overview", icon: "globe", key: "nav.overview", titleKey: "page.overview" },
+  { id: "resources", icon: "monitor", key: "nav.resources", titleKey: "page.resources" },
   { id: "live", icon: "clock", key: "nav.live", titleKey: "page.live" },
   { id: "field", icon: "leaf", key: "nav.field", titleKey: "page.field" },
   { id: "infra", icon: "server", key: "nav.infra", titleKey: "page.infra" },
@@ -76,10 +79,7 @@ function Dashboard() {
       <header className={`bg-bar text-bar-ink ${shot ? "hidden" : ""}`}>
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-8 gap-y-2 px-4 sm:px-6">
           <a href="#/overview" className="flex min-h-14 items-center gap-2.5 font-extrabold tracking-tight text-bar-ink">
-            <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true">
-              <circle cx="13" cy="13" r="9.5" fill="none" stroke="var(--l-field)" strokeWidth="4" />
-              <rect x="1" y="10.5" width="24" height="5" rx="1" fill="var(--bar-ink)" />
-            </svg>
+            <LeafMark size={28} onBar />
             <span className="whitespace-nowrap text-[17px]">{t("app.title")}</span>
           </a>
           <nav aria-label={t("nav.label")} className="hidden self-stretch md:flex">
@@ -116,6 +116,7 @@ function Dashboard() {
       <main id="main" className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6">
         <h1 className="mb-4 text-3xl font-extrabold tracking-tight text-ink sm:text-[2.1rem]">{t(current.titleKey)}</h1>
         {route === "overview" && <OverviewView />}
+        {route === "resources" && <ResourcesView />}
         {route === "live" && <LiveRunView />}
         {route === "campaign" && <CampaignView />}
         {route === "compare" && <ComparisonView />}
