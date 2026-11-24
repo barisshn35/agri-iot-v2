@@ -15,7 +15,7 @@ All scripts run with `bash <script>`, take `--dry-run` and return 2 on bad argum
 | `verify.sh` | PASS or FAIL table of one VM against the inventory, CSV in `~/verify/` |
 | `edge-new.sh <k>` | Files of Edge VM `edge<k>` |
 | `quota.sh` | Org VDC quota for N Edge VMs |
-| `prometheus/gen-targets.sh` | Writes `prometheus/targets/<job>.json` |
+| `prometheus/gen-targets.sh` | Writes `prometheus/targets/<job>.json` and `monitor/app/topology.json` |
 | `access/` | WireGuard. `hub.conf.example` is the field hub client, `forward-hub.sh` the forwarding from Monitoring to the hub, see `docs/field-system.md` |
 
 ## Order of work
@@ -125,7 +125,7 @@ With the access VM: vCPU 10+N, RAM 18+N GB, disk 150+20N GB. With `access_host: 
 
 ## Prometheus targets
 
-`prometheus/gen-targets.sh [--edges N] [--out-dir DIR] [--dry-run]` writes one file per job into `prometheus/targets/`, read by `monitor/prometheus/prometheus.yml` as `/etc/prometheus/targets/<job>.json`. Labels: `vm`, `role`. The committed files match the inventory, and a test keeps them so.
+`prometheus/gen-targets.sh [--edges N] [--out-dir DIR] [--dry-run]` writes one file per job into `prometheus/targets/`, read by `monitor/prometheus/prometheus.yml` as `/etc/prometheus/targets/<job>.json`. Labels: `vm`, `role`. It also writes `monitor/app/topology.json` (into `--out-dir` when given): nodes by layer, links, targets per job and the placement table, read by the panel's state model. The committed files match the inventory, and tests keep them so.
 
 | Job | VMs | Port |
 |---|---|---|

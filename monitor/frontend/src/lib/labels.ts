@@ -26,7 +26,28 @@ const ALERT: Record<string, string> = {
   BrokerDown: "alert.BrokerDown", QueueGrowingWithWanUp: "alert.QueueGrowingWithWanUp",
   NoResultsDuringMeasure: "alert.NoResultsDuringMeasure", CpuStealHigh: "alert.CpuStealHigh", FieldHeartbeatLost: "alert.FieldHeartbeatLost",
 };
-const NODE_EVENT: Record<string, string> = { node_lost: "node_event.node_lost", node_back: "node_event.node_back" };
+const WHY: Record<string, string> = {
+  node_down: "why.node_down", node_down_run: "why.node_down_run", decision: "why.decision", gateway: "why.gateway",
+  vsensors: "why.vsensors", DiskAbove85: "why.DiskAbove85", ClockOffsetHigh: "why.ClockOffsetHigh",
+  ClockOffsetHighDuringMeasure: "why.ClockOffsetHighDuringMeasure", BrokerDown: "why.BrokerDown",
+  QueueGrowingWithWanUp: "why.QueueGrowingWithWanUp", NoResultsDuringMeasure: "why.NoResultsDuringMeasure",
+  CpuStealHigh: "why.CpuStealHigh", FieldHeartbeatLost: "why.FieldHeartbeatLost",
+};
+const HEALTH: Record<string, string> = {
+  up: "health.up", down: "health.down", unknown: "health.unknown", not_provisioned: "health.not_provisioned",
+  unreachable: "health.unreachable", absent: "health.absent",
+};
+const SERVICE: Record<string, string> = {
+  running: "service.running", standby: "service.standby", down: "service.down", unknown: "service.unknown",
+};
+const JOB: Record<string, string> = {
+  decision: "job.decision", gateway: "job.gateway", vsensors: "job.vsensors", cadvisor: "job.cadvisor",
+  "mosquitto-exporter": "job.mosquitto-exporter", nodewatch: "job.nodewatch",
+};
+const MODE: Record<string, string> = {
+  idle: "status.mode_idle", run: "status.mode_run", transition: "status.mode_transition", unknown: "status.mode_unknown",
+};
+const NODE_EVENT: Record<string, string> ={ node_lost: "node_event.node_lost", node_back: "node_event.node_back" };
 const BROKER: Record<string, string> = { fog: "broker.fog", cloud: "broker.cloud", hub: "broker.hub" };
 const WAN: Record<string, string> = { up: "wan.up", down: "wan.down" };
 const SOURCE: Record<string, string> = { esp32: "source.esp32", virtual: "source.virtual" };
@@ -69,6 +90,11 @@ export const nodeEventLabel = make(NODE_EVENT);
 export const phaseLabel = make(PHASE);
 export const runStatusLabel = make(RUN_STATUS);
 export const alertLabel = make(ALERT);
+export const whyLabel = make(WHY);
+export const healthLabel = make(HEALTH);
+export const serviceLabel = make(SERVICE);
+export const jobLabel = make(JOB);
+export const modeLabel = make(MODE);
 export const brokerLabel = make(BROKER);
 export const wanLabel = make(WAN);
 export const sourceLabel = make(SOURCE);

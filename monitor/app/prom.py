@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
@@ -34,6 +35,9 @@ BROKER_QUERIES = {
     "clients": 'sum by (vm) (broker_clients_connected{job="mosquitto-exporter"})',
 }
 ALERT_LIMIT = 200
+UP_ALL = "up"
+EVER_UP = 'max_over_time(up{vm="{vm}"}[30d])'
+VM_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 JOBS_UP = "sum by (job) (up)"
 JOBS_TOTAL = "count by (job) (up)"
 
@@ -125,6 +129,28 @@ class PromClient:
             entry["up"] = entry["up"] or value >= 1
         return [found[name] for name in sorted(found)]
 
+    def targets_up(self, now: float) -> list[dict[str, Any]]:
+        rows = []
+        for item in self._get("/api/v1/query", {"query": UP_ALL, "time": now}):
+            labels = item.get("metric", {})
+            try:
+                value = float(item["value"][1])
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+            rows.append({"job": str(labels.get("job", ""))[:64], "vm": _vm_name(labels), "up": value >= 1})
+        return rows
+
+    def ever_up(self, vm: str, now: float) -> bool:
+        if not VM_NAME.fullmatch(vm):
+            return False
+        for item in self._get("/api/v1/query", {"query": EVER_UP.replace("{vm}", vm), "time": now}):
+            try:
+                if float(item["value"][1]) >= 1:
+                    return True
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+        return False
+
     def _grouped(self, queries: dict[str, str], keys: tuple[str, ...], at: float) -> list[dict[str, Any]]:
         window = str(rate_interval(self.scrape_s, self.scrape_s))
         rows: dict[tuple[str, ...], dict[str, Any]] = {}
@@ -166,6 +192,8 @@ class PromClient:
                 "state": alert["state"],
                 "active_at": str(alert.get("activeAt", ""))[:40],
                 "subject": _alert_subject(labels),
+                "vm": str(labels.get("vm", ""))[:64],
+                "target": str(labels.get("target", ""))[:64],
             })
         rank = {"critical": 0, "warning": 1}
         out.sort(key=lambda a: (a["state"] != "firing", rank.get(a["severity"], 2), a["name"], a["subject"]))

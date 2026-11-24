@@ -1,39 +1,28 @@
 import { useI18n } from "../i18n";
-import { fmtDateTime } from "../lib/format";
-import { phaseLabel, wanLabel } from "../lib/labels";
+import { modeLabel, phaseLabel, wanLabel } from "../lib/labels";
 import { useApi } from "../lib/time";
-import { AlertBand, IndicativeNote, RunStateNote, type RunCurrent } from "../components/RunParts";
-import { EmptyState, ErrorState, Icon, Mono, Panel, Skeleton, StatusBadge, type IconName } from "../components/ui";
+import { IndicativeNote, RunStateNote, type RunCurrent } from "../components/RunParts";
+import { HealthBadge, ServiceChip, StatusBand, type StatusResp, type VmRow } from "../components/StatusParts";
+import { EmptyState, ErrorState, Icon, Mono, Panel, Skeleton, type IconName } from "../components/ui";
 
-interface NodeRow { vm: string; role: string; up: boolean }
-interface Overview {
-  nodes: NodeRow[];
-  prom_error: string | null;
-  hub_status: { wan_state: string; stale: boolean; ts: number } | null;
-  wan_state: string | null;
-  placement: string | null;
-  profile: string | null;
-  phase: string;
-  stale: boolean;
-  ts: number;
-}
-
-function NodeCard({ name, up, icon, detail }: { name: string; up: boolean | null; icon: IconName; detail?: string }) {
-  const { t } = useI18n();
+function NodeCard({ row, icon }: { row: VmRow; icon: IconName }) {
+  const shown = row.services.filter((s) => s.job !== "cadvisor" || s.state !== "standby");
   return (
     <div className="min-w-0 rounded-lg border border-line bg-surface-2 px-3 py-2.5">
-      <div className="flex items-center gap-2 font-medium text-ink">
-        <Icon name={icon} size={16} className="shrink-0 text-ink-2" />
-        <Mono>{name}</Mono>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex min-w-0 items-center gap-2 font-medium text-ink">
+          <Icon name={icon} size={16} className="shrink-0 text-ink-2" />
+          <Mono>{row.vm}</Mono>
+        </span>
+        <HealthBadge health={row.health} />
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        {up === null ? (
-          <StatusBadge status="neutral" label={t("overview.unknown")} />
-        ) : (
-          <StatusBadge status={up ? "good" : "critical"} label={up ? t("vm.up") : t("vm.down")} />
-        )}
-        {detail && <span className="text-xs text-muted">{detail}</span>}
-      </div>
+      {shown.length > 0 && (
+        <ul className="mt-2 flex flex-wrap gap-1.5">
+          {shown.map((service) => (
+            <li key={service.job}><ServiceChip service={service} /></li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -59,18 +48,18 @@ function Column({ title, children }: { title: string; children: React.ReactNode 
 }
 
 export function OverviewView() {
-  const { t, locale } = useI18n();
-  const q = useApi<Overview>("/api/overview");
+  const { t } = useI18n();
+  const q = useApi<StatusResp>("/api/status");
   const run = useApi<RunCurrent>("/api/run/current");
   const d = q.data;
-  const byRole = (role: string) => (d?.nodes ?? []).filter((n) => n.role === role);
-  const card = (node: NodeRow) => <NodeCard key={node.vm} name={node.vm} up={node.up} icon="server" />;
-  const wan = d?.wan_state === "up" || d?.wan_state === "down" ? d.wan_state : null;
-  const hubUp = d?.hub_status ? !d.hub_status.stale : byRole("hub").some((n) => n.up) ? true : null;
+  const byRole = (role: string) => (d?.vms ?? []).filter((n) => n.role === role);
+  const card = (row: VmRow) => <NodeCard key={row.vm} row={row} icon={row.role === "hub" ? "leaf" : "server"} />;
+  const wanState = d?.run.wan_state;
+  const wan = wanState === "up" || wanState === "down" ? wanState : null;
 
   return (
     <div className="space-y-5">
-      <AlertBand />
+      <StatusBand data={d} />
       <RunStateNote current={run.data} />
       {q.error ? (
         <ErrorState error={q.error} onRetry={q.reload} />
@@ -78,13 +67,14 @@ export function OverviewView() {
         <Skeleton lines={6} />
       ) : (
         <Panel title={t("overview.topology_title")} meta={<IndicativeNote />}>
-          <dl className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Fact label={t("overview.wan")} value={wan ? wanLabel(t, wan) : "–"} />
-            <Fact label={t("overview.profile")} value={d.profile ?? "–"} mono />
-            <Fact label={t("overview.placement")} value={d.placement ?? "–"} mono />
+          <dl className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+            <Fact label={t("status.mode")} value={modeLabel(t, d.mode)} />
             <Fact label={t("overview.phase")} value={phaseLabel(t, d.phase)} />
+            <Fact label={t("overview.placement")} value={d.placement ?? "–"} mono />
+            <Fact label={t("overview.profile")} value={d.run.profile ?? "–"} mono />
+            <Fact label={t("overview.wan")} value={wan ? wanLabel(t, wan) : "–"} />
           </dl>
-          {d.prom_error && <div className="mb-4"><EmptyState title={t("errors.prometheus_unavailable")} /></div>}
+          {!d.available && <div className="mb-4"><EmptyState title={t("errors.prometheus_unavailable")} /></div>}
           <div className="flex flex-col gap-3 md:flex-row md:items-stretch">
             <Column title={t("overview.edge")}>{byRole("edge").map(card)}</Column>
             <Link label={t("overview.field_net")} />
@@ -97,14 +87,7 @@ export function OverviewView() {
           <div className="mt-4 grid gap-3 border-t border-line pt-4 sm:grid-cols-3">
             <Column title={t("overview.monitoring")}>{byRole("monitoring").map(card)}</Column>
             <Column title={t("overview.access")}>{byRole("access").map(card)}</Column>
-            <Column title={t("overview.hub")}>
-              <NodeCard
-                name="hub"
-                up={hubUp}
-                icon="leaf"
-                detail={d.hub_status ? t("overview.hub_last", { time: fmtDateTime(locale, d.hub_status.ts) }) : undefined}
-              />
-            </Column>
+            <Column title={t("overview.hub")}>{byRole("hub").map(card)}</Column>
           </div>
         </Panel>
       )}

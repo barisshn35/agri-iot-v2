@@ -371,7 +371,6 @@
   },
   "overview": {
     "topology_title": "Canlı topoloji",
-    "unknown": "Bilinmiyor",
     "wan": "WAN",
     "profile": "Ağ profili",
     "placement": "Yerleşim",
@@ -385,14 +384,15 @@
     "hub": "Saha hub'ı",
     "field_net": "field-net",
     "wan_a": "wan-a",
-    "wan_b": "wan-b",
-    "hub_last": "son durum {time}"
+    "wan_b": "wan-b"
   },
   "alerts": {
-    "title": "Etkin uyarılar",
-    "active": "{count} etkin uyarı",
-    "none": "Etkin uyarı yok",
-    "unavailable": "Uyarılar alınamıyor: Prometheus'a ulaşılamıyor."
+    "title": "Beklenmeyen uyarılar",
+    "active": "{count} beklenmeyen uyarı",
+    "none": "Beklenmeyen uyarı yok",
+    "unavailable": "Durum alınamıyor: Prometheus'a ulaşılamıyor.",
+    "standby": "{count} servis beklendiği gibi beklemede",
+    "rules_unavailable": "Prometheus kural uyarıları okunamadı."
   },
   "alert": {
     "TargetDown": "Hedef erişilemez",
@@ -534,5 +534,53 @@
     "bytes_in": "Gelen bayt",
     "bytes_out": "Giden bayt",
     "clients": "İstemci"
+  },
+  "status": {
+    "node_down": "VM'e ulaşılamıyor",
+    "service_down": "{job} çalışmıyor",
+    "rule_on": "Prometheus kuralı",
+    "testbed": "Test ortamı",
+    "mode_idle": "Boşta",
+    "mode_run": "Koşu",
+    "mode_transition": "Aşama değişiyor",
+    "mode_unknown": "Durum bilinmiyor",
+    "mode": "Kip"
+  },
+  "why": {
+    "node_down": "Metrikleri eksik ve üzerindeki servisler çalışamaz.",
+    "node_down_run": "Koşu bu VM'e bağlı; sonuçları risk altında.",
+    "decision": "Bu yerleşimde sulama kararı verilmiyor.",
+    "gateway": "Sensör verisi karar servisine ulaşmıyor.",
+    "vsensors": "Bu koşu için sensör yükü üretilmiyor.",
+    "DiskAbove85": "Disk dolunca Prometheus ya da Docker yazmayı durdurabilir.",
+    "ClockOffsetHigh": "VM'ler arasında ölçülen gecikme güvenilmez olur.",
+    "ClockOffsetHighDuringMeasure": "Bu koşuda ölçülen gecikme güvenilmez.",
+    "BrokerDown": "Saha, fog ve cloud arasındaki mesajlar durur.",
+    "QueueGrowingWithWanUp": "WAN açıkken mesajlar bekliyor; iletim geride kalıyor.",
+    "NoResultsDuringMeasure": "Ölçüm penceresi sonuç üretmiyor.",
+    "CpuStealHigh": "Fiziksel sunucu aşırı yüklü; bu VM'deki zamanlamalar bozuluyor.",
+    "FieldHeartbeatLost": "Saha düğümü sessiz; okumaları eksik."
+  },
+  "health": {
+    "up": "Çalışıyor",
+    "down": "Kapalı",
+    "unknown": "Bilinmiyor",
+    "not_provisioned": "Kurulmadı",
+    "unreachable": "Ulaşılamıyor",
+    "absent": "Envanterde yok"
+  },
+  "service": {
+    "running": "çalışıyor",
+    "standby": "beklemede",
+    "down": "kapalı",
+    "unknown": "bilinmiyor"
+  },
+  "job": {
+    "decision": "Karar",
+    "gateway": "Ağ geçidi",
+    "vsensors": "Sanal sensörler",
+    "cadvisor": "cAdvisor",
+    "mosquitto-exporter": "Broker metrikleri",
+    "nodewatch": "Düğüm izleyici"
   }
 }

@@ -1,0 +1,9 @@
+{
+  "description": "Idle, the hub was up before and is now unreachable",
+  "current": null,
+  "placement_running": null,
+  "hub": {"up": false, "history": true},
+  "down": [],
+  "alerts": [],
+  "expect": {"mode": "idle", "hub": "unreachable", "alerts": []}
+}

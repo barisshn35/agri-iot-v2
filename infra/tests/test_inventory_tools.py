@@ -4,7 +4,7 @@ import shutil
 import pytest
 import yaml
 
-from agri_infra import edge, inventory, netplan, promsd, quota
+from agri_infra import edge, inventory, netplan, panelsd, promsd, quota
 from conftest import INFRA
 
 JOBS = {"node", "cadvisor", "mosquitto-exporter", "decision", "gateway", "vsensors", "nodewatch"}
@@ -169,6 +169,57 @@ def test_committed_targets_are_current():
     assert {path.stem for path in folder.glob("*.json")} == JOBS
     for job, groups in targets.items():
         assert json.loads((folder / f"{job}.json").read_text(encoding="utf-8")) == groups
+
+
+def test_committed_topology_is_current():
+    committed = json.loads((INFRA.parent / "monitor" / "app" / "topology.json").read_text(encoding="utf-8"))
+    assert committed == panelsd.topology(inventory.load())
+
+
+def test_topology_nodes_links_and_layers():
+    data = panelsd.topology(inventory.load())
+    assert [node["name"] for node in data["nodes"]] == [
+        "access", "monitoring", "router", "fog", "cloud", "edge1", "edge2", "hub", "n1", "n2",
+    ]
+    assert data["layers"] == ["field", "edge", "fog", "wan", "cloud", "mgmt"]
+    layer = {node["name"]: node["layer"] for node in data["nodes"]}
+    assert layer == {"access": "mgmt", "monitoring": "mgmt", "router": "wan", "fog": "fog", "cloud": "cloud",
+                     "edge1": "edge", "edge2": "edge", "hub": "field", "n1": "field", "n2": "field"}
+    kinds = {(link["kind"], link["a"], link["b"]) for link in data["links"]}
+    assert ("wan-a", "fog", "router") in kinds
+    assert ("wan-b", "router", "cloud") in kinds
+    assert ("field-net", "edge2", "fog") in kinds
+    assert ("wireguard", "hub", "access") in kinds
+    assert ("wifi", "n1", "hub") in kinds
+    assert ("mgmt-net", "cloud", "monitoring") in kinds
+    assert data["jobs"]["vsensors"] == ["edge1", "edge2"]
+
+
+def test_topology_placement_matches_the_placement_table():
+    placement = panelsd.topology(inventory.load())["placement"]
+    assert placement["services"]["fog"]["fog"] == ["gateway", "decision"]
+    assert placement["services"]["cloud"]["cloud"] == ["decision"]
+    assert placement["services"]["edge"]["edge2"] == ["vsensors", "gateway", "decision"]
+    assert placement["services"]["edge"]["cloud"] == []
+    assert placement["sync"] == {"edge": {"fog": ["gateway"]}}
+
+
+def test_topology_without_a_hub(tmp_path):
+    path = write_inventory(tmp_path, lambda raw: raw["field_hub"].update(vpn_ip=None))
+    data = panelsd.topology(inventory.load(path))
+    assert {node["name"] for node in data["nodes"]}.isdisjoint({"hub", "n1", "n2"})
+    assert not any(link["kind"] in ("wireguard", "wifi") for link in data["links"])
+    assert "hub" not in data["placement"]["services"]["fog"]
+
+
+def test_topology_generator_follows_out_dir_and_dry_run(tmp_path, capsys):
+    assert panelsd.main(["--out-dir", str(tmp_path), "--edges", "3"]) == 0
+    data = json.loads((tmp_path / "topology.json").read_text(encoding="utf-8"))
+    assert [node["name"] for node in data["nodes"] if node["role"] == "edge"] == ["edge1", "edge2", "edge3"]
+    out = tmp_path / "dry"
+    assert panelsd.main(["--out-dir", str(out), "--dry-run"]) == 0
+    assert not out.exists()
+    assert '"layers"' in capsys.readouterr().out
 
 
 def test_generator_writes_every_job(tmp_path):

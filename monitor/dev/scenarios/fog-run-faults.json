@@ -1,0 +1,13 @@
+{
+  "description": "Fog placement measuring with the fog decision service down, edge2 unreachable and CPU steal on edge1",
+  "current": {"phase": "measure", "placement": "fog", "run_id": "latency-fog-poor-r2", "family": "latency",
+              "profile": "poor", "wan_state": "up", "round": 2, "done": 12, "total": 36, "phase_duration_s": 600},
+  "placement_running": "fog",
+  "hub": {"up": false, "history": false},
+  "down": [["decision", "fog"], ["node", "edge2"]],
+  "alerts": [
+    {"labels": {"alertname": "CpuStealHigh", "severity": "warning", "vm": "edge1"}, "state": "firing", "activeAt": "2026-11-24T10:00:00Z"}
+  ],
+  "expect": {"mode": "run", "hub": "not_provisioned",
+             "alerts": [["fog", "service_down", "decision"], ["edge2", "node_down", null], ["edge1", "rule", null]]}
+}

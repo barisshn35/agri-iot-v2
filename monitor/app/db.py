@@ -125,6 +125,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_node_status ON node_status(node, ts, IFNULL
 CREATE INDEX IF NOT EXISTS ix_node_status_node_ts ON node_status(node, ts);
 CREATE INDEX IF NOT EXISTS ix_node_status_ts ON node_status(ts);
 CREATE INDEX IF NOT EXISTS ix_node_status_events ON node_status(ts) WHERE event IS NOT NULL;
+CREATE TABLE IF NOT EXISTS panel_state (
+    key   TEXT PRIMARY KEY,
+    value REAL NOT NULL
+);
 """
 
 COLUMNS: dict[str, tuple[str, ...]] = {
@@ -235,6 +239,13 @@ class Database:
                 conn.rollback()
                 raise
         return cur.rowcount > 0
+
+    def hub_seen(self) -> float | None:
+        rows = self.query("SELECT value FROM panel_state WHERE key = 'hub_seen'")
+        return float(rows[0]["value"]) if rows else None
+
+    def mark_hub_seen(self, ts: float) -> None:
+        self.execute("INSERT OR IGNORE INTO panel_state (key, value) VALUES ('hub_seen', ?)", (ts,))
 
     def get_user_hash(self, username: str) -> str | None:
         rows = self.query("SELECT pw_hash FROM users WHERE username = ?", (username,))

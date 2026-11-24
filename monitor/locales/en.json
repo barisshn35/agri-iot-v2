@@ -371,7 +371,6 @@
   },
   "overview": {
     "topology_title": "Live topology",
-    "unknown": "Unknown",
     "wan": "WAN",
     "profile": "Network profile",
     "placement": "Placement",
@@ -385,14 +384,15 @@
     "hub": "Field hub",
     "field_net": "field-net",
     "wan_a": "wan-a",
-    "wan_b": "wan-b",
-    "hub_last": "last status {time}"
+    "wan_b": "wan-b"
   },
   "alerts": {
-    "title": "Active alerts",
-    "active": "{count} active alerts",
-    "none": "No active alerts",
-    "unavailable": "Alerts are unavailable: Prometheus cannot be reached."
+    "title": "Unexpected alerts",
+    "active": "{count} unexpected alerts",
+    "none": "No unexpected alerts",
+    "unavailable": "Status is unavailable: Prometheus cannot be reached.",
+    "standby": "{count} services on standby, as expected",
+    "rules_unavailable": "Prometheus rule alerts could not be read."
   },
   "alert": {
     "TargetDown": "Target unreachable",
@@ -534,5 +534,53 @@
     "bytes_in": "Bytes in",
     "bytes_out": "Bytes out",
     "clients": "Clients"
+  },
+  "status": {
+    "node_down": "VM unreachable",
+    "service_down": "{job} is down",
+    "rule_on": "Prometheus rule",
+    "testbed": "Testbed",
+    "mode_idle": "Idle",
+    "mode_run": "Run",
+    "mode_transition": "Changing phase",
+    "mode_unknown": "State unknown",
+    "mode": "Mode"
+  },
+  "why": {
+    "node_down": "Its metrics are missing and services on it cannot run.",
+    "node_down_run": "The run depends on this VM; its results are at risk.",
+    "decision": "No irrigation decisions are made in this placement.",
+    "gateway": "Sensor data does not reach the decision service.",
+    "vsensors": "No sensor load is generated for this run.",
+    "DiskAbove85": "Prometheus or Docker can stop writing when the disk fills.",
+    "ClockOffsetHigh": "Latency measured across VMs becomes unreliable.",
+    "ClockOffsetHighDuringMeasure": "Latency measured in this run is unreliable.",
+    "BrokerDown": "Messages between field, fog and cloud stop.",
+    "QueueGrowingWithWanUp": "Messages wait although the WAN is up; delivery is falling behind.",
+    "NoResultsDuringMeasure": "The measurement window produces no results.",
+    "CpuStealHigh": "The host is overloaded; timings on this VM are distorted.",
+    "FieldHeartbeatLost": "The field node is silent; its readings are missing."
+  },
+  "health": {
+    "up": "Up",
+    "down": "Down",
+    "unknown": "Unknown",
+    "not_provisioned": "Not provisioned",
+    "unreachable": "Unreachable",
+    "absent": "Not in inventory"
+  },
+  "service": {
+    "running": "running",
+    "standby": "standby",
+    "down": "down",
+    "unknown": "unknown"
+  },
+  "job": {
+    "decision": "Decision",
+    "gateway": "Gateway",
+    "vsensors": "Virtual sensors",
+    "cadvisor": "cAdvisor",
+    "mosquitto-exporter": "Broker exporter",
+    "nodewatch": "Nodewatch"
   }
 }

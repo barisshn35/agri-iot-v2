@@ -1,0 +1,301 @@
+{
+  "layers": [
+    "field",
+    "edge",
+    "fog",
+    "wan",
+    "cloud",
+    "mgmt"
+  ],
+  "nodes": [
+    {
+      "name": "access",
+      "role": "access",
+      "kind": "vm",
+      "layer": "mgmt",
+      "mgmt_ip": "10.20.0.5",
+      "addresses": {}
+    },
+    {
+      "name": "monitoring",
+      "role": "monitoring",
+      "kind": "vm",
+      "layer": "mgmt",
+      "mgmt_ip": "10.20.0.10",
+      "addresses": {}
+    },
+    {
+      "name": "router",
+      "role": "router",
+      "kind": "vm",
+      "layer": "wan",
+      "mgmt_ip": "10.20.0.13",
+      "addresses": {
+        "wan_a": "10.10.2.254",
+        "wan_b": "10.10.3.254"
+      }
+    },
+    {
+      "name": "fog",
+      "role": "fog",
+      "kind": "vm",
+      "layer": "fog",
+      "mgmt_ip": "10.20.0.12",
+      "addresses": {
+        "field": "10.10.1.1",
+        "wan_a": "10.10.2.1"
+      }
+    },
+    {
+      "name": "cloud",
+      "role": "cloud",
+      "kind": "vm",
+      "layer": "cloud",
+      "mgmt_ip": "10.20.0.11",
+      "addresses": {
+        "wan_b": "10.10.3.1"
+      }
+    },
+    {
+      "name": "edge1",
+      "role": "edge",
+      "kind": "vm",
+      "layer": "edge",
+      "mgmt_ip": "10.20.0.21",
+      "addresses": {
+        "field": "10.10.1.11"
+      }
+    },
+    {
+      "name": "edge2",
+      "role": "edge",
+      "kind": "vm",
+      "layer": "edge",
+      "mgmt_ip": "10.20.0.22",
+      "addresses": {
+        "field": "10.10.1.12"
+      }
+    },
+    {
+      "name": "hub",
+      "role": "hub",
+      "kind": "hub",
+      "layer": "field",
+      "mgmt_ip": "10.30.0.2",
+      "addresses": {
+        "field": "192.168.50.1",
+        "vpn": "10.30.0.2"
+      }
+    },
+    {
+      "name": "n1",
+      "role": "field",
+      "kind": "esp32",
+      "layer": "field",
+      "mgmt_ip": null,
+      "addresses": {
+        "field": "192.168.50.10"
+      }
+    },
+    {
+      "name": "n2",
+      "role": "climate",
+      "kind": "esp32",
+      "layer": "field",
+      "mgmt_ip": null,
+      "addresses": {
+        "field": "192.168.50.11"
+      }
+    }
+  ],
+  "links": [
+    {
+      "id": "field-net:edge1",
+      "kind": "field-net",
+      "a": "edge1",
+      "b": "fog"
+    },
+    {
+      "id": "field-net:edge2",
+      "kind": "field-net",
+      "a": "edge2",
+      "b": "fog"
+    },
+    {
+      "id": "wan-a",
+      "kind": "wan-a",
+      "a": "fog",
+      "b": "router"
+    },
+    {
+      "id": "wan-b",
+      "kind": "wan-b",
+      "a": "router",
+      "b": "cloud"
+    },
+    {
+      "id": "mgmt-net:access",
+      "kind": "mgmt-net",
+      "a": "access",
+      "b": "monitoring"
+    },
+    {
+      "id": "mgmt-net:router",
+      "kind": "mgmt-net",
+      "a": "router",
+      "b": "monitoring"
+    },
+    {
+      "id": "mgmt-net:fog",
+      "kind": "mgmt-net",
+      "a": "fog",
+      "b": "monitoring"
+    },
+    {
+      "id": "mgmt-net:cloud",
+      "kind": "mgmt-net",
+      "a": "cloud",
+      "b": "monitoring"
+    },
+    {
+      "id": "mgmt-net:edge1",
+      "kind": "mgmt-net",
+      "a": "edge1",
+      "b": "monitoring"
+    },
+    {
+      "id": "mgmt-net:edge2",
+      "kind": "mgmt-net",
+      "a": "edge2",
+      "b": "monitoring"
+    },
+    {
+      "id": "wireguard",
+      "kind": "wireguard",
+      "a": "hub",
+      "b": "access"
+    },
+    {
+      "id": "wifi:n1",
+      "kind": "wifi",
+      "a": "n1",
+      "b": "hub"
+    },
+    {
+      "id": "wifi:n2",
+      "kind": "wifi",
+      "a": "n2",
+      "b": "hub"
+    }
+  ],
+  "jobs": {
+    "node": [
+      "access",
+      "monitoring",
+      "router",
+      "fog",
+      "cloud",
+      "edge1",
+      "edge2",
+      "hub"
+    ],
+    "cadvisor": [
+      "fog",
+      "cloud",
+      "edge1",
+      "edge2",
+      "hub"
+    ],
+    "mosquitto-exporter": [
+      "fog",
+      "cloud",
+      "hub"
+    ],
+    "decision": [
+      "fog",
+      "cloud",
+      "edge1",
+      "edge2",
+      "hub"
+    ],
+    "gateway": [
+      "fog",
+      "edge1",
+      "edge2",
+      "hub"
+    ],
+    "vsensors": [
+      "edge1",
+      "edge2"
+    ],
+    "nodewatch": [
+      "hub"
+    ]
+  },
+  "placement": {
+    "services": {
+      "edge": {
+        "edge1": [
+          "vsensors",
+          "gateway",
+          "decision"
+        ],
+        "edge2": [
+          "vsensors",
+          "gateway",
+          "decision"
+        ],
+        "fog": [],
+        "cloud": [],
+        "hub": [
+          "gateway"
+        ]
+      },
+      "fog": {
+        "edge1": [
+          "vsensors"
+        ],
+        "edge2": [
+          "vsensors"
+        ],
+        "fog": [
+          "gateway",
+          "decision"
+        ],
+        "cloud": [],
+        "hub": [
+          "gateway",
+          "decision"
+        ]
+      },
+      "cloud": {
+        "edge1": [
+          "vsensors"
+        ],
+        "edge2": [
+          "vsensors"
+        ],
+        "fog": [
+          "gateway"
+        ],
+        "cloud": [
+          "decision"
+        ],
+        "hub": [
+          "gateway"
+        ]
+      }
+    },
+    "sync": {
+      "edge": {
+        "fog": [
+          "gateway"
+        ]
+      }
+    }
+  },
+  "hub": {
+    "name": "hub",
+    "vpn_ip": "10.30.0.2"
+  }
+}

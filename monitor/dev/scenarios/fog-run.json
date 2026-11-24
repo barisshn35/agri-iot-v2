@@ -1,0 +1,10 @@
+{
+  "description": "Fog placement measuring, every expected service running",
+  "current": {"phase": "measure", "placement": "fog", "run_id": "latency-fog-rural-r1", "family": "latency",
+              "profile": "rural", "wan_state": "up", "round": 1, "done": 7, "total": 36, "phase_duration_s": 600},
+  "placement_running": "fog",
+  "hub": {"up": false, "history": false},
+  "down": [],
+  "alerts": [],
+  "expect": {"mode": "run", "hub": "not_provisioned", "alerts": []}
+}

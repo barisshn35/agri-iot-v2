@@ -50,6 +50,9 @@ field_hub:
   field_ip: 192.168.50.1
   monitor_listener_port: 1883
   published_ports: [1883, 9108, 9110, 9111, 9112, 9234]
+  nodes:
+    - {name: n1, role: field, ip: 192.168.50.10}
+    - {name: n2, role: climate, ip: 192.168.50.11}
 
 metrics_ports:
   node: 9100

@@ -32,7 +32,7 @@ The latency between a run start and the close is at most one poll, well inside t
 
 | Page | Content | Source |
 |---|---|---|
-| Overview | Alert band, topology (Edge VMs, Fog, Router, Cloud, Monitoring, Access, hub), up state, WAN state, active netem profile, placement | Prometheus `up`, `current.json`, last `agri/status/router` and `hub` |
+| Overview | Unexpected alerts grouped by VM, mode, phase, placement, profile, WAN state, topology (Edge VMs, Fog, Router, Cloud, Monitoring, Access, hub) with VM health and service state | `GET /api/status`: Prometheus `up` and alerts, `current.json`, `topology.json` |
 | Live run | Run id, condition, round, phase, time left. 10 s windows, last 15 min: p50, p95, decisions, expected minus received, queue, decision CPU. Outage shaded | `current.json`, `live.json` |
 | Campaign | Progress by family and round, estimated end, run list with status, reason, clock offset, profile check, store-and-forward check, duration. Filters and CSV | `<data>/<matrix>/*/meta.json`, `campaign.json`, `current.json` |
 | Comparison | Selected analysis output with manifest summary, charts, tables, source file and CSV link | `<analysis output>` |
@@ -108,7 +108,13 @@ The loader is tested against a schema-valid fixture, `monitor/tests/fixtures/com
 
 ## Alerts
 
-Rules are in `monitor/prometheus/rules/agri.yml`. There is no Alertmanager. The panel reads `/api/v1/alerts` and shows firing alerts in the band; the label text is translated by alert name.
+Rules are in `monitor/prometheus/rules/agri.yml`. There is no Alertmanager. The panel reads `/api/v1/alerts` and the `up` vector of every job, and `monitor/app/status.py` turns them into a state per VM, served by `GET /api/status`:
+
+- VM health comes from the `node` target. The hub is `not_provisioned` while no hub target has ever been up, `unreachable` once it has been up and its `node` target is down, and `up` otherwise. "Ever up" is kept in the `panel_state` table and seeded once from `max_over_time(up{vm="hub"}[30d])`.
+- Service state per target is `running`, `standby` (expected off), `down` (expected on but off) or `unknown` (its VM is down). Expected comes from the placement table in `monitor/app/topology.json`. Only `warmup`, `measure`, `outage`, `recovery`, `fleet_stop` and `drain` with a placement expect placement services; idle, other phases and a stale or unknown state expect none. `cadvisor` and the upstream-sync gateway are never expected. Hub services count only while the hub is up.
+- Alerts are raised only for unexpected states: a VM down, an expected service down, and every firing rule except `TargetDown` and `PlacementServiceDown`, which the model replaces. They are grouped by VM (by `target` for `FieldHeartbeatLost`), and each says why it matters. Expected offs show as standby. A hub that is not provisioned or unreachable is a state, not an alert, because it is off between field sessions.
+
+`/api/status` is cached on the server for one scrape interval and shared by every open tab. `monitor/app/topology.json` is generated from the inventory and the placement tables by `infra/prometheus/gen-targets.sh`; a test fails when it is out of date.
 
 | Alert | Condition | Severity |
 |---|---|---|
@@ -151,7 +157,7 @@ Monitoring 10.20.0.10 -> static route 10.30.0.0/24 via 10.20.0.5 -> access VM, u
 
 Panel settings: `HUB_MQTT_HOST=10.30.0.2`, `HUB_MQTT_PORT=1883`, `HUB_MQTT_USER=monitor`, `HUB_MQTT_PASSWORD`, `HUB_MQTT_TLS=off`.
 
-The hub is off most of the time, so `TargetDown` fires for its `node`, `mosquitto-exporter` and `nodewatch` targets while it is off. To silence them, set `field_hub.vpn_ip` to null and run `infra/prometheus/gen-targets.sh`. The virtual orchestrator ignores series with `vm="hub"`.
+The hub is off most of the time, so `TargetDown` fires in Prometheus for its `node`, `mosquitto-exporter` and `nodewatch` targets while it is off. The panel shows the hub as not provisioned or unreachable instead of an alert. To remove the targets, set `field_hub.vpn_ip` to null and run `infra/prometheus/gen-targets.sh`. The virtual orchestrator ignores series with `vm="hub"`.
 
 ### Non-interference in field runs
 

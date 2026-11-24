@@ -33,3 +33,4 @@ venv/
 .pio/
 monitor/app/static/
 verify-*.csv
+monitor/.demo/

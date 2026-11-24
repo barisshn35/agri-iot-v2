@@ -1,0 +1,9 @@
+{
+  "description": "Idle between runs, hub never provisioned",
+  "current": null,
+  "placement_running": null,
+  "hub": {"up": false, "history": false},
+  "down": [],
+  "alerts": [],
+  "expect": {"mode": "idle", "hub": "not_provisioned", "alerts": []}
+}

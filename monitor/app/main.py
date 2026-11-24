@@ -5,7 +5,9 @@ import contextlib
 import json
 import logging
 import re
+import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 import httpx
@@ -28,6 +30,9 @@ from .internal import InternalServer
 from .mqtt_client import BrokerGate
 from .prom import SERIES_METRICS, PromClient, PromError
 from .runstate import RunState
+from . import status as status_model
+
+TOPOLOGY_FILE = Path(__file__).resolve().parent / "topology.json"
 
 log = logging.getLogger("agri.monitor")
 
@@ -74,6 +79,7 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
     run_state = RunState(settings.state_dir, settings.state_stale_s)
     gate = BrokerGate(settings, ingestor, run_state, clock=clock)
     campaign_store = CampaignStore(settings.run_data_dir)
+    topology = json.loads(TOPOLOGY_FILE.read_text(encoding="utf-8"))
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -363,6 +369,52 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
 
     def gate_state() -> dict[str, Any]:
         return {**gate.state(), "allowed": gate.allowed}
+
+    status_cache: dict[str, Any] = {"at": None, "body": None, "history_checked": False}
+    status_lock = threading.Lock()
+
+    def _hub_seen(now: float) -> bool:
+        if db.hub_seen() is not None:
+            return True
+        if not status_cache["history_checked"]:
+            hub = (topology.get("hub") or {}).get("name")
+            if hub and (topology.get("hub") or {}).get("vpn_ip") and prom.ever_up(hub, now):
+                db.mark_hub_seen(now)
+            status_cache["history_checked"] = True
+        return db.hub_seen() is not None
+
+    def _status_body(now: float) -> dict[str, Any]:
+        current = run_state.current(now)
+        run = {key: current.get(key) for key in ("run_id", "family", "profile", "wan_state", "stale", "problem",
+                                                  "phase_remaining_s", "done", "total")}
+        try:
+            targets = prom.targets_up(now)
+            seen = _hub_seen(now)
+            try:
+                rules, rule_error = prom.alerts(), None
+            except PromError as exc:
+                rules, rule_error = [], str(exc)
+        except PromError as exc:
+            view = status_model.build(topology, [], current, hub_seen=False, rule_alerts=[])
+            return {**view, "vms": [], "alerts": [], "groups": [], "counts": {"unexpected": 0, "standby": 0},
+                    "available": False, "error": str(exc), "rules_available": False, "run": run,
+                    "topology": topology, "ts": now}
+        view = status_model.build(topology, targets, current, hub_seen=seen, rule_alerts=rules)
+        if view["hub"]["seen_now"] and db.hub_seen() is None:
+            db.mark_hub_seen(now)
+        return {**view, "available": True, "rules_available": rule_error is None, "run": run,
+                "topology": topology, "ts": now}
+
+    @app.get("/api/status")
+    def status():
+        now = clock()
+        with status_lock:
+            at = status_cache["at"]
+            if at is None or now - at >= settings.scrape_interval_s or now < at:
+                status_cache["body"] = _status_body(now)
+                status_cache["at"] = now
+            body = status_cache["body"]
+        return {**body, "broker_gate": gate_state()}
 
     @app.get("/api/run/current")
     def run_current():
