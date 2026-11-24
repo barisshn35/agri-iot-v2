@@ -8,10 +8,15 @@ import { Button, Icon, SelectField, type IconName } from "./ui";
 const LANG_NAME: Record<Lang, string> = { tr: "lang.tr", en: "lang.en" };
 const LANG_SHORT: Record<Lang, string> = { tr: "lang.tr_short", en: "lang.en_short" };
 
-export function LangSwitch() {
+const GROUP = { light: "bg-surface-2", bar: "bg-white/10" };
+const ON = { light: "bg-surface font-bold text-ink ring-1 ring-line-strong", bar: "bg-bar-ink font-bold text-bar" };
+const OFF = { light: "text-ink-2 hover:text-ink", bar: "text-bar-ink-2 hover:text-bar-ink" };
+
+export function LangSwitch({ onBar = false }: { onBar?: boolean }) {
   const { lang, setLang, t } = useI18n();
+  const tone = onBar ? "bar" : "light";
   return (
-    <div role="group" aria-label={t("lang.label")} className="flex rounded-lg bg-surface-2 p-0.5">
+    <div role="group" aria-label={t("lang.label")} className={`flex rounded-lg p-0.5 ${GROUP[tone]}`}>
       {LANGS.map((l) => (
         <button
           key={l}
@@ -22,7 +27,7 @@ export function LangSwitch() {
           title={t(LANG_NAME[l])}
           onClick={() => setLang(l)}
           className={`min-h-9 min-w-10 rounded-md px-2 text-sm transition-colors duration-150 ${
-            lang === l ? "bg-surface font-semibold text-ink ring-1 ring-line-strong" : "text-ink-2 hover:text-ink"
+            lang === l ? ON[tone] : OFF[tone]
           }`}
         >
           {t(LANG_SHORT[l])}
@@ -38,11 +43,12 @@ const THEMES: { mode: ThemeMode; icon: IconName; key: string }[] = [
   { mode: "dark", icon: "moon", key: "theme.dark" },
 ];
 
-export function ThemeSwitch() {
+export function ThemeSwitch({ onBar = false }: { onBar?: boolean }) {
   const { mode, setMode } = useTheme();
   const { t } = useI18n();
+  const tone = onBar ? "bar" : "light";
   return (
-    <div role="group" aria-label={t("theme.label")} className="flex rounded-lg bg-surface-2 p-0.5">
+    <div role="group" aria-label={t("theme.label")} className={`flex rounded-lg p-0.5 ${GROUP[tone]}`}>
       {THEMES.map((o) => (
         <button
           key={o.mode}
@@ -52,7 +58,7 @@ export function ThemeSwitch() {
           title={t(o.key)}
           onClick={() => setMode(o.mode)}
           className={`flex min-h-9 min-w-9 items-center justify-center rounded-md transition-colors duration-150 ${
-            mode === o.mode ? "bg-surface text-ink ring-1 ring-line-strong" : "text-ink-2 hover:text-ink"
+            mode === o.mode ? ON[tone] : OFF[tone]
           }`}
         >
           <Icon name={o.icon} size={16} />

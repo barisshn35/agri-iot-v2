@@ -42,7 +42,7 @@ export function Panel({
     <section aria-labelledby={hid} id={id} className={`rounded-xl border border-line bg-surface p-4 sm:p-5 ${className}`}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
-          <h2 id={hid} className="text-lg font-semibold leading-snug text-ink wrap-anywhere">{title}</h2>
+          <h2 id={hid} className="text-lg font-bold leading-snug text-ink wrap-anywhere">{title}</h2>
           {meta && <div className="mt-0.5 text-sm text-muted">{meta}</div>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -86,7 +86,7 @@ export function Segmented<V extends string>({
               }}
               tabIndex={active ? 0 : -1}
               className={`min-h-9 rounded-md px-3 text-sm transition-colors duration-150 ${
-                active ? "bg-surface font-medium text-ink ring-1 ring-line-strong" : "text-ink-2 hover:bg-surface-3 hover:text-ink"
+                active ? "bg-ink font-bold text-on-accent" : "text-ink-2 hover:bg-surface-3 hover:text-ink"
               }`}
             >
               {o.label}

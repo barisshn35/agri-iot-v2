@@ -370,25 +370,16 @@
     "hub": "Hub broker"
   },
   "overview": {
-    "topology_title": "Canlı topoloji",
     "wan": "WAN",
     "profile": "Ağ profili",
     "placement": "Yerleşim",
     "phase": "Aşama",
-    "edge": "Edge VM'ler",
-    "fog": "Fog",
-    "router": "Router",
-    "cloud": "Cloud",
-    "monitoring": "Monitoring",
-    "access": "Access",
-    "hub": "Saha hub'ı",
-    "field_net": "field-net",
-    "wan_a": "wan-a",
-    "wan_b": "wan-b"
+    "run": "Koşu",
+    "campaign_progress": "kampanya {done} / {total}"
   },
   "alerts": {
-    "title": "Beklenmeyen uyarılar",
-    "active": "{count} beklenmeyen uyarı",
+    "title": "Hizmet duyuruları",
+    "active": "{count} beklenmeyen",
     "none": "Beklenmeyen uyarı yok",
     "unavailable": "Durum alınamıyor: Prometheus'a ulaşılamıyor.",
     "standby": "{count} servis beklendiği gibi beklemede",
@@ -582,5 +573,58 @@
     "cadvisor": "cAdvisor",
     "mosquitto-exporter": "Broker metrikleri",
     "nodewatch": "Düğüm izleyici"
+  },
+  "transit": {
+    "esp32_field": "ESP32 · saha",
+    "esp32_climate": "ESP32 · iklim"
+  },
+  "calendar": {
+    "title": "Koşu takvimi",
+    "stage_idle": "Süren koşu yok",
+    "stage_prepare": "Koşu hazırlanıyor",
+    "stage_run": "Bu koşunun aşamaları",
+    "stage_collect": "Koşu toplanıyor",
+    "stage_unknown": "Koşu durumu bilinmiyor",
+    "done": "bitti",
+    "now": "şimdi",
+    "no_outage": "kesinti yok",
+    "remaining": "Aşamanın bitmesine",
+    "no_run": "Koşular arası boşta",
+    "no_time": "Aşama bitiş zamanı yok"
+  },
+  "layer": {
+    "field": "Saha",
+    "edge": "Edge",
+    "fog": "Fog",
+    "wan": "WAN",
+    "cloud": "Cloud",
+    "mgmt": "Yönetim",
+    "field_note": "hub ve ESP32 düğümleri",
+    "edge_note": "yük üreten VM'ler",
+    "fog_note": "broker ve ağ geçidi",
+    "wan_note": "netem yönlendirici",
+    "cloud_note": "TLS broker",
+    "mgmt_note": "veri yolunun dışında",
+    "in_service": "Hizmette"
+  },
+  "network": {
+    "title": "Test ortamı ağı",
+    "view": "Görünüm",
+    "view_map": "Harita",
+    "view_layers": "Katmanlar",
+    "view_table": "Tablo",
+    "map_caption": "Test ortamının metro haritası: ağlar hat, VM'ler istasyon",
+    "legend": "Hat açıklaması",
+    "in_service": "hizmetteki hat",
+    "table_caption": "Her VM, sağlığı ve servisleriyle",
+    "col_vm": "VM",
+    "col_layer": "Katman",
+    "col_health": "Sağlık",
+    "col_services": "Servisler"
+  },
+  "severity": {
+    "critical": "Kritik",
+    "warning": "Uyarı",
+    "info": "Bilgi"
   }
 }

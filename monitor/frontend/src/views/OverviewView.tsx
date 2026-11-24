@@ -1,49 +1,49 @@
+import { useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { modeLabel, phaseLabel, wanLabel } from "../lib/labels";
+import { hashParam } from "../lib/hashparams";
+import { prefs } from "../lib/prefs";
 import { useApi } from "../lib/time";
+import { layoutTransit } from "../lib/transit";
 import { IndicativeNote, RunStateNote, type RunCurrent } from "../components/RunParts";
-import { HealthBadge, ServiceChip, StatusBand, type StatusResp, type VmRow } from "../components/StatusParts";
-import { EmptyState, ErrorState, Icon, Mono, Panel, Skeleton, type IconName } from "../components/ui";
+import { LayerLanes, StatusTable } from "../components/NetworkViews";
+import { PhaseCalendar } from "../components/PhaseCalendar";
+import { ServiceNotices, type StatusResp } from "../components/StatusParts";
+import { TransitMap } from "../components/TransitMap";
+import { EmptyState, ErrorState, Mono, Segmented, Skeleton } from "../components/ui";
 
-function NodeCard({ row, icon }: { row: VmRow; icon: IconName }) {
-  const shown = row.services.filter((s) => s.job !== "cadvisor" || s.state !== "standby");
+type View = "map" | "layers" | "table";
+const VIEWS: View[] = ["map", "layers", "table"];
+const PLACEMENT_LINE: Record<string, string> = { edge: "bg-l-field", fog: "bg-l-wan-a", cloud: "bg-l-wan-b" };
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="min-w-0 rounded-lg border border-line bg-surface-2 px-3 py-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="flex min-w-0 items-center gap-2 font-medium text-ink">
-          <Icon name={icon} size={16} className="shrink-0 text-ink-2" />
-          <Mono>{row.vm}</Mono>
-        </span>
-        <HealthBadge health={row.health} />
-      </div>
-      {shown.length > 0 && (
-        <ul className="mt-2 flex flex-wrap gap-1.5">
-          {shown.map((service) => (
-            <li key={service.job}><ServiceChip service={service} /></li>
-          ))}
-        </ul>
-      )}
+    <div className="min-w-0 px-4 py-3">
+      <dt className="text-xs font-bold uppercase tracking-[0.08em] text-ink-2">{label}</dt>
+      <dd className="mt-1 text-lg font-extrabold leading-tight text-ink wrap-anywhere">{children}</dd>
     </div>
   );
 }
 
-function Link({ label, state }: { label: string; state?: "down" | "up" | null }) {
-  const color = state === "down" ? "text-critical" : "text-ink-2";
+function Legend() {
+  const { t } = useI18n();
+  const items: [string, string, string][] = [
+    ["field-net", "bg-l-field", ""], ["wan-a", "bg-l-wan-a", ""], ["wan-b", "bg-l-wan-b", ""],
+    ["WireGuard", "bg-l-wg", ""], ["mgmt-net", "bg-l-mgmt", ""],
+  ];
   return (
-    <div className={`flex min-w-16 flex-col items-center justify-center text-center text-xs ${color}`} aria-hidden="true">
-      <span className="wrap-anywhere">{label}</span>
-      <span className="hidden text-lg leading-none md:block">→</span>
-      <span className="text-lg leading-none md:hidden">↓</span>
-    </div>
-  );
-}
-
-function Column({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-1 flex-col gap-2">
-      <h3 className="text-sm text-ink-2">{title}</h3>
-      {children}
-    </div>
+    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2" aria-label={t("network.legend")}>
+      {items.map(([name, cls]) => (
+        <li key={name} className="flex items-center gap-1.5">
+          <span aria-hidden="true" className={`swatch inline-block h-1.5 w-5 rounded-full ${cls}`} />
+          {name}
+        </li>
+      ))}
+      <li className="flex items-center gap-1.5">
+        <span aria-hidden="true" className="swatch inline-block h-2.5 w-5 rounded-full bg-ink" />
+        {t("network.in_service")}
+      </li>
+    </ul>
   );
 }
 
@@ -51,55 +51,73 @@ export function OverviewView() {
   const { t } = useI18n();
   const q = useApi<StatusResp>("/api/status");
   const run = useApi<RunCurrent>("/api/run/current");
+  const [view, setView] = useState<View>(() => {
+    const saved = hashParam("view") ?? prefs.get("overview_view") ?? "map";
+    return (VIEWS as string[]).includes(saved) ? (saved as View) : "map";
+  });
   const d = q.data;
-  const byRole = (role: string) => (d?.vms ?? []).filter((n) => n.role === role);
-  const card = (row: VmRow) => <NodeCard key={row.vm} row={row} icon={row.role === "hub" ? "leaf" : "server"} />;
-  const wanState = d?.run.wan_state;
-  const wan = wanState === "up" || wanState === "down" ? wanState : null;
-
-  return (
-    <div className="space-y-5">
-      <StatusBand data={d} />
-      <RunStateNote current={run.data} />
-      {q.error ? (
-        <ErrorState error={q.error} onRetry={q.reload} />
-      ) : !d ? (
-        <Skeleton lines={6} />
-      ) : (
-        <Panel title={t("overview.topology_title")} meta={<IndicativeNote />}>
-          <dl className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <Fact label={t("status.mode")} value={modeLabel(t, d.mode)} />
-            <Fact label={t("overview.phase")} value={phaseLabel(t, d.phase)} />
-            <Fact label={t("overview.placement")} value={d.placement ?? "–"} mono />
-            <Fact label={t("overview.profile")} value={d.run.profile ?? "–"} mono />
-            <Fact label={t("overview.wan")} value={wan ? wanLabel(t, wan) : "–"} />
-          </dl>
-          {!d.available && <div className="mb-4"><EmptyState title={t("errors.prometheus_unavailable")} /></div>}
-          <div className="flex flex-col gap-3 md:flex-row md:items-stretch">
-            <Column title={t("overview.edge")}>{byRole("edge").map(card)}</Column>
-            <Link label={t("overview.field_net")} />
-            <Column title={t("overview.fog")}>{byRole("fog").map(card)}</Column>
-            <Link label={t("overview.wan_a")} state={wan} />
-            <Column title={t("overview.router")}>{byRole("router").map(card)}</Column>
-            <Link label={t("overview.wan_b")} state={wan} />
-            <Column title={t("overview.cloud")}>{byRole("cloud").map(card)}</Column>
-          </div>
-          <div className="mt-4 grid gap-3 border-t border-line pt-4 sm:grid-cols-3">
-            <Column title={t("overview.monitoring")}>{byRole("monitoring").map(card)}</Column>
-            <Column title={t("overview.access")}>{byRole("access").map(card)}</Column>
-            <Column title={t("overview.hub")}>{byRole("hub").map(card)}</Column>
-          </div>
-        </Panel>
-      )}
-    </div>
+  const layout = useMemo(
+    () => (d ? layoutTransit({ topology: d.topology, vms: d.vms, mode: d.mode, placement: d.placement, wanState: d.run.wan_state }) : null),
+    [d],
   );
-}
+  const choose = (v: View) => {
+    setView(v);
+    prefs.set("overview_view", v);
+  };
+  const wan = d?.run.wan_state === "up" || d?.run.wan_state === "down" ? d.run.wan_state : null;
 
-function Fact({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+  if (q.error) return <ErrorState error={q.error} onRetry={q.reload} />;
+  if (!d || !layout) return <Skeleton lines={8} />;
+
   return (
-    <div className="rounded-lg bg-surface-2 p-3">
-      <dt className="text-sm text-ink-2">{label}</dt>
-      <dd className="mt-1 font-semibold text-ink wrap-anywhere">{mono && value !== "–" ? <Mono>{value}</Mono> : value}</dd>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="rounded-sm border border-line-strong px-2 py-0.5 text-xs font-bold text-ink-2"><IndicativeNote /></p>
+        {d.run.run_id && (
+          <p className="text-sm text-ink-2">
+            {t("overview.run")} <Mono>{d.run.run_id}</Mono>
+            {d.run.total ? <span className="num ml-3">{t("overview.campaign_progress", { done: d.run.done ?? 0, total: d.run.total })}</span> : null}
+          </p>
+        )}
+      </div>
+      <RunStateNote current={run.data} />
+      <dl className="grid grid-cols-2 divide-line overflow-hidden rounded-xl border border-line bg-surface sm:grid-cols-3 lg:grid-cols-5 lg:divide-x">
+        <Fact label={t("status.mode")}>{modeLabel(t, d.mode)}</Fact>
+        <Fact label={t("overview.phase")}>{phaseLabel(t, d.phase)}</Fact>
+        <Fact label={t("overview.placement")}>
+          {d.placement ? (
+            <span className="flex items-center gap-2">
+              <span aria-hidden="true" className={`swatch inline-block h-2 w-6 rounded-full ${PLACEMENT_LINE[d.placement] ?? "bg-ink"}`} />
+              {d.placement}
+            </span>
+          ) : "–"}
+        </Fact>
+        <Fact label={t("overview.profile")}>{d.run.profile ?? "–"}</Fact>
+        <Fact label={t("overview.wan")}>{wan ? wanLabel(t, wan) : "–"}</Fact>
+      </dl>
+      <PhaseCalendar phase={d.phase} outageS={d.run.condition?.outage_s ?? null} startedAt={d.run.phase_started_at}
+        endsAt={d.run.phase_ends_at} now={d.ts} />
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <section aria-labelledby="network-title" className="min-w-0 rounded-xl border border-line bg-surface">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+            <h2 id="network-title" className="font-bold text-ink">{t("network.title")}</h2>
+            <Segmented label={t("network.view")} hideLabel value={view} onChange={choose}
+              options={[
+                { value: "map", label: t("network.view_map") },
+                { value: "layers", label: t("network.view_layers") },
+                { value: "table", label: t("network.view_table") },
+              ]} />
+          </header>
+          <div className="p-4">
+            {!d.available && <div className="mb-4"><EmptyState title={t("errors.prometheus_unavailable")} /></div>}
+            {view === "map" && <TransitMap layout={layout} caption={t("network.map_caption")} />}
+            {view === "layers" && <LayerLanes data={d} />}
+            {view === "table" && <StatusTable data={d} />}
+          </div>
+          {view === "map" && <footer className="border-t border-line px-4 py-3"><Legend /></footer>}
+        </section>
+        <ServiceNotices data={d} />
+      </div>
     </div>
   );
 }

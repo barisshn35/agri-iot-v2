@@ -370,25 +370,16 @@
     "hub": "Hub broker"
   },
   "overview": {
-    "topology_title": "Live topology",
     "wan": "WAN",
     "profile": "Network profile",
     "placement": "Placement",
     "phase": "Phase",
-    "edge": "Edge VMs",
-    "fog": "Fog",
-    "router": "Router",
-    "cloud": "Cloud",
-    "monitoring": "Monitoring",
-    "access": "Access",
-    "hub": "Field hub",
-    "field_net": "field-net",
-    "wan_a": "wan-a",
-    "wan_b": "wan-b"
+    "run": "Run",
+    "campaign_progress": "campaign {done} / {total}"
   },
   "alerts": {
-    "title": "Unexpected alerts",
-    "active": "{count} unexpected alerts",
+    "title": "Service notices",
+    "active": "{count} unexpected",
     "none": "No unexpected alerts",
     "unavailable": "Status is unavailable: Prometheus cannot be reached.",
     "standby": "{count} services on standby, as expected",
@@ -582,5 +573,58 @@
     "cadvisor": "cAdvisor",
     "mosquitto-exporter": "Broker exporter",
     "nodewatch": "Nodewatch"
+  },
+  "transit": {
+    "esp32_field": "ESP32 · field",
+    "esp32_climate": "ESP32 · climate"
+  },
+  "calendar": {
+    "title": "Run calendar",
+    "stage_idle": "No run in progress",
+    "stage_prepare": "Preparing the run",
+    "stage_run": "Phases of this run",
+    "stage_collect": "Collecting the run",
+    "stage_unknown": "Run state unknown",
+    "done": "done",
+    "now": "now",
+    "no_outage": "no outage",
+    "remaining": "Phase ends in",
+    "no_run": "Idle between runs",
+    "no_time": "No phase end time"
+  },
+  "layer": {
+    "field": "Field",
+    "edge": "Edge",
+    "fog": "Fog",
+    "wan": "WAN",
+    "cloud": "Cloud",
+    "mgmt": "Management",
+    "field_note": "hub and ESP32 nodes",
+    "edge_note": "load generator VMs",
+    "fog_note": "broker and gateway",
+    "wan_note": "netem router",
+    "cloud_note": "TLS broker",
+    "mgmt_note": "outside the data path",
+    "in_service": "In service"
+  },
+  "network": {
+    "title": "Testbed network",
+    "view": "View",
+    "view_map": "Map",
+    "view_layers": "Layers",
+    "view_table": "Table",
+    "map_caption": "Transit map of the testbed: networks as lines, VMs as stations",
+    "legend": "Line legend",
+    "in_service": "line in service",
+    "table_caption": "Every VM with its health and services",
+    "col_vm": "VM",
+    "col_layer": "Layer",
+    "col_health": "Health",
+    "col_services": "Services"
+  },
+  "severity": {
+    "critical": "Critical",
+    "warning": "Warning",
+    "info": "Info"
   }
 }

@@ -135,7 +135,7 @@ Last message age comes from arrival time, and during a run from `nodewatch_last_
 
 - One design system in CSS variables: colour, type scale, spacing, radius, elevation, status colours with icon and label, used by DOM, uPlot, Recharts and the 3D scene. Light and dark, including the scene.
 - UI stays bilingual, Turkish and English, with English as the default for a new browser. Every new key goes into both `en.json` and `tr.json` and `test_i18n.py` keeps enforcing parity. CSV exports become English only: their headers move out of the locale files into a fixed English table in the backend, and the `lang` query parameter of the export routes is accepted and ignored so existing links keep working.
-- Screenshot mode by URL, for example `#/overview?screenshot=1&theme=dark&view=3d`: navigation hidden, 1600 px wide, no animation.
+- Screenshot mode by URL, for example `#/overview?screenshot=1&view=layers`: navigation and time controls hidden, no animation; `view` is `map`, `layers` or `table` (later `3d`). The theme follows the browser, and `monitor/dev/screenshots.py` forces light or dark and a 1600 px window.
 - Same stack. One addition, approved: Vitest with jsdom as exact-pinned dev dependencies, an `npm test` script and a step in the `frontend` CI job, for the WebGL fallback and scene-building tests.
 
 ## 9. Demo mode and tests

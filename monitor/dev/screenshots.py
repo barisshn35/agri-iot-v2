@@ -89,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--width", type=int, default=1600)
     parser.add_argument("--height", type=int, default=1100)
     parser.add_argument("--browser")
+    parser.add_argument("--query", default="screenshot=1")
+    parser.add_argument("--tag", default="")
     args = parser.parse_args(argv)
     user, password = Path(args.login).read_text(encoding="utf-8").split()[:2]
     proxy = start_proxy(args.port, login(args.port, user, password))
@@ -97,8 +99,10 @@ def main(argv: list[str] | None = None) -> int:
     browser = browser_path(args.browser)
     for page in args.pages.split(","):
         for theme in ("light", "dark"):
-            target = out / f"{args.name}-{page}-{theme}.png"
-            capture(browser, f"http://127.0.0.1:{proxy.server_port}/#/{page}", target, theme, args.lang,
+            tag = f"-{args.tag}" if args.tag else ""
+            target = out / f"{args.name}-{page}{tag}-{theme}.png"
+            query = f"?{args.query}" if args.query else ""
+            capture(browser, f"http://127.0.0.1:{proxy.server_port}/#/{page}{query}", target, theme, args.lang,
                     args.width, args.height)
             print(target)
     proxy.shutdown()

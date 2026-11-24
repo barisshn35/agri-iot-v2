@@ -121,6 +121,7 @@ def test_fog_run_with_decision_down_is_an_alert(status_client, clock, prom):
                                                     "updated_at": NOW}), encoding="utf-8")
     body = client.get("/api/status").json()
     assert body["mode"] == "run"
+    assert set(body["run"]) >= {"phase_started_at", "phase_ends_at", "condition", "done", "total"}
     assert [(a["vm"], a["code"], a.get("job")) for a in body["alerts"]] == [("fog", "service_down", "decision")]
     assert [g["vm"] for g in body["groups"]] == ["fog"]
 

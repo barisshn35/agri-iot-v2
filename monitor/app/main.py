@@ -386,7 +386,8 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
     def _status_body(now: float) -> dict[str, Any]:
         current = run_state.current(now)
         run = {key: current.get(key) for key in ("run_id", "family", "profile", "wan_state", "stale", "problem",
-                                                  "phase_remaining_s", "done", "total")}
+                                                  "phase_remaining_s", "done", "total", "phase_started_at",
+                                                  "phase_ends_at", "condition")}
         try:
             targets = prom.targets_up(now)
             seen = _hub_seen(now)

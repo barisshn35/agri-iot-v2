@@ -17,7 +17,8 @@ export interface StatusAlert {
   name?: string;
 }
 export interface AlertGroup { vm: string; severity: string; alerts: StatusAlert[] }
-export interface TopologyNode { name: string; role: string; kind: "vm" | "hub" | "esp32"; layer: string }
+export interface TopologyNode { name: string; role: string; kind: string; layer: string }
+export interface TopologyLink { id: string; kind: string; a: string; b: string }
 export interface StatusResp {
   available: boolean;
   error?: string;
@@ -30,8 +31,18 @@ export interface StatusResp {
   alerts: StatusAlert[];
   groups: AlertGroup[];
   counts: { unexpected: number; standby: number };
-  run: { run_id: string | null; profile: string | null; wan_state: string | null; stale: boolean };
-  topology: { layers: string[]; nodes: TopologyNode[] };
+  run: {
+    run_id: string | null;
+    profile: string | null;
+    wan_state: string | null;
+    stale: boolean;
+    done: number | null;
+    total: number | null;
+    phase_started_at: number | null;
+    phase_ends_at: number | null;
+    condition: { outage_s: number | null } | null;
+  };
+  topology: { layers: string[]; nodes: TopologyNode[]; links: TopologyLink[] };
   ts: number;
 }
 
@@ -59,15 +70,15 @@ export function ServiceChip({ service }: { service: ServiceRow }) {
     <StatusBadge
       status={SERVICE_TONE[service.state]}
       icon={SERVICE_ICON[service.state]}
-      label={`${jobLabel(t, service.job)} · ${serviceLabel(t, service.state)}`}
+      label={`${jobLabel(t, service.job)} ·\u2009${serviceLabel(t, service.state)}`}
     />
   );
 }
 
-function AlertLine({ alert, mode }: { alert: StatusAlert; mode: Mode }) {
+function Notice({ alert, mode }: { alert: StatusAlert; mode: Mode }) {
   const { t } = useI18n();
   let title: string;
-  let why: string | null;
+  let why: string;
   if (alert.code === "node_down") {
     title = t("status.node_down");
     why = whyLabel(t, mode === "run" ? "node_down_run" : "node_down");
@@ -78,65 +89,60 @@ function AlertLine({ alert, mode }: { alert: StatusAlert; mode: Mode }) {
     title = alertLabel(t, alert.name);
     why = whyLabel(t, alert.name);
   }
+  const label = alert.severity === "critical" ? t("severity.critical") : alert.severity === "warning" ? t("severity.warning") : t("severity.info");
   return (
-    <li className="flex flex-col gap-0.5">
+    <li className="flex flex-col gap-1">
       <span className="flex flex-wrap items-center gap-2">
-        <StatusBadge status={tone(alert.severity)} label={title} />
+        <StatusBadge status={tone(alert.severity)} label={label} />
         {alert.source === "rule" && <span className="text-xs text-muted">{t("status.rule_on")}</span>}
       </span>
-      {why && why !== alert.job && why !== alert.name && <span className="text-sm text-ink-2">{why}</span>}
+      <span className="font-bold text-ink">{title}</span>
+      {why !== alert.job && why !== alert.name && <span className="text-sm text-ink-2">{why}</span>}
     </li>
   );
 }
 
-export function StatusBand({ data }: { data: StatusResp | null }) {
+export function ServiceNotices({ data }: { data: StatusResp | null }) {
   const { t } = useI18n();
-  if (!data) return null;
-  if (!data.available) {
-    return (
-      <section aria-label={t("alerts.title")} role="status" className="rounded-lg bg-surface-2 px-3 py-2.5 text-sm text-ink-2">
-        {t("alerts.unavailable")}
-      </section>
-    );
-  }
-  const standby = data.counts.standby > 0 ? t("alerts.standby", { count: data.counts.standby }) : null;
-  if (data.groups.length === 0) {
-    return (
-      <section aria-label={t("alerts.title")} className="flex flex-wrap items-center gap-3 rounded-lg bg-surface-2 px-3 py-2.5 text-sm">
-        <StatusBadge status="good" label={t("alerts.none")} />
-        {standby && <span className="text-ink-2">{standby}</span>}
-        {!data.rules_available && <span className="text-ink-2">{t("alerts.rules_unavailable")}</span>}
-      </section>
-    );
-  }
-  const worst = tone(data.groups[0].severity);
+  const count = data?.available ? data.counts.unexpected : 0;
   return (
-    <section
-      aria-label={t("alerts.title")}
-      className={`rounded-lg border border-line-strong px-3 py-3 ${worst === "critical" ? "bg-critical-soft" : worst === "warning" ? "bg-warning-soft" : "bg-surface-2"}`}
-    >
-      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
-          <Icon name="alert" size={16} className={worst === "critical" ? "text-critical" : "text-warning"} />
-          {t("alerts.active", { count: data.counts.unexpected })}
-        </h2>
-        {standby && <span className="text-sm text-ink-2">{standby}</span>}
-      </div>
-      <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {data.groups.map((group) => (
-          <li key={group.vm} className="min-w-0 rounded-lg border border-line bg-surface px-3 py-2.5">
-            <h3 className="mb-2 flex items-center gap-2 font-medium text-ink">
-              <Icon name="server" size={16} className="shrink-0 text-ink-2" />
-              {group.vm === "testbed" ? t("status.testbed") : <Mono>{group.vm}</Mono>}
-            </h3>
-            <ul className="flex flex-col gap-2">
-              {group.alerts.map((alert) => (
-                <AlertLine key={`${alert.code}-${alert.job ?? ""}-${alert.name ?? ""}`} alert={alert} mode={data.mode} />
-              ))}
-            </ul>
-          </li>
-        ))}
-      </ul>
+    <section aria-labelledby="notices-title" className="flex min-w-0 flex-col rounded-xl border border-line bg-surface">
+      <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+        <h2 id="notices-title" className="font-bold text-ink">{t("alerts.title")}</h2>
+        {count > 0 && (
+          <span className="rounded-full bg-critical px-2.5 py-0.5 text-sm font-bold text-white">{t("alerts.active", { count })}</span>
+        )}
+      </header>
+      {!data ? null : !data.available ? (
+        <p role="status" className="px-4 py-4 text-sm text-ink-2">{t("alerts.unavailable")}</p>
+      ) : data.groups.length === 0 ? (
+        <div className="flex flex-col gap-2 px-4 py-4">
+          <StatusBadge status="good" label={t("alerts.none")} />
+          {data.counts.standby > 0 && <p className="text-sm text-ink-2">{t("alerts.standby", { count: data.counts.standby })}</p>}
+          {!data.rules_available && <p className="text-sm text-ink-2">{t("alerts.rules_unavailable")}</p>}
+        </div>
+      ) : (
+        <>
+          <ol className="divide-y divide-line">
+            {data.groups.map((group) => (
+              <li key={group.vm} className="px-4 py-3">
+                <h3 className="mb-2 flex items-center gap-2 text-ink">
+                  <Icon name="server" size={16} className="shrink-0 text-ink-2" />
+                  {group.vm === "testbed" ? <span className="font-bold">{t("status.testbed")}</span> : <Mono>{group.vm}</Mono>}
+                </h3>
+                <ul className="flex flex-col gap-3">
+                  {group.alerts.map((alert) => (
+                    <Notice key={`${alert.code}-${alert.job ?? ""}-${alert.name ?? ""}`} alert={alert} mode={data.mode} />
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ol>
+          {data.counts.standby > 0 && (
+            <p className="mt-auto border-t border-line px-4 py-3 text-sm text-ink-2">{t("alerts.standby", { count: data.counts.standby })}</p>
+          )}
+        </>
+      )}
     </section>
   );
 }
