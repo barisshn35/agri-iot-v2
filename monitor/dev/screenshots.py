@@ -67,8 +67,8 @@ def browser_path(explicit: str | None) -> str:
 
 
 def capture(browser: str, url: str, out: Path, theme: str, lang: str, width: int, height: int) -> None:
-    with tempfile.TemporaryDirectory() as profile:
-        command = [browser, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+        command = [browser, "--headless=new", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--hide-scrollbars", "--no-first-run",
                    f"--user-data-dir={profile}", f"--lang={lang}", f"--window-size={width},{height}",
                    "--virtual-time-budget=8000", f"--screenshot={out}", url]
         scheme = "0" if theme == "dark" else "1"

@@ -34,6 +34,7 @@ from . import status as status_model
 
 TOPOLOGY_FILE = Path(__file__).resolve().parent / "topology.json"
 ANOMALY_WINDOW_S = 600
+EMPTY_RATES: dict[str, Any] = {"field-net": None, "wan-a": None, "wan-b": None, "brokers": {}}
 
 log = logging.getLogger("agri.monitor")
 
@@ -399,12 +400,16 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
             view = status_model.build(topology, [], current, hub_seen=False, rule_alerts=[])
             return {**view, "vms": [], "alerts": [], "groups": [], "counts": {"unexpected": 0, "standby": 0},
                     "available": False, "error": str(exc), "rules_available": False, "run": run,
-                    "topology": topology, "ts": now}
+                    "rates": EMPTY_RATES, "topology": topology, "ts": now}
+        try:
+            rates = prom.link_rates(now)
+        except PromError:
+            rates = EMPTY_RATES
         view = status_model.build(topology, targets, current, hub_seen=seen, rule_alerts=rules)
         if view["hub"]["seen_now"] and db.hub_seen() is None:
             db.mark_hub_seen(now)
         return {**view, "available": True, "rules_available": rule_error is None, "run": run,
-                "topology": topology, "ts": now}
+                "rates": rates, "topology": topology, "ts": now}
 
     def _fresh(at: float | None, now: float) -> bool:
         return at is not None and 0 <= now - at < settings.scrape_interval_s

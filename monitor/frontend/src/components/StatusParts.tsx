@@ -43,6 +43,7 @@ export interface StatusResp {
     condition: { outage_s: number | null } | null;
   };
   topology: { layers: string[]; nodes: TopologyNode[]; links: TopologyLink[] };
+  rates?: { "field-net": number | null; "wan-a": number | null; "wan-b": number | null; brokers: Record<string, number> };
   ts: number;
 }
 

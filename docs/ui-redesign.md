@@ -100,7 +100,9 @@ A generator next to `promsd.py` (`infra/agri_infra/panelsd.py`, run by the same 
 
 ### Rendering
 
-- three.js from npm, exact version in `package.json` and `package-lock.json`, bundled by Vite (no CDN), MIT licence copied into `monitor/frontend/vendor-licenses/`. Only the modules in use are imported (`WebGLRenderer`, basic geometry and materials, `OrbitControls`). Estimated size about 130 to 170 kB gzip, loaded as a separate chunk by dynamic import only when the 3D view opens; 2D and table views never load it. The exact size is measured in the PR.
+- three.js 0.187.0 from npm, exact version in `package.json` and `package-lock.json`, bundled by Vite (no CDN), MIT licence in `monitor/frontend/vendor-licenses/three.LICENSE`. The 3D chunk (`Topology3D`, three.js and `OrbitControls`) is 573 kB, 142 kB gzip, loaded by dynamic import only when the 3D view opens; Map, Layers and Table never load it.
+- Layers are floors in a rising staircase (field lowest, cloud highest, management below), each a translucent plane; stations sit on their floor in inventory order. Scene data comes from `topology.json` through `lib/scene3d.ts`, tested in `scene3d.test.ts`.
+- Camera changes are a critically damped spring from the current camera position and target, cancelled as soon as the user drags; with reduced motion or in screenshot mode the camera jumps.
 - Node colour is VM health. Badges show service state with colour, icon and label. Particle flow per link is proportional to Prometheus counter rates and absent in idle. The active decision node is highlighted. During an outage wan-a and wan-b are drawn broken. The WAN label shows the netem profile.
 - Orbit, zoom and three fixed cameras (front, top, isometric). Clicking a node opens a side panel: services, CPU and RAM, clock offset, last message.
 - 2D (SVG from the same scene data, no library) and table views one click away; keyboard navigation over nodes.

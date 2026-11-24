@@ -37,7 +37,8 @@ BROKER_QUERIES = {
 ALERT_LIMIT = 200
 UP_ALL = "up"
 EVER_UP = 'max_over_time(up{vm="{vm}"}[30d])'
-ANOMALY_DETECTED = "sum(increase(decision_anomalies_total[{w}s]))"
+WAN_RATE = 'sum by (iface) (rate({__name__=~"agri_wan_tx_bytes_total|agri_wan_rx_bytes_total"}[{w}s]))'
+ANOMALY_DETECTED ="sum(increase(decision_anomalies_total[{w}s]))"
 ANOMALY_INJECTED = "sum(increase(vs_anomalies_injected_total[{w}s]))"
 NODEWATCH ='{__name__=~"nodewatch_node_up|nodewatch_last_seen_timestamp_seconds"}'
 VM_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -142,6 +143,21 @@ class PromClient:
                 continue
             rows.append({"job": str(labels.get("job", ""))[:64], "vm": _vm_name(labels), "up": value >= 1})
         return rows
+
+    def link_rates(self, now: float) -> dict[str, Any]:
+        window = str(rate_interval(self.scrape_s, self.scrape_s))
+        brokers: dict[str, float] = {}
+        for item in self._get("/api/v1/query", {"query": BROKER_QUERIES["messages_in"].replace("{w}", window), "time": now}):
+            value = _finite((item.get("value") or [None, None])[1])
+            if value is not None:
+                brokers[_vm_name(item.get("metric", {}))] = value
+        wan: dict[str, float] = {}
+        for item in self._get("/api/v1/query", {"query": WAN_RATE.replace("{w}", window), "time": now}):
+            value = _finite((item.get("value") or [None, None])[1])
+            iface = str(item.get("metric", {}).get("iface", ""))
+            if value is not None and iface in ("wan-a", "wan-b"):
+                wan[iface] = value
+        return {"field-net": brokers.get("fog"), "wan-a": wan.get("wan-a"), "wan-b": wan.get("wan-b"), "brokers": brokers}
 
     def scalar(self, query: str, now: float) -> float:
         total = 0.0

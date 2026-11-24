@@ -62,6 +62,12 @@ def prom_answer(topology: dict[str, Any], scenario: dict[str, Any], path: str, p
     if path == "/api/v1/query" and query.startswith("max_over_time(up"):
         result = [{"metric": {"vm": "hub"}, "value": [now, "1"]}] if scenario["hub"]["history"] else []
         return {"status": "success", "data": {"resultType": "vector", "result": result}}
+    if path == "/api/v1/query" and "agri_wan_" in query:
+        running = scenario.get("placement_running") is not None
+        down = (scenario.get("current") or {}).get("wan_state") == "down"
+        value = "0" if down or not running else "52000"
+        result = [{"metric": {"iface": iface}, "value": [now, value]} for iface in ("wan-a", "wan-b")]
+        return {"status": "success", "data": {"resultType": "vector", "result": result}}
     anomalies = scenario.get("anomalies") or {}
     for name, key in (("decision_anomalies_total", "detected"), ("vs_anomalies_injected_total", "injected")):
         if path == "/api/v1/query" and name in query:

@@ -1,7 +1,9 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { modeLabel, phaseLabel, wanLabel } from "../lib/labels";
-import { hashParam } from "../lib/hashparams";
+import { hashParam, screenshotMode } from "../lib/hashparams";
+import { resolveView, webglSupported, type NetworkView } from "../lib/webgl";
+import { FallbackMap, Network3D } from "../components/Network3D";
 import { prefs } from "../lib/prefs";
 import { useApi } from "../lib/time";
 import { layoutTransit } from "../lib/transit";
@@ -12,8 +14,7 @@ import { ServiceNotices, type StatusResp } from "../components/StatusParts";
 import { TransitMap } from "../components/TransitMap";
 import { EmptyState, ErrorState, Mono, Segmented, Skeleton } from "../components/ui";
 
-type View = "map" | "layers" | "table";
-const VIEWS: View[] = ["map", "layers", "table"];
+type View = NetworkView;
 const PLACEMENT_LINE: Record<string, string> = { edge: "bg-l-field", fog: "bg-l-wan-a", cloud: "bg-l-wan-b" };
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
@@ -51,10 +52,9 @@ export function OverviewView() {
   const { t } = useI18n();
   const q = useApi<StatusResp>("/api/status");
   const run = useApi<RunCurrent>("/api/run/current");
-  const [view, setView] = useState<View>(() => {
-    const saved = hashParam("view") ?? prefs.get("overview_view") ?? "map";
-    return (VIEWS as string[]).includes(saved) ? (saved as View) : "map";
-  });
+  const [view, setView] = useState<View>(() => resolveView(hashParam("view") ?? prefs.get("overview_view") ?? "map", webglSupported()));
+  const [fallback, setFallback] = useState(false);
+  const fallBack = useCallback(() => setFallback(true), []);
   const d = q.data;
   const layout = useMemo(
     () => (d ? layoutTransit({ topology: d.topology, vms: d.vms, mode: d.mode, placement: d.placement, wanState: d.run.wan_state }) : null),
@@ -105,6 +105,7 @@ export function OverviewView() {
               options={[
                 { value: "map", label: t("network.view_map") },
                 { value: "layers", label: t("network.view_layers") },
+                { value: "3d", label: t("network.view_3d") },
                 { value: "table", label: t("network.view_table") },
               ]} />
           </header>
@@ -112,6 +113,7 @@ export function OverviewView() {
             {!d.available && <div className="mb-4"><EmptyState title={t("errors.prometheus_unavailable")} /></div>}
             {view === "map" && <TransitMap layout={layout} caption={t("network.map_caption")} />}
             {view === "layers" && <LayerLanes data={d} />}
+            {view === "3d" && (fallback ? <FallbackMap data={d} /> : <Network3D data={d} still={screenshotMode()} onFallback={fallBack} />)}
             {view === "table" && <StatusTable data={d} />}
           </div>
           {view === "map" && <footer className="border-t border-line px-4 py-3"><Legend /></footer>}

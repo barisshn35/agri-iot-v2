@@ -560,7 +560,8 @@
     "col_vm": "VM",
     "col_layer": "Layer",
     "col_health": "Health",
-    "col_services": "Services"
+    "col_services": "Services",
+    "view_3d": "3D"
   },
   "severity": {
     "critical": "Critical",
@@ -590,5 +591,16 @@
     "decision": "Decision time",
     "hub_role": "field broker, gateway and nodewatch",
     "wan": "WAN"
+  },
+  "topology3d": {
+    "camera": "Camera",
+    "iso": "Isometric",
+    "front": "Front",
+    "top": "Top",
+    "hint": "Drag to rotate, scroll to zoom, click a station for details",
+    "stations": "Stations",
+    "close": "Close details",
+    "last_message": "Last message",
+    "fallback": "3D is not available in this browser, so the 2D map is shown."
   }
 }

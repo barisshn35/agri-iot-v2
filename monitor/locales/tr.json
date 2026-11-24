@@ -560,7 +560,8 @@
     "col_vm": "VM",
     "col_layer": "Katman",
     "col_health": "Sağlık",
-    "col_services": "Servisler"
+    "col_services": "Servisler",
+    "view_3d": "3B"
   },
   "severity": {
     "critical": "Kritik",
@@ -590,5 +591,16 @@
     "decision": "Karar süresi",
     "hub_role": "saha broker'ı, ağ geçidi ve nodewatch",
     "wan": "WAN durumu"
+  },
+  "topology3d": {
+    "camera": "Kamera",
+    "iso": "İzometrik",
+    "front": "Önden",
+    "top": "Üstten",
+    "hint": "Döndürmek için sürükle, yakınlaştırmak için kaydır, ayrıntı için istasyona tıkla",
+    "stations": "İstasyonlar",
+    "close": "Ayrıntıları kapat",
+    "last_message": "Son mesaj",
+    "fallback": "Bu tarayıcıda 3B kullanılamıyor, 2B harita gösteriliyor."
   }
 }

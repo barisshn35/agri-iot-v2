@@ -47,6 +47,10 @@ class FakeProm:
             result = self.rows()
         elif query.startswith("max_over_time(up"):
             result = [{"metric": {"vm": "hub"}, "value": [NOW, "1"]}] if self.hub_history else []
+        elif "broker_messages_received" in query:
+            result = [{"metric": {"vm": "fog"}, "value": [NOW, "140.5"]}, {"metric": {"vm": "cloud"}, "value": [NOW, "20"]}]
+        elif "agri_wan_" in query:
+            result = [{"metric": {"iface": "wan-a"}, "value": [NOW, "52000"]}, {"metric": {"iface": "wan-b"}, "value": [NOW, "48000"]}]
         else:
             result = []
         return httpx.Response(200, json={"status": "success", "data": {"resultType": "vector", "result": result}})
@@ -124,6 +128,18 @@ def test_fog_run_with_decision_down_is_an_alert(status_client, clock, prom):
     assert set(body["run"]) >= {"phase_started_at", "phase_ends_at", "condition", "done", "total"}
     assert [(a["vm"], a["code"], a.get("job")) for a in body["alerts"]] == [("fog", "service_down", "decision")]
     assert [g["vm"] for g in body["groups"]] == ["fog"]
+
+
+def test_status_carries_link_rates_for_the_particles(status_client):
+    client, _, _ = status_client
+    rates = client.get("/api/status").json()["rates"]
+    assert rates == {"field-net": 140.5, "wan-a": 52000.0, "wan-b": 48000.0, "brokers": {"fog": 140.5, "cloud": 20.0}}
+
+
+def test_link_rates_are_empty_when_prometheus_fails(status_client, prom):
+    client, _, _ = status_client
+    prom.fail = True
+    assert client.get("/api/status").json()["rates"] == {"field-net": None, "wan-a": None, "wan-b": None, "brokers": {}}
 
 
 def test_rule_alerts_carry_vm_and_target(status_client, prom):
