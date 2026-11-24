@@ -62,7 +62,7 @@ This table is the single definition of names not fixed elsewhere. Use them uncha
 | Queue metrics | `sf_queue_length`, `sf_dropped_messages_total`, `sf_drain_seconds` (gauge, last completed drain), `sf_store_enabled`, `sf_lost_messages_total`, `sf_drains_total` |
 | Gateway metric | `gw_info{placement,publisher}` |
 | Decision metrics | `decision_ack_timeouts_total`, `decision_info{placement,store_and_forward}` |
-| Router metrics | `agri_wan_tx_bytes_total{iface}`, `agri_wan_rx_bytes_total{iface}`; `iface` is `wan-a` or `wan-b`; textfile `agri_router.prom` |
+| Router metrics | `agri_wan_tx_bytes_total{iface}`, `agri_wan_rx_bytes_total{iface}`; `iface` is `wan-a` or `wan-b`; `agri_router_profile_info{profile}` 1 for the saved netem profile; textfile `agri_router.prom` |
 | Router variables | `MQTT_PUBLISH_TIMEOUT_S` |
 | Orchestrator metrics | `agri_run_phase{phase}`, `agri_run_results_total`; textfile `agri_orchestrator.prom` |
 | Orchestrator settings | `state_dir`, `textfile_dir`, `panel_internal_url` |

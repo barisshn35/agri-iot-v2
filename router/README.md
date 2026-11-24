@@ -102,9 +102,10 @@ agri_wan_tx_bytes_total{iface="wan-a"} 2000
 agri_wan_tx_bytes_total{iface="wan-b"} 4000
 agri_wan_rx_bytes_total{iface="wan-a"} 1000
 agri_wan_rx_bytes_total{iface="wan-b"} 3000
+agri_router_profile_info{profile="rural"} 1
 ```
 
-The `iface` label is the logical link name, not the NIC name, because NIC names differ between VMs. Bytes are IP-layer bytes. tx is counted in postrouting, before netem, so packets netem then drops are included: in `loss` mode tx on wan-b keeps growing during an outage. If the table cannot be read, the file is removed, so the series disappears and does not freeze. Counters restart at 0 on `load` and at boot; use `rate` or `increase`.
+The `iface` label is the logical link name, not the NIC name, because NIC names differ between VMs. Bytes are IP-layer bytes. tx is counted in postrouting, before netem, so packets netem then drops are included: in `loss` mode tx on wan-b keeps growing during an outage. If the table cannot be read, the file is removed, so the series disappears and does not freeze. Counters restart at 0 on `load` and at boot; use `rate` or `increase`. `agri_router_profile_info` names the profile saved by `wan-profile.sh` in `STATE_DIR/profile` (`clear` when none or invalid), so the panel can compare it with the profile the orchestrator expects. It is written only together with the counters.
 
 ## Validation
 

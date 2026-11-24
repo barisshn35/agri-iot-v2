@@ -31,8 +31,18 @@ render_metrics() {
     }'
 }
 
+profile_metric() {
+  saved_profile
+  printf '# HELP agri_router_profile_info Netem profile saved by wan-profile.sh; the active one has the value 1.\n'
+  printf '# TYPE agri_router_profile_info gauge\n'
+  printf 'agri_router_profile_info{profile="%s"} 1\n' "$PROFILE"
+}
+
 read_metrics() {
-  nft list table inet agri_acct 2>/dev/null | render_metrics
+  local counters
+  counters=$(nft list table inet agri_acct 2>/dev/null | render_metrics) || return 1
+  printf '%s\n' "$counters"
+  profile_metric
 }
 
 export_metrics() {
@@ -71,6 +81,7 @@ main() {
   done
   [[ -n $action ]] || { usage >&2; exit "$EXIT_USAGE"; }
   load_config
+  load_profiles
   require_root
   case $action in
     load)

@@ -13,7 +13,25 @@ agri_wan_tx_bytes_total{iface="wan-b"} 4000
 # TYPE agri_wan_rx_bytes_total counter
 agri_wan_rx_bytes_total{iface="wan-a"} 1000
 agri_wan_rx_bytes_total{iface="wan-b"} 3000
+# HELP agri_router_profile_info Netem profile saved by wan-profile.sh; the active one has the value 1.
+# TYPE agri_router_profile_info gauge
+agri_router_profile_info{profile="clear"} 1
 """
+
+
+def test_export_names_the_saved_profile(lab: Lab):
+    assert lab.run("wan-profile.sh", "rural").rc == 0
+    assert lab.run("traffic-counters.sh", "export").rc == 0
+    text = prom_file(lab).read_text(encoding="utf-8")
+    assert 'agri_router_profile_info{profile="rural"} 1\n' in text
+    assert text.count("agri_router_profile_info{") == 1
+
+
+def test_invalid_saved_profile_counts_as_clear(lab: Lab):
+    lab.state.mkdir(parents=True, exist_ok=True)
+    (lab.state / "profile").write_text("bogus\n", encoding="utf-8")
+    assert lab.run("traffic-counters.sh", "export").rc == 0
+    assert 'agri_router_profile_info{profile="clear"} 1\n' in prom_file(lab).read_text(encoding="utf-8")
 
 
 def prom_file(lab: Lab):
