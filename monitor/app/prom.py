@@ -37,6 +37,9 @@ BROKER_QUERIES = {
 ALERT_LIMIT = 200
 UP_ALL = "up"
 EVER_UP = 'max_over_time(up{vm="{vm}"}[30d])'
+ANOMALY_DETECTED = "sum(increase(decision_anomalies_total[{w}s]))"
+ANOMALY_INJECTED = "sum(increase(vs_anomalies_injected_total[{w}s]))"
+NODEWATCH ='{__name__=~"nodewatch_node_up|nodewatch_last_seen_timestamp_seconds"}'
 VM_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 JOBS_UP = "sum by (job) (up)"
 JOBS_TOTAL = "count by (job) (up)"
@@ -139,6 +142,35 @@ class PromClient:
                 continue
             rows.append({"job": str(labels.get("job", ""))[:64], "vm": _vm_name(labels), "up": value >= 1})
         return rows
+
+    def scalar(self, query: str, now: float) -> float:
+        total = 0.0
+        for item in self._get("/api/v1/query", {"query": query, "time": now}):
+            value = _finite((item.get("value") or [None, None])[1])
+            if value is not None:
+                total += value
+        return total
+
+    def anomalies(self, now: float, window_s: int) -> dict[str, float]:
+        return {
+            "detected": self.scalar(ANOMALY_DETECTED.replace("{w}", str(int(window_s))), now),
+            "injected": self.scalar(ANOMALY_INJECTED.replace("{w}", str(int(window_s))), now),
+        }
+
+    def nodewatch(self, now: float) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for item in self._get("/api/v1/query", {"query": NODEWATCH, "time": now}):
+            labels = item.get("metric", {})
+            target = str(labels.get("target", ""))[:32]
+            if not target:
+                continue
+            value = _finite((item.get("value") or [None, None])[1])
+            entry = out.setdefault(target, {"up": None, "last_seen": None})
+            if labels.get("__name__") == "nodewatch_node_up":
+                entry["up"] = None if value is None else value >= 1
+            else:
+                entry["last_seen"] = value
+        return out
 
     def ever_up(self, vm: str, now: float) -> bool:
         if not VM_NAME.fullmatch(vm):

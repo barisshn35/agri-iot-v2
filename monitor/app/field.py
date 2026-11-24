@@ -296,14 +296,26 @@ def field_nodes(db: Database, now: float, stale_after: int) -> dict[str, Any]:
     devices = {}
     for device in FIELD_DEVICES:
         reading = _latest_sensor(db, device)
-        valve = db.query("SELECT action, ts, decision_ms FROM actuator_events WHERE device_id = ? "
+        valve = db.query("SELECT action, ts, decision_ms, msg_id FROM actuator_events WHERE device_id = ? "
                          "ORDER BY ts DESC LIMIT 1", (device,))
+        latest_power = db.query("SELECT ts, current_ma, voltage_v, power_mw, tls FROM power_readings "
+                                "WHERE device_id = ? ORDER BY ts DESC LIMIT 1", (device,))
+        heartbeat = nodes.get(device)
+        seen = [t for t in (reading["ts"] if reading else None, heartbeat["ts"] if heartbeat else None) if t is not None]
+        valve_row = None
+        if valve:
+            row = dict(valve[0])
+            msg_id = row.pop("msg_id") or ""
+            row["flow"] = None if row["action"] != "open" else not msg_id.endswith(".no_flow")
+            valve_row = row
         devices[device] = {
-            "heartbeat": nodes.get(device),
+            "heartbeat": heartbeat,
             "reading": dict(reading) if reading else None,
             "age_s": round(now - reading["ts"], 1) if reading else None,
             "stale": now - reading["ts"] > stale_after if reading else None,
-            "valve": dict(valve[0]) if valve else None,
+            "valve": valve_row,
+            "power": {**dict(latest_power[0]), "tls": bool(latest_power[0]["tls"])} if latest_power else None,
+            "last_seen": max(seen) if seen else None,
         }
     power = db.query("SELECT arch, tls, ts FROM power_readings WHERE device_id = ? ORDER BY ts DESC LIMIT 1",
                      (FIELD_POWER_DEVICE,))

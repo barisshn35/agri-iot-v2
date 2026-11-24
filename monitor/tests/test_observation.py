@@ -206,7 +206,7 @@ def test_campaign_filters_and_csv(world):
     assert rows[0][0] == "run_id" and len(rows) == 2
     assert rows[1][rows[0].index("status")] == "ok"
     rows = list(csv.reader(io.StringIO(client.get("/api/campaign/runs.csv?lang=tr&status=invalid").content.decode("utf-8-sig"))))
-    assert rows[0][0] == "kosu_kimligi"
+    assert rows[0][0] == "run_id"
     assert "'=SUM(A1)" in rows[1]
     assert client.get("/api/campaign?matrix=../x").json() == {"error": "unknown_matrix"}
 

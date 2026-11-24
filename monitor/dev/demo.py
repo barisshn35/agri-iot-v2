@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import secrets
 import subprocess
@@ -61,20 +62,69 @@ def prom_answer(topology: dict[str, Any], scenario: dict[str, Any], path: str, p
     if path == "/api/v1/query" and query.startswith("max_over_time(up"):
         result = [{"metric": {"vm": "hub"}, "value": [now, "1"]}] if scenario["hub"]["history"] else []
         return {"status": "success", "data": {"resultType": "vector", "result": result}}
+    anomalies = scenario.get("anomalies") or {}
+    for name, key in (("decision_anomalies_total", "detected"), ("vs_anomalies_injected_total", "injected")):
+        if path == "/api/v1/query" and name in query:
+            result = [{"metric": {}, "value": [now, str(anomalies[key])]}] if key in anomalies else []
+            return {"status": "success", "data": {"resultType": "vector", "result": result}}
+    if path == "/api/v1/query" and query.startswith('{__name__=~"nodewatch_'):
+        result = []
+        for target, node in (scenario.get("nodewatch") or {}).items():
+            result.append({"metric": {"__name__": "nodewatch_node_up", "target": target}, "value": [now, str(node["up"])]})
+            result.append({"metric": {"__name__": "nodewatch_last_seen_timestamp_seconds", "target": target},
+                           "value": [now, str(now - node["age_s"])]})
+        return {"status": "success", "data": {"resultType": "vector", "result": result}}
     return None
+
+
+def live_of(scenario: dict[str, Any], now: float) -> dict[str, Any] | None:
+    spec = scenario.get("live")
+    base = scenario.get("current")
+    if not spec or not base:
+        return None
+    count = int(spec.get("minutes", 10)) * 6
+    outage_from = now - float(spec.get("outage_last_s", 0))
+    windows = []
+    queue = 0
+    for i in range(count):
+        t = now - (count - 1 - i) * 10.0
+        wave = math.sin(i / 4.0)
+        down = spec.get("outage_last_s") and t > outage_from
+        queue = queue + 140 if down else max(0, queue - 400)
+        expected = 120
+        windows.append({
+            "t": t,
+            "n_results": round(expected * (0.35 if down else 0.97 + 0.02 * wave)),
+            "n_expected": expected,
+            "p50_ms": round(84 + 6 * wave + (40 if down else 0), 1),
+            "p95_ms": round(212 + 18 * wave + (380 if down else 0), 1),
+            "queue_len": queue,
+            "decision_cpu": round(0.38 + 0.05 * wave, 3),
+        })
+    return {"run_id": base.get("run_id"), "windows": windows}
+
+
+def write_live(state_dir: Path, live: dict[str, Any] | None) -> None:
+    path = state_dir / "live.json"
+    if live is None:
+        path.unlink(missing_ok=True)
+        return
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(live), encoding="utf-8")
+    os.replace(temporary, path)
 
 
 def current_of(scenario: dict[str, Any], now: float) -> dict[str, Any] | None:
     base = scenario.get("current")
     if not base:
         return None
-    current = {key: value for key, value in base.items() if key != "phase_duration_s"}
+    current = {key: value for key, value in base.items() if key not in ("phase_duration_s", "outage_s")}
     duration = float(base.get("phase_duration_s", 600))
     current.setdefault("phase_started_at", now - duration / 3)
     current["phase_ends_at"] = current["phase_started_at"] + duration
     current["updated_at"] = now
     current["condition"] = {"arch": base.get("placement"), "profile": base.get("profile"), "devices": 10,
-                            "outage_s": 0, "store_forward": True}
+                            "outage_s": base.get("outage_s", 0), "store_forward": True}
     return current
 
 
@@ -115,6 +165,7 @@ def keep_state_fresh(scenario: dict[str, Any], state_dir: Path, stop: threading.
             current["phase_started_at"] = started - float(scenario["current"].get("phase_duration_s", 600)) / 3
             current["phase_ends_at"] = current["phase_started_at"] + float(scenario["current"].get("phase_duration_s", 600))
         write_current(state_dir, current)
+        write_live(state_dir, live_of(scenario, time.time()))
         stop.wait(5)
 
 
@@ -145,6 +196,12 @@ def main(argv: list[str] | None = None) -> int:
 
     password = secrets.token_urlsafe(12)
     Database(db_path).set_user("demo", hash_password(password))
+    field = scenario.get("field")
+    if field:
+        subprocess.run([sys.executable, str(MONITOR / "dev" / "fake_field.py"), "--db", str(db_path),
+                        "--backfill", field.get("backfill", "2h"), "--outage-every", "0"],
+                       cwd=MONITOR, env={**os.environ, "PYTHONPATH": os.pathsep.join(
+                           [str(MONITOR), str(MONITOR.parent / "services" / "common")])}, check=True)
     (root / "login.txt").write_text(f"demo\n{password}\n", encoding="utf-8")
     serve_prometheus(topology, scenario, args.prom_port)
     stop = threading.Event()

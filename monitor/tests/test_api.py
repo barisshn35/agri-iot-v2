@@ -4,7 +4,7 @@ import io
 import httpx
 import pytest
 
-from app.exports import EXPORTS, load_csv_headers
+from app.exports import CSV_HEADERS, EXPORTS
 from app.field import SENSOR_METRICS
 
 from .conftest import NOW, ROOT, actuator, anomaly, command, feed, power, result, sensor, status
@@ -68,7 +68,6 @@ def test_error_codes_are_language_neutral(auth_client):
     assert auth_client.get("/api/field/sensors?device=%3Cscript%3E").json() == {"error": "invalid_device"}
     assert auth_client.get("/api/field/power?metric=x").json() == {"error": "invalid_metric"}
     assert auth_client.get("/api/vm/series?points=0").json() == {"error": "invalid_request"}
-    assert auth_client.get("/api/export/results.csv?lang=xx").json() == {"error": "invalid_lang"}
     assert auth_client.get("/api/export/messages.csv").status_code == 404
     assert auth_client.get("/api/export/users.csv").status_code == 404
 
@@ -197,16 +196,20 @@ def test_csv_export_of_every_table(auth_client, app, name, path, first):
     assert response.headers["content-type"].startswith("text/csv")
     assert response.content.startswith(b"\xef\xbb\xbf")
     rows = read_csv(response)
-    assert rows[0][:len(EXPORTS[name]["columns"])] == EXPORTS[name]["columns"]
+    assert rows[0][:len(EXPORTS[name]["columns"])] == [CSV_HEADERS[c] for c in EXPORTS[name]["columns"]]
     assert rows[1][0] == first
     assert rows[1][-1].endswith("Z")
 
 
-def test_csv_header_translation_and_values_stay_neutral(auth_client, app):
+def test_csv_headers_are_english_whatever_the_language(auth_client, app):
     seed_all(app)
-    rows = read_csv(auth_client.get("/api/export/events.csv?range=5m&lang=tr"))
-    assert rows[0] != EXPORTS["events"]["columns"][:len(rows[0])]
-    assert "open" in rows[1] and "threshold" in rows[1]
+    english = read_csv(auth_client.get("/api/export/events.csv?range=5m"))
+    for lang in ("tr", "en", "xx"):
+        response = auth_client.get(f"/api/export/events.csv?range=5m&lang={lang}")
+        assert response.status_code == 200
+        assert read_csv(response) == english
+    assert english[0][0] == "msg_id" and "ts_utc" in english[0]
+    assert "open" in english[1] and "threshold" in english[1]
 
 
 def test_csv_filters(auth_client, app):
@@ -218,15 +221,19 @@ def test_csv_filters(auth_client, app):
     assert len(read_csv(auth_client.get("/api/export/commands.csv?range=5m&device=n1"))) == 2
 
 
-def test_every_export_column_has_a_translated_header():
-    headers = load_csv_headers(ROOT / "locales")
-    assert set(headers) == {"tr", "en"}
+def test_every_export_column_has_an_english_header():
     for spec in EXPORTS.values():
         for column in spec["columns"]:
-            for lang in headers:
-                assert column in headers[lang], (lang, column)
-                if column == "ts" or column.startswith("t_"):
-                    assert column + "_iso" in headers[lang], (lang, column)
+            assert column in CSV_HEADERS, column
+            if column == "ts" or column.startswith("t_"):
+                assert column + "_iso" in CSV_HEADERS, column
+    assert all(value.isascii() for value in CSV_HEADERS.values())
+
+
+def test_csv_headers_left_the_locale_files():
+    import json
+    for lang in ("en", "tr"):
+        assert "csv" not in json.loads((ROOT / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
 
 
 def test_csv_neutralises_formulas(auth_client, app):

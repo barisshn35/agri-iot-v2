@@ -24,7 +24,7 @@ from .campaign import FILTERS, CampaignError, CampaignStore, filter_runs, runs_c
 from .auth import COOKIE_NAME, LoginLimiter, SessionSigner, check_credentials, password_fingerprint
 from .config import BROKERS, CLOSE_ABOVE, OPEN_BELOW, Settings, load_settings
 from .db import Database
-from .exports import EXPORTS, load_csv_headers, stream_csv
+from .exports import CSV_HEADERS, EXPORTS, stream_csv
 from .ingest import IngestStats, Ingestor
 from .internal import InternalServer
 from .mqtt_client import BrokerGate
@@ -33,6 +33,7 @@ from .runstate import RunState
 from . import status as status_model
 
 TOPOLOGY_FILE = Path(__file__).resolve().parent / "topology.json"
+ANOMALY_WINDOW_S = 600
 
 log = logging.getLogger("agri.monitor")
 
@@ -75,7 +76,6 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
     signer = SessionSigner(settings.session_secret, settings.session_hours * 3600)
     limiter = LoginLimiter(settings.lockout_attempts, settings.lockout_seconds, clock=clock)
     prom = PromClient(settings.prometheus_url, settings.scrape_interval_s, transport=prom_transport)
-    csv_headers = load_csv_headers(settings.locales_dir)
     run_state = RunState(settings.state_dir, settings.state_stale_s)
     gate = BrokerGate(settings, ingestor, run_state, clock=clock)
     campaign_store = CampaignStore(settings.run_data_dir)
@@ -406,24 +406,72 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
         return {**view, "available": True, "rules_available": rule_error is None, "run": run,
                 "topology": topology, "ts": now}
 
-    @app.get("/api/status")
-    def status():
-        now = clock()
+    def _fresh(at: float | None, now: float) -> bool:
+        return at is not None and 0 <= now - at < settings.scrape_interval_s
+
+    def cached_status(now: float) -> dict[str, Any]:
         with status_lock:
-            at = status_cache["at"]
-            if at is None or now - at >= settings.scrape_interval_s or now < at:
+            if not _fresh(status_cache["at"], now):
                 status_cache["body"] = _status_body(now)
                 status_cache["at"] = now
-            body = status_cache["body"]
-        return {**body, "broker_gate": gate_state()}
+            return status_cache["body"]
+
+    @app.get("/api/status")
+    def status():
+        return {**cached_status(clock()), "broker_gate": gate_state()}
+
+    field_cache: dict[str, Any] = {"at": None, "nodewatch": None}
+    field_lock = threading.Lock()
+
+    def field_live(now: float) -> dict[str, Any]:
+        view = cached_status(now)
+        hub_name = (topology.get("hub") or {}).get("name") or "hub"
+        hub_row = next((vm for vm in view.get("vms", []) if vm["vm"] == hub_name), None)
+        jobs = {s["job"]: s["state"] for s in hub_row["services"]} if hub_row else {}
+        with field_lock:
+            if not _fresh(field_cache["at"], now):
+                try:
+                    field_cache["nodewatch"] = prom.nodewatch(now)
+                except PromError:
+                    field_cache["nodewatch"] = None
+                field_cache["at"] = now
+            nodewatch = field_cache["nodewatch"]
+        available = view.get("available", False) and nodewatch is not None
+        hub = {
+            "tunnel": hub_row["health"] == "up" if hub_row and view.get("available") else None,
+            "broker": jobs.get("mosquitto-exporter") == "running" if hub_row and view.get("available") else None,
+            "nodewatch": jobs.get("nodewatch") == "running" if hub_row and view.get("available") else None,
+        }
+        return {"available": available, "nodewatch": nodewatch or {}, "hub": hub}
 
     @app.get("/api/run/current")
     def run_current():
         return {**run_state.current(clock()), "broker_gate": gate_state(), "ts": clock()}
 
+    anomaly_cache: dict[str, Any] = {"at": None, "value": None}
+    anomaly_lock = threading.Lock()
+
+    def anomaly_coverage(now: float) -> dict[str, Any]:
+        with anomaly_lock:
+            if not _fresh(anomaly_cache["at"], now):
+                try:
+                    anomaly_cache["value"] = prom.anomalies(now, ANOMALY_WINDOW_S)
+                except PromError:
+                    anomaly_cache["value"] = None
+                anomaly_cache["at"] = now
+            value = anomaly_cache["value"]
+        if value is None:
+            return {"available": False, "window_s": ANOMALY_WINDOW_S, "detected": None, "injected": None, "coverage": None}
+        injected = value["injected"]
+        coverage = round(min(1.0, value["detected"] / injected), 4) if injected > 0 else None
+        return {"available": True, "window_s": ANOMALY_WINDOW_S, **value, "coverage": coverage}
+
     @app.get("/api/run/live")
     def run_live():
-        return {**run_state.live(), "indicative": True, "ts": clock()}
+        now = clock()
+        matrices = campaign_store.matrices()
+        return {**run_state.live(), "anomalies": anomaly_coverage(now), "matrix": matrices[-1] if matrices else None,
+                "indicative": True, "ts": now}
 
     def campaign_rows(matrix: str | None) -> tuple[str | None, list[str], list[dict[str, Any]]]:
         names = campaign_store.matrices()
@@ -459,11 +507,9 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
     @app.get("/api/campaign/runs.csv")
     def campaign_csv(matrix: str | None = None, status: str | None = None, family: str | None = None,
                      arch: str | None = None, profile: str | None = None, lang: str | None = None):
-        if lang not in (None, "") and lang not in csv_headers:
-            raise ApiError(400, "invalid_lang")
         chosen, _, rows = campaign_rows(matrix)
         rows = filter_runs(rows, {"status": status, "family": family, "arch": arch, "profile": profile})
-        body = runs_csv(rows, csv_headers.get(lang) if lang else None)
+        body = runs_csv(rows, CSV_HEADERS)
         return Response(body, media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{chosen or "campaign"}-runs.csv"'})
 
@@ -488,7 +534,8 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
 
     @app.get("/api/field/nodes")
     def field_nodes():
-        return {**field.field_nodes(db, clock(), settings.stale_after_s), "ts": clock()}
+        now = clock()
+        return {**field.field_nodes(db, now, settings.stale_after_s), "live": field_live(now), "ts": now}
 
     @app.get("/api/field/node-events")
     def field_node_events(range: str = DEFAULT_RANGE):
@@ -530,11 +577,8 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
              filename: str):
         if range_key not in RANGES:
             raise ApiError(400, "invalid_range")
-        if lang not in (None, "") and lang not in csv_headers:
-            raise ApiError(400, "invalid_lang")
         now = clock()
-        gen = stream_csv(db, kind, now - RANGES[range_key], now, parse_arch(arch), parse_devices(devices),
-                         csv_headers.get(lang) if lang else None)
+        gen = stream_csv(db, kind, now - RANGES[range_key], now, parse_arch(arch), parse_devices(devices))
         return StreamingResponse(gen, media_type="text/csv; charset=utf-8",
                                  headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 

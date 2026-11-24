@@ -1,0 +1,11 @@
+{
+  "description": "Idle with the hub up and both ESP32 nodes reporting; the panel ingest holds two hours of field data",
+  "current": null,
+  "placement_running": null,
+  "hub": {"up": true, "history": true},
+  "down": [],
+  "alerts": [],
+  "field": {"backfill": "2h"},
+  "nodewatch": {"n1": {"up": 1, "age_s": 6}, "n2": {"up": 1, "age_s": 9}},
+  "expect": {"mode": "idle", "hub": "up", "alerts": []}
+}

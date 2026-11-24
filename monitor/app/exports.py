@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from .db import Database
@@ -56,20 +54,57 @@ EXPORTS: dict[str, dict[str, Any]] = {
 }
 
 
-def load_csv_headers(locales_dir: Path) -> dict[str, dict[str, str]]:
-    out: dict[str, dict[str, str]] = {}
-    for path in sorted(locales_dir.glob("*.json")):
-        lang = path.stem
-        if not lang.isalpha() or len(lang) > 8:
-            continue
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        csv_keys = data.get("csv", {})
-        if isinstance(csv_keys, dict):
-            out[lang] = {k: v for k, v in csv_keys.items() if isinstance(v, str)}
-    return out
+CSV_HEADERS: dict[str, str] = {
+    "msg_id": "msg_id",
+    "arch": "arch",
+    "profile": "profile",
+    "devices": "devices",
+    "t_sensor": "t_sensor",
+    "t_decision": "t_decision",
+    "t_actuator": "t_actuator",
+    "device_id": "device_id",
+    "ts": "ts",
+    "soil_moisture": "soil_moisture_pct",
+    "temp_c": "temp_c",
+    "humidity": "humidity_pct",
+    "source": "source",
+    "action": "action",
+    "reason": "reason",
+    "decision_ms": "decision_ms",
+    "current_ma": "current_ma",
+    "voltage_v": "voltage_v",
+    "power_mw": "power_mw",
+    "ts_iso": "ts_utc",
+    "t_sensor_iso": "t_sensor_utc",
+    "t_decision_iso": "t_decision_utc",
+    "t_actuator_iso": "t_actuator_utc",
+    "tls": "tls",
+    "score": "score",
+    "is_anomaly": "is_anomaly",
+    "node": "node",
+    "wan_state": "wan_state",
+    "queue_len": "queue_len",
+    "uptime_s": "uptime_s",
+    "buffer_len": "buffer_len",
+    "wifi_rssi": "wifi_rssi_dbm",
+    "event": "event",
+    "target": "target",
+    "soil_moisture_30": "soil_moisture_30_pct",
+    "soil_temp_c": "soil_temp_c",
+    "pressure_hpa": "pressure_hpa",
+    "lux": "lux",
+    "rain": "rain_pct",
+    "family": "family",
+    "round": "round",
+    "outage_s": "outage_s",
+    "store_forward": "store_forward",
+    "status": "status",
+    "clock_offset_ms": "clock_offset_ms",
+    "profile_check": "profile_check",
+    "store_forward_check": "store_forward_check",
+    "duration_s": "duration_s",
+    "run_id": "run_id",
+}
 
 
 def _safe_cell(value: Any) -> Any:
@@ -96,14 +131,14 @@ def _where(spec: dict[str, Any], arch: str | None, devices: Sequence[str]) -> tu
     return where, params
 
 
-def stream_csv(db: Database, kind: str, start: float, end: float, arch: str | None, devices: Sequence[str],
-               headers: dict[str, str] | None) -> Iterable[str]:
+def stream_csv(db: Database, kind: str, start: float, end: float, arch: str | None,
+               devices: Sequence[str]) -> Iterable[str]:
     spec = EXPORTS[kind]
     where, params = _where(spec, arch, devices)
     cols = spec["columns"]
     time_cols = [c for c in cols if c == "ts" or c.startswith("t_")]
-    header = [(headers or {}).get(c, c) for c in cols]
-    header += [(headers or {}).get(c + "_iso", c + "_iso") for c in time_cols]
+    header = [CSV_HEADERS.get(c, c) for c in cols]
+    header += [CSV_HEADERS.get(c + "_iso", c + "_iso") for c in time_cols]
 
     buf = io.StringIO()
     csv.writer(buf, lineterminator="\n").writerow(header)

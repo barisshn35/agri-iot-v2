@@ -1,0 +1,13 @@
+{
+  "description": "Cloud placement in the outage phase: WAN down, store-and-forward queue growing",
+  "current": {"phase": "outage", "placement": "cloud", "run_id": "resilience-cloud-rural-o120-r1", "family": "resilience",
+              "profile": "rural", "wan_state": "down", "round": 1, "done": 19, "total": 36, "phase_duration_s": 120,
+              "outage_s": 120},
+  "placement_running": "cloud",
+  "hub": {"up": false, "history": false},
+  "down": [],
+  "alerts": [],
+  "live": {"minutes": 10, "outage_last_s": 80},
+  "anomalies": {"detected": 37, "injected": 44},
+  "expect": {"mode": "run", "hub": "not_provisioned", "alerts": []}
+}

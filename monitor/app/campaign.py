@@ -158,10 +158,10 @@ def _safe_cell(value: Any) -> Any:
     return value
 
 
-def runs_csv(rows: Iterable[dict[str, Any]], headers: dict[str, str] | None) -> str:
+def runs_csv(rows: Iterable[dict[str, Any]], headers: dict[str, str]) -> str:
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
-    writer.writerow([(headers or {}).get(column, column) for column in RUN_COLUMNS])
+    writer.writerow([headers.get(column, column) for column in RUN_COLUMNS])
     for row in rows:
         writer.writerow([_safe_cell(row.get(column)) for column in RUN_COLUMNS])
     return "﻿" + buf.getvalue()

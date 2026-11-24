@@ -123,7 +123,7 @@ $env:SESSION_SECRET = "<at least 32 characters>"; $env:PROMETHEUS_URL = "http://
 
 ## Demo mode
 
-`python -m dev.demo --scenario <name>` (from `monitor/`, after building the frontend) runs the panel against a recorded scenario without any VM, broker or SSH: it serves the scenario's Prometheus answers, keeps `current.json` fresh, creates the user `demo` with a random password written to `.demo/login.txt` (ignored by git), turns every broker off and starts uvicorn on `127.0.0.1:8780`. `--list` prints the scenarios in `dev/scenarios/`: `idle`, `fog-run`, `fog-run-faults`, `hub-unreachable`. Each scenario carries its expected state, and `tests/test_demo.py` checks it.
+`python -m dev.demo --scenario <name>` (from `monitor/`, after building the frontend) runs the panel against a recorded scenario without any VM, broker or SSH: it serves the scenario's Prometheus answers, keeps `current.json` fresh, creates the user `demo` with a random password written to `.demo/login.txt` (ignored by git), turns every broker off and starts uvicorn on `127.0.0.1:8780`. `--list` prints the scenarios in `dev/scenarios/`: `idle`, `fog-run`, `fog-run-faults`, `hub-unreachable`, `cloud-outage-run` (live windows with an outage) and `field-two-nodes` (hub up, two hours of N1 and N2 data seeded with `fake_field.py`, nodewatch answers). Each scenario carries its expected state, and `tests/test_demo.py` checks it.
 
 `python dev/screenshots.py --out <dir> --name <scenario> --pages overview` logs in to a running demo and saves light and dark PNGs at 1600 px with headless Chrome. Screenshots for each PR are kept in `docs/ui/screenshots/<branch>/`.
 
