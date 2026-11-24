@@ -172,6 +172,28 @@ def test_groups_order_critical_first_and_count_standby():
     assert view["counts"]["standby"] > 0
 
 
+def _standby_outside(view, skip):
+    return sum(1 for vm in view["vms"] if vm["vm"] not in skip for s in vm["services"] if s["state"] == "standby")
+
+
+def test_standby_count_leaves_out_an_unprovisioned_hub():
+    view = build(idle_targets(), current())
+    assert view["hub"]["state"] == "not_provisioned"
+    assert view["counts"]["standby"] == _standby_outside(view, {"hub"})
+    assert all(s["state"] == "standby" for s in vm_view(view, "hub")["services"])
+
+
+def test_standby_count_includes_a_hub_that_is_up():
+    rows = idle_targets(hub_up=True)
+    for row in rows:
+        if row["vm"] == "hub" and row["job"] in ("decision", "gateway"):
+            row["up"] = False
+    view = build(rows, current(), hub_seen=True)
+    assert view["hub"]["state"] == "up"
+    assert view["counts"]["standby"] == _standby_outside(view, set())
+    assert _standby_outside(view, set()) > _standby_outside(view, {"hub"})
+
+
 def test_vms_follow_topology_order_and_include_field_devices():
     view = build(idle_targets(), current())
     assert [vm["vm"] for vm in view["vms"]] == [n["name"] for n in TOPOLOGY["nodes"] if n["kind"] != "esp32"]

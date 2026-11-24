@@ -102,7 +102,7 @@ def build(topology: dict[str, Any], targets: list[dict[str, Any]], current: dict
             if state == "down":
                 alerts.append({"vm": name, "code": "service_down", "job": job, "severity": "critical",
                                "source": "panel"})
-            if state == "standby":
+            if state == "standby" and not (is_hub and health == "not_provisioned"):
                 standby += 1
             services.append({"job": job, "state": state, "expected": expected == "yes"})
         vms.append({"vm": name, "role": node.get("role"), "layer": node.get("layer"), "health": health,

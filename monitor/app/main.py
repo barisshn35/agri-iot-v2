@@ -535,11 +535,14 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
                 field_cache["at"] = now
             nodewatch = field_cache["nodewatch"]
         available = view.get("available", False) and nodewatch is not None
-        hub = {
-            "tunnel": hub_row["health"] == "up" if hub_row and view.get("available") else None,
-            "broker": jobs.get("mosquitto-exporter") == "running" if hub_row and view.get("available") else None,
-            "nodewatch": jobs.get("nodewatch") == "running" if hub_row and view.get("available") else None,
-        }
+        state = (view.get("hub") or {}).get("state") if view.get("available") else None
+        if state == "up":
+            hub = {"state": state, "tunnel": True, "broker": jobs.get("mosquitto-exporter") == "running",
+                   "nodewatch": jobs.get("nodewatch") == "running"}
+        elif state == "unreachable":
+            hub = {"state": state, "tunnel": False, "broker": False, "nodewatch": False}
+        else:
+            hub = {"state": state, "tunnel": None, "broker": None, "nodewatch": None}
         return {"available": available, "nodewatch": nodewatch or {}, "hub": hub}
 
     @app.get("/api/run/current")
