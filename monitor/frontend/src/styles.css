@@ -29,8 +29,8 @@
   --station: #ffffff;
   --station-ring: #15171a;
 
-  --good: #1b7f3a;
-  --warning: #b86e00;
+  --good: #176c33;
+  --warning: #9a5a00;
   --critical: #d21f2b;
   --good-soft: #e2f1e6;
   --warning-soft: #fbeed8;
@@ -42,6 +42,11 @@
   --l-wg: #7b4fb3;
   --l-mgmt: #a3a9af;
   --l-idle: #c9cdd1;
+  --on-critical: #ffffff;
+  --tag-field-net: #15171a;
+  --tag-wan-a: #15171a;
+  --tag-wan-b: #ffffff;
+  --tag-wireguard: #ffffff;
 
   --s1: #1f5fbf; --s2: #ef7d00; --s3: #2e9d4a; --s4: #b86e00;
   --s5: #c2477f; --s6: #0f7c6e; --s7: #7b4fb3; --s8: #d21f2b;
@@ -90,6 +95,16 @@
     --l-wg: #a885e6;
     --l-mgmt: #5d646b;
     --l-idle: #3a4046;
+  --on-critical: #0b0c0e;
+  --tag-field-net: #0b0c0e;
+  --tag-wan-a: #0b0c0e;
+  --tag-wan-b: #0b0c0e;
+  --tag-wireguard: #0b0c0e;
+    --on-critical: #0b0c0e;
+    --tag-field-net: #0b0c0e;
+    --tag-wan-a: #0b0c0e;
+    --tag-wan-b: #0b0c0e;
+    --tag-wireguard: #0b0c0e;
     --s1: #5b96f2; --s2: #ff9a33; --s3: #4cc56b; --s4: #f0a53a;
     --s5: #e077a6; --s6: #3fb9a8; --s7: #a885e6; --s8: #ff5c63;
     --arch-edge: #4cc56b; --arch-fog: #ff9a33; --arch-cloud: #5b96f2;
@@ -133,6 +148,11 @@
   --l-wg: #a885e6;
   --l-mgmt: #5d646b;
   --l-idle: #3a4046;
+  --on-critical: #0b0c0e;
+  --tag-field-net: #0b0c0e;
+  --tag-wan-a: #0b0c0e;
+  --tag-wan-b: #0b0c0e;
+  --tag-wireguard: #0b0c0e;
   --s1: #5b96f2; --s2: #ff9a33; --s3: #4cc56b; --s4: #f0a53a;
   --s5: #e077a6; --s6: #3fb9a8; --s7: #a885e6; --s8: #ff5c63;
   --arch-edge: #4cc56b; --arch-fog: #ff9a33; --arch-cloud: #5b96f2;
@@ -165,6 +185,7 @@
   --color-good-soft: var(--good-soft);
   --color-warning-soft: var(--warning-soft);
   --color-critical-soft: var(--critical-soft);
+  --color-on-critical: var(--on-critical);
   --color-bar: var(--bar);
   --color-bar-ink: var(--bar-ink);
   --color-bar-ink-2: var(--bar-ink-2);
@@ -211,6 +232,8 @@
 .side-panel { animation: panel-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 
 @keyframes now-tick { from { opacity: 0.35; } to { opacity: 1; } }
+.transit-map [tabindex]:focus-visible { outline: 3px solid var(--focus); outline-offset: 6px; border-radius: 10px; }
+
 .now-tick { animation: now-tick 1.2s ease-out infinite alternate; }
 
 html.screenshot *, html.screenshot *::before, html.screenshot *::after { animation: none !important; transition: none !important; }

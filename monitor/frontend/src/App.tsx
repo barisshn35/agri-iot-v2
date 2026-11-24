@@ -9,17 +9,21 @@ import { LiveRunView } from "./views/LiveRunView";
 import { CampaignView } from "./views/CampaignView";
 import { ComparisonView } from "./views/ComparisonView";
 import { VmsView } from "./views/VmsView";
+import { NetworkView } from "./views/NetworkView";
+import { AlertsView } from "./views/AlertsView";
 import { FieldView } from "./views/FieldView";
 import { LoginView } from "./views/LoginView";
 
-type Route = "overview" | "live" | "campaign" | "compare" | "field" | "infra";
+type Route = "overview" | "live" | "field" | "infra" | "network" | "alerts" | "campaign" | "compare";
 const ROUTES: { id: Route; icon: IconName; key: string; titleKey: string; shortKey?: string }[] = [
   { id: "overview", icon: "globe", key: "nav.overview", titleKey: "page.overview" },
   { id: "live", icon: "clock", key: "nav.live", titleKey: "page.live" },
-  { id: "campaign", icon: "flask", key: "nav.campaign", titleKey: "page.campaign" },
-  { id: "compare", icon: "inbox", key: "nav.compare", titleKey: "page.compare", shortKey: "nav.compare_short" },
   { id: "field", icon: "leaf", key: "nav.field", titleKey: "page.field" },
   { id: "infra", icon: "server", key: "nav.infra", titleKey: "page.infra" },
+  { id: "network", icon: "refresh", key: "nav.network", titleKey: "page.network" },
+  { id: "alerts", icon: "alert", key: "nav.alerts", titleKey: "page.alerts" },
+  { id: "campaign", icon: "flask", key: "nav.campaign", titleKey: "page.campaign" },
+  { id: "compare", icon: "inbox", key: "nav.compare", titleKey: "page.compare", shortKey: "nav.compare_short" },
 ];
 
 function readRoute(): Route {
@@ -117,10 +121,12 @@ function Dashboard() {
         {route === "compare" && <ComparisonView />}
         {route === "field" && <FieldView />}
         {route === "infra" && <VmsView />}
+        {route === "network" && <NetworkView />}
+        {route === "alerts" && <AlertsView />}
       </main>
 
       <nav aria-label={t("nav.label")} className={`fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface md:hidden ${shot ? "!hidden" : ""}`}>
-        <ul className="grid grid-cols-6">
+        <ul className="flex overflow-x-auto">
           {ROUTES.map((r) => {
             const active = r.id === route;
             return (
@@ -128,7 +134,7 @@ function Dashboard() {
                 <a
                   href={`#/${r.id}`}
                   aria-current={active ? "page" : undefined}
-                  className={`flex min-h-14 flex-col items-center justify-center gap-0.5 px-0.5 text-center text-[11px] leading-tight ${
+                  className={`flex min-h-14 min-w-[4.5rem] flex-col items-center justify-center gap-0.5 px-1 text-center text-[11px] leading-tight ${
                     active ? "font-bold text-ink" : "text-ink-2"
                   }`}
                 >

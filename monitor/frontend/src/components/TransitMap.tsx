@@ -58,7 +58,7 @@ function LineTag({ seg, label }: { seg: MapSegment; label: string }) {
   return (
     <g transform={`translate(${x} ${ty})`}>
       <rect x={-w / 2} y={-11} width={w} height={22} rx={11} fill={LINE_VAR[seg.kind]} />
-      <text textAnchor="middle" y={4.5} fontSize={12.5} fontWeight={700} fill="#ffffff">{label}</text>
+      <text textAnchor="middle" y={4.5} fontSize={12.5} fontWeight={700} fill={`var(--tag-${seg.kind})`}>{label}</text>
     </g>
   );
 }

@@ -9,19 +9,23 @@
     "logout": "Çıkış yap",
     "signed_in_as": "Oturum: {user}",
     "overview": "Genel bakış",
-    "live": "Canlı koşu",
+    "live": "Koşu",
     "campaign": "Kampanya",
     "compare": "Karşılaştırma",
     "infra": "Altyapı",
-    "compare_short": "Kıyas"
+    "compare_short": "Kıyas",
+    "network": "Ağ",
+    "alerts": "Uyarılar"
   },
   "page": {
     "field": "Tarla",
     "overview": "Genel bakış",
-    "live": "Canlı koşu",
+    "live": "Koşu",
     "campaign": "Kampanya",
     "compare": "Karşılaştırma",
-    "infra": "Altyapı"
+    "infra": "Altyapı",
+    "network": "Ağ",
+    "alerts": "Uyarılar"
   },
   "lang": {
     "label": "Dil",
@@ -114,7 +118,8 @@
     "volt": "{value} V",
     "hpa": "{value} hPa",
     "lux": "{value} lx",
-    "dbm": "{value} dBm"
+    "dbm": "{value} dBm",
+    "ppm": "{value} ppm"
   },
   "vm": {
     "status_title": "VM durumu",
@@ -142,7 +147,9 @@
     "disk_long": "Disk doluluğu, en dolu dosya sistemi",
     "steal_long": "CPU steal",
     "health_title": "Saat, disk ve steal",
-    "health_meta": "Güncel değerler"
+    "health_meta": "Güncel değerler",
+    "freq": "Saat frekansı",
+    "freq_long": "chrony frekans düzeltmesi"
   },
   "field": {
     "wan_state": "WAN {state}",
@@ -289,7 +296,8 @@
     "show_password": "Göster",
     "hide_password": "Gizle",
     "submit": "Giriş yap",
-    "submitting": "Giriş yapılıyor…"
+    "submitting": "Giriş yapılıyor…",
+    "tagline": "Edge, fog ve cloud test ortamı tek bir ağ haritasında: neyin hizmette, neyin beklemede olduğu ve neyin sana ihtiyaç duyduğu."
   },
   "targets": {
     "title": "Kazıma hedefleri",
@@ -475,7 +483,8 @@
     "mode_run": "Koşu",
     "mode_transition": "Aşama değişiyor",
     "mode_unknown": "Durum bilinmiyor",
-    "mode": "Kip"
+    "mode": "Kip",
+    "profile_mismatch": "Router profili {actual}, koşu {expected} bekliyor"
   },
   "why": {
     "node_down": "Metrikleri eksik ve üzerindeki servisler çalışamaz.",
@@ -490,7 +499,8 @@
     "QueueGrowingWithWanUp": "WAN açıkken mesajlar bekliyor; iletim geride kalıyor.",
     "NoResultsDuringMeasure": "Ölçüm penceresi sonuç üretmiyor.",
     "CpuStealHigh": "Fiziksel sunucu aşırı yüklü; bu VM'deki zamanlamalar bozuluyor.",
-    "FieldHeartbeatLost": "Saha düğümü sessiz; okumaları eksik."
+    "FieldHeartbeatLost": "Saha düğümü sessiz; okumaları eksik.",
+    "profile_mismatch": "WAN koşulları deney tasarımından farklı; bu koşu karşılaştırılamaz."
   },
   "health": {
     "up": "Çalışıyor",
@@ -561,7 +571,21 @@
     "col_layer": "Katman",
     "col_health": "Sağlık",
     "col_services": "Servisler",
-    "view_3d": "3B"
+    "view_3d": "3B",
+    "profile_title": "WAN profili",
+    "profile_expected": "Orkestratörün beklediği",
+    "profile_actual": "Router'da etkin olan",
+    "profile_match": "Profil uyuşuyor",
+    "profile_mismatch": "Profil uyuşmuyor",
+    "profile_unknown": "Koşu dışında karşılaştırılmaz",
+    "last_check": "Son profil doğrulaması",
+    "no_check": "Henüz profil doğrulaması kaydı yok.",
+    "wan_a_tx": "wan-a gönderilen",
+    "wan_a_rx": "wan-a alınan",
+    "wan_b_tx": "wan-b gönderilen",
+    "wan_b_rx": "wan-b alınan",
+    "chart_title": "Saniyede WAN baytı",
+    "counted_note": "Baytlar router'da netem'den önce sayılır; netem'in düşürdüğü paketler gönderilene dahildir."
   },
   "severity": {
     "critical": "Kritik",
@@ -602,5 +626,16 @@
     "close": "Ayrıntıları kapat",
     "last_message": "Son mesaj",
     "fallback": "Bu tarayıcıda 3B kullanılamıyor, 2B harita gösteriliyor."
+  },
+  "alerts_page": {
+    "history_title": "Son 24 saat",
+    "history_meta": "Prometheus kural uyarıları, en yenisi üstte",
+    "history_empty": "Son 24 saatte hiçbir kural uyarısı tetiklenmedi.",
+    "col_alert": "Uyarı",
+    "col_where": "Nerede",
+    "col_from": "Başlangıç",
+    "col_duration": "Süre",
+    "ongoing": "sürüyor",
+    "folded": "Genel bakışta uyarı olarak değil, servis durumu olarak gösterilir."
   }
 }

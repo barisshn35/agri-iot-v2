@@ -66,7 +66,7 @@ def _service_state(job: str, vm: str, is_up: bool | None, vm_reachable: bool, mo
 
 
 def build(topology: dict[str, Any], targets: list[dict[str, Any]], current: dict[str, Any], *,
-          hub_seen: bool, rule_alerts: list[dict[str, Any]]) -> dict[str, Any]:
+          hub_seen: bool, rule_alerts: list[dict[str, Any]], router_profile: str | None = None) -> dict[str, Any]:
     mode = mode_of(current)
     placement = current.get("placement") if mode == "run" else None
     up = _up_map(targets)
@@ -107,6 +107,10 @@ def build(topology: dict[str, Any], targets: list[dict[str, Any]], current: dict
             services.append({"job": job, "state": state, "expected": expected == "yes"})
         vms.append({"vm": name, "role": node.get("role"), "layer": node.get("layer"), "health": health,
                     "services": services})
+    expected_profile = current.get("profile")
+    if mode == "run" and router_profile and expected_profile and router_profile != expected_profile:
+        alerts.append({"vm": "router", "code": "profile_mismatch", "severity": "critical", "source": "panel",
+                       "expected": expected_profile, "actual": router_profile})
     for rule in rule_alerts:
         if rule.get("state") != "firing" or rule.get("name") in REPLACED_RULES:
             continue

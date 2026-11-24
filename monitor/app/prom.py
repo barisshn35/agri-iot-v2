@@ -21,7 +21,8 @@ QUERIES["offset_ms"] = '1000 * max by (vm, instance) (node_timex_offset_seconds{
 QUERIES["disk"] = ("100 * max by (vm, instance) (1 - node_filesystem_avail_bytes{" + _FS_FILTER
                    + "} / node_filesystem_size_bytes{" + _FS_FILTER + "})")
 QUERIES["steal"] = '100 * avg by (vm, instance) (rate(node_cpu_seconds_total{job="node",mode="steal"}[{w}s]))'
-SERIES_METRICS = ("cpu", "ram", "net_tx", "net_rx", "offset_ms", "disk", "steal")
+QUERIES["freq_ppm"] = "1000000 * max by (vm, instance) (node_timex_frequency_adjustment_ratio{job=\"node\"})"
+SERIES_METRICS = ("cpu", "ram", "net_tx", "net_rx", "offset_ms", "disk", "steal", "freq_ppm")
 NODES_UP = 'up{job=~"node|nodewatch"}'
 CONTAINER_QUERIES = {
     "cpu_cores": 'sum by (vm, name) (rate(container_cpu_usage_seconds_total{job="cadvisor",name!=""}[{w}s]))',
@@ -37,7 +38,10 @@ BROKER_QUERIES = {
 ALERT_LIMIT = 200
 UP_ALL = "up"
 EVER_UP = 'max_over_time(up{vm="{vm}"}[30d])'
-WAN_RATE = 'sum by (iface) (rate({__name__=~"agri_wan_tx_bytes_total|agri_wan_rx_bytes_total"}[{w}s]))'
+ROUTER_PROFILE = "agri_router_profile_info == 1"
+WAN_DIRECTIONS = 'rate({__name__=~"agri_wan_tx_bytes_total|agri_wan_rx_bytes_total"}[{w}s])'
+ALERTS_FIRING = 'ALERTS{alertstate="firing"}'
+WAN_RATE ='sum by (iface) (rate({__name__=~"agri_wan_tx_bytes_total|agri_wan_rx_bytes_total"}[{w}s]))'
 ANOMALY_DETECTED ="sum(increase(decision_anomalies_total[{w}s]))"
 ANOMALY_INJECTED = "sum(increase(vs_anomalies_injected_total[{w}s]))"
 NODEWATCH ='{__name__=~"nodewatch_node_up|nodewatch_last_seen_timestamp_seconds"}'
@@ -143,6 +147,57 @@ class PromClient:
                 continue
             rows.append({"job": str(labels.get("job", ""))[:64], "vm": _vm_name(labels), "up": value >= 1})
         return rows
+
+    def router_profile(self, now: float) -> str | None:
+        for item in self._get("/api/v1/query", {"query": ROUTER_PROFILE, "time": now}):
+            profile = str(item.get("metric", {}).get("profile", ""))[:32]
+            if profile:
+                return profile
+        return None
+
+    def wan_directions(self, now: float) -> dict[str, dict[str, float | None]]:
+        window = str(rate_interval(self.scrape_s, self.scrape_s))
+        out: dict[str, dict[str, float | None]] = {iface: {"tx": None, "rx": None} for iface in ("wan-a", "wan-b")}
+        for item in self._get("/api/v1/query", {"query": WAN_DIRECTIONS.replace("{w}", window), "time": now}):
+            labels = item.get("metric", {})
+            iface = labels.get("iface")
+            direction = "tx" if "tx" in str(labels.get("__name__", "")) else "rx"
+            if iface in out:
+                out[iface][direction] = _finite((item.get("value") or [None, None])[1])
+        return out
+
+    def wan_series(self, window: Window) -> list[dict[str, Any]]:
+        params = {"query": WAN_DIRECTIONS.replace("{w}", str(window.rate_window)), "start": window.start,
+                  "end": window.end, "step": window.step}
+        series = []
+        for item in self._get("/api/v1/query_range", params):
+            labels = item.get("metric", {})
+            direction = "tx" if "tx" in str(labels.get("__name__", "")) else "rx"
+            points = [(float(t), f) for t, v in item.get("values", []) if (f := _finite(v)) is not None]
+            series.append({"name": f"{labels.get('iface', '')} {direction}"[:32],
+                           "points": mark_gaps(points, window.step, floor_s=4 * self.scrape_s)})
+        series.sort(key=lambda s: s["name"])
+        return series
+
+    def alert_history(self, now: float, window_s: int, step_s: int) -> list[dict[str, Any]]:
+        params = {"query": ALERTS_FIRING, "start": now - window_s, "end": now, "step": step_s}
+        items = []
+        for item in self._get("/api/v1/query_range", params):
+            labels = item.get("metric", {})
+            times = sorted(float(t) for t, v in item.get("values", []) if _finite(v))
+            start = None
+            previous = None
+            for t in times:
+                if start is None:
+                    start = t
+                elif t - previous > step_s * 1.5:
+                    items.append(_interval(labels, start, previous))
+                    start = t
+                previous = t
+            if start is not None:
+                items.append(_interval(labels, start, None if now - previous <= step_s * 1.5 else previous))
+        items.sort(key=lambda i: (i["end"] is not None, -(i["end"] or now), -i["start"]))
+        return items[:ALERT_LIMIT]
 
     def link_rates(self, now: float) -> dict[str, Any]:
         window = str(rate_interval(self.scrape_s, self.scrape_s))
@@ -267,6 +322,17 @@ class PromClient:
                            "points": mark_gaps(pts, window.step, floor_s=4 * self.scrape_s)})
         series.sort(key=lambda s: s["name"])
         return series
+
+
+def _interval(labels: dict[str, str], start: float, end: float | None) -> dict[str, Any]:
+    return {
+        "name": str(labels.get("alertname", ""))[:64],
+        "severity": str(labels.get("severity", ""))[:16],
+        "vm": str(labels.get("target") or labels.get("vm") or "")[:64],
+        "subject": _alert_subject(labels),
+        "start": start,
+        "end": end,
+    }
 
 
 def _alert_subject(labels: dict[str, str]) -> str:

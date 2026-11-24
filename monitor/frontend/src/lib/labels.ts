@@ -31,7 +31,7 @@ const WHY: Record<string, string> = {
   vsensors: "why.vsensors", DiskAbove85: "why.DiskAbove85", ClockOffsetHigh: "why.ClockOffsetHigh",
   ClockOffsetHighDuringMeasure: "why.ClockOffsetHighDuringMeasure", BrokerDown: "why.BrokerDown",
   QueueGrowingWithWanUp: "why.QueueGrowingWithWanUp", NoResultsDuringMeasure: "why.NoResultsDuringMeasure",
-  CpuStealHigh: "why.CpuStealHigh", FieldHeartbeatLost: "why.FieldHeartbeatLost",
+  CpuStealHigh: "why.CpuStealHigh", FieldHeartbeatLost: "why.FieldHeartbeatLost", profile_mismatch: "why.profile_mismatch",
 };
 const HEALTH: Record<string, string> = {
   up: "health.up", down: "health.down", unknown: "health.unknown", not_provisioned: "health.not_provisioned",

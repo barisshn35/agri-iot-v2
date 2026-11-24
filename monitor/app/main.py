@@ -34,6 +34,9 @@ from . import status as status_model
 
 TOPOLOGY_FILE = Path(__file__).resolve().parent / "topology.json"
 ANOMALY_WINDOW_S = 600
+HISTORY_WINDOW_S = 86400
+HISTORY_STEP_S = 60
+HISTORY_TTL_S = 60
 EMPTY_RATES: dict[str, Any] = {"field-net": None, "wan-a": None, "wan-b": None, "brokers": {}}
 
 log = logging.getLogger("agri.monitor")
@@ -405,11 +408,70 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
             rates = prom.link_rates(now)
         except PromError:
             rates = EMPTY_RATES
-        view = status_model.build(topology, targets, current, hub_seen=seen, rule_alerts=rules)
+        try:
+            router_profile = prom.router_profile(now)
+        except PromError:
+            router_profile = None
+        view = status_model.build(topology, targets, current, hub_seen=seen, rule_alerts=rules,
+                                  router_profile=router_profile)
         if view["hub"]["seen_now"] and db.hub_seen() is None:
             db.mark_hub_seen(now)
         return {**view, "available": True, "rules_available": rule_error is None, "run": run,
-                "rates": rates, "topology": topology, "ts": now}
+                "rates": rates, "router_profile": router_profile, "topology": topology, "ts": now}
+
+    @app.get("/api/network")
+    def network(range: str = DEFAULT_RANGE, points: int = Query(600, ge=1, le=10000)):
+        now = clock()
+        current = run_state.current(now)
+        expected = current.get("profile") if current.get("active") else None
+        body: dict[str, Any] = {"available": True, "wan_state": current.get("wan_state"), "ts": now}
+        try:
+            actual = prom.router_profile(now)
+            body["wan"] = prom.wan_directions(now)
+            w = window_for(range, points)
+            body["series"] = {**_win(w), "series": prom.wan_series(w)}
+        except PromError as exc:
+            actual = None
+            body.update(available=False, error=str(exc), wan={i: {"tx": None, "rx": None} for i in ("wan-a", "wan-b")},
+                        series=None)
+        body["profile"] = {"expected": expected, "actual": actual,
+                           "match": None if not expected or not actual else expected == actual}
+        body["profile_check"] = latest_profile_check()
+        return body
+
+    def latest_profile_check() -> dict[str, Any] | None:
+        names = campaign_store.matrices()
+        if not names:
+            return None
+        try:
+            runs = campaign_store.runs(names[-1])
+        except CampaignError:
+            return None
+        checked = [r for r in runs if r.get("profile_check") not in (None, "")]
+        if not checked:
+            return None
+        last = checked[-1]
+        return {"run_id": last.get("run_id"), "profile": last.get("profile"), "status": last.get("profile_check")}
+
+    history_cache: dict[str, Any] = {"at": None, "body": None}
+    history_lock = threading.Lock()
+
+    @app.get("/api/alerts/history")
+    def alerts_history():
+        now = clock()
+        with history_lock:
+            at = history_cache["at"]
+            if at is None or not 0 <= now - at < HISTORY_TTL_S:
+                try:
+                    items = prom.alert_history(now, HISTORY_WINDOW_S, HISTORY_STEP_S)
+                    for item in items:
+                        item["folded"] = item["name"] in status_model.REPLACED_RULES
+                    history_cache["body"] = {"available": True, "items": items}
+                except PromError as exc:
+                    history_cache["body"] = {"available": False, "error": str(exc), "items": []}
+                history_cache["at"] = now
+            body = history_cache["body"]
+        return {**body, "window_s": HISTORY_WINDOW_S, "ts": now}
 
     def _fresh(at: float | None, now: float) -> bool:
         return at is not None and 0 <= now - at < settings.scrape_interval_s

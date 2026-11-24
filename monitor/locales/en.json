@@ -9,19 +9,23 @@
     "logout": "Sign out",
     "signed_in_as": "Signed in as {user}",
     "overview": "Overview",
-    "live": "Live run",
+    "live": "Run",
     "campaign": "Campaign",
     "compare": "Comparison",
     "infra": "Infrastructure",
-    "compare_short": "Compare"
+    "compare_short": "Compare",
+    "network": "Network",
+    "alerts": "Alerts"
   },
   "page": {
     "field": "Field",
     "overview": "Overview",
-    "live": "Live run",
+    "live": "Run",
     "campaign": "Campaign",
     "compare": "Comparison",
-    "infra": "Infrastructure"
+    "infra": "Infrastructure",
+    "network": "Network",
+    "alerts": "Alerts"
   },
   "lang": {
     "label": "Language",
@@ -114,7 +118,8 @@
     "volt": "{value} V",
     "hpa": "{value} hPa",
     "lux": "{value} lx",
-    "dbm": "{value} dBm"
+    "dbm": "{value} dBm",
+    "ppm": "{value} ppm"
   },
   "vm": {
     "status_title": "VM status",
@@ -142,7 +147,9 @@
     "disk_long": "Disk usage, fullest file system",
     "steal_long": "CPU steal",
     "health_title": "Clock, disk and steal",
-    "health_meta": "Current values"
+    "health_meta": "Current values",
+    "freq": "Clock frequency",
+    "freq_long": "chrony frequency correction"
   },
   "field": {
     "wan_state": "WAN {state}",
@@ -289,7 +296,8 @@
     "show_password": "Show",
     "hide_password": "Hide",
     "submit": "Sign in",
-    "submitting": "Signing in…"
+    "submitting": "Signing in…",
+    "tagline": "The edge, fog and cloud testbed as one network map: what is in service, what is on standby, what needs you."
   },
   "targets": {
     "title": "Scrape targets",
@@ -475,7 +483,8 @@
     "mode_run": "Run",
     "mode_transition": "Changing phase",
     "mode_unknown": "State unknown",
-    "mode": "Mode"
+    "mode": "Mode",
+    "profile_mismatch": "Router profile {actual}, run expects {expected}"
   },
   "why": {
     "node_down": "Its metrics are missing and services on it cannot run.",
@@ -490,7 +499,8 @@
     "QueueGrowingWithWanUp": "Messages wait although the WAN is up; delivery is falling behind.",
     "NoResultsDuringMeasure": "The measurement window produces no results.",
     "CpuStealHigh": "The host is overloaded; timings on this VM are distorted.",
-    "FieldHeartbeatLost": "The field node is silent; its readings are missing."
+    "FieldHeartbeatLost": "The field node is silent; its readings are missing.",
+    "profile_mismatch": "The WAN conditions differ from the experiment design; this run is not comparable."
   },
   "health": {
     "up": "Up",
@@ -561,7 +571,21 @@
     "col_layer": "Layer",
     "col_health": "Health",
     "col_services": "Services",
-    "view_3d": "3D"
+    "view_3d": "3D",
+    "profile_title": "WAN profile",
+    "profile_expected": "Expected by the orchestrator",
+    "profile_actual": "Active on the router",
+    "profile_match": "Profile matches",
+    "profile_mismatch": "Profile mismatch",
+    "profile_unknown": "Not compared outside a run",
+    "last_check": "Last profile check",
+    "no_check": "No profile check recorded yet.",
+    "wan_a_tx": "wan-a sent",
+    "wan_a_rx": "wan-a received",
+    "wan_b_tx": "wan-b sent",
+    "wan_b_rx": "wan-b received",
+    "chart_title": "WAN bytes per second",
+    "counted_note": "Bytes are counted on the router before netem, so packets netem drops are included in sent."
   },
   "severity": {
     "critical": "Critical",
@@ -602,5 +626,16 @@
     "close": "Close details",
     "last_message": "Last message",
     "fallback": "3D is not available in this browser, so the 2D map is shown."
+  },
+  "alerts_page": {
+    "history_title": "Last 24 hours",
+    "history_meta": "Prometheus rule alerts, newest first",
+    "history_empty": "No rule alert fired in the last 24 hours.",
+    "col_alert": "Alert",
+    "col_where": "Where",
+    "col_from": "From",
+    "col_duration": "Duration",
+    "ongoing": "ongoing",
+    "folded": "Shown as service state on Overview, not as an alert."
   }
 }

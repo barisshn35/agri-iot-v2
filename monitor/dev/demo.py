@@ -62,12 +62,42 @@ def prom_answer(topology: dict[str, Any], scenario: dict[str, Any], path: str, p
     if path == "/api/v1/query" and query.startswith("max_over_time(up"):
         result = [{"metric": {"vm": "hub"}, "value": [now, "1"]}] if scenario["hub"]["history"] else []
         return {"status": "success", "data": {"resultType": "vector", "result": result}}
+    running = scenario.get("placement_running") is not None
+    down = (scenario.get("current") or {}).get("wan_state") == "down"
+    if path == "/api/v1/query" and "agri_router_profile_info" in query:
+        profile = scenario.get("router_profile") or (scenario.get("current") or {}).get("profile") or "clear"
+        return {"status": "success", "data": {"resultType": "vector", "result": [{"metric": {"profile": profile}, "value": [now, "1"]}]}}
     if path == "/api/v1/query" and "agri_wan_" in query:
-        running = scenario.get("placement_running") is not None
-        down = (scenario.get("current") or {}).get("wan_state") == "down"
-        value = "0" if down or not running else "52000"
-        result = [{"metric": {"iface": iface}, "value": [now, value]} for iface in ("wan-a", "wan-b")]
+        if "sum by (iface)" in query:
+            value = "0" if down or not running else "52000"
+            result = [{"metric": {"iface": iface}, "value": [now, value]} for iface in ("wan-a", "wan-b")]
+        else:
+            result = [{"metric": {"__name__": f"agri_wan_{d}_bytes_total", "iface": iface},
+                       "value": [now, "0" if down or not running else str(rate)]}
+                      for iface, d, rate in wan_rows()]
         return {"status": "success", "data": {"resultType": "vector", "result": result}}
+    if path == "/api/v1/query_range" and "agri_wan_" in query:
+        start, end, step = (float(params[k]) for k in ("start", "end", "step"))
+        result = []
+        for iface, d, rate in wan_rows():
+            values = []
+            t = start
+            while t <= end:
+                wave = 1 + 0.25 * math.sin(t / 300 + len(iface) + len(d))
+                values.append([t, str(0 if (down and t > end - 120) or not running and t > end - 600 else round(rate * wave))])
+                t += step
+            result.append({"metric": {"__name__": f"agri_wan_{d}_bytes_total", "iface": iface}, "values": values})
+        return {"status": "success", "data": {"resultType": "matrix", "result": result}}
+    if path == "/api/v1/query_range" and query.startswith("ALERTS"):
+        start, end, step = (float(params[k]) for k in ("start", "end", "step"))
+        result = []
+        for item in scenario.get("history", []):
+            first = end - item["ago_s"]
+            last = first + item["duration_s"] if item.get("duration_s") else end
+            values = [[t, "1"] for t in range(int(first), int(min(last, end)) + 1, int(step))]
+            result.append({"metric": {"alertname": item["name"], "severity": item["severity"], "vm": item["vm"],
+                                      "alertstate": "firing"}, "values": values})
+        return {"status": "success", "data": {"resultType": "matrix", "result": result}}
     anomalies = scenario.get("anomalies") or {}
     for name, key in (("decision_anomalies_total", "detected"), ("vs_anomalies_injected_total", "injected")):
         if path == "/api/v1/query" and name in query:
@@ -81,6 +111,10 @@ def prom_answer(topology: dict[str, Any], scenario: dict[str, Any], path: str, p
                            "value": [now, str(now - node["age_s"])]})
         return {"status": "success", "data": {"resultType": "vector", "result": result}}
     return None
+
+
+def wan_rows() -> list[tuple[str, str, int]]:
+    return [("wan-a", "tx", 52000), ("wan-a", "rx", 9000), ("wan-b", "tx", 48000), ("wan-b", "rx", 8500)]
 
 
 def live_of(scenario: dict[str, Any], now: float) -> dict[str, Any] | None:

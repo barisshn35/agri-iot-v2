@@ -55,7 +55,8 @@ def test_scenario_matches_its_expectation(path, tmp_path):
     read = RunState(state, 30).current(1000.0)
     rules = [{"name": a["labels"]["alertname"], "severity": a["labels"].get("severity", ""), "state": a["state"],
               "vm": a["labels"].get("vm", ""), "target": a["labels"].get("target", "")} for a in scenario["alerts"]]
-    view = status.build(TOPOLOGY, targets, read, hub_seen=scenario["hub"]["history"], rule_alerts=rules)
+    view = status.build(TOPOLOGY, targets, read, hub_seen=scenario["hub"]["history"], rule_alerts=rules,
+                        router_profile=scenario.get("router_profile"))
     expect = scenario["expect"]
     assert view["mode"] == expect["mode"]
     assert view["hub"]["state"] == expect["hub"]

@@ -10,11 +10,13 @@ export interface ServiceRow { job: string; state: ServiceState; expected: boolea
 export interface VmRow { vm: string; role: string; layer: string; health: Health; services: ServiceRow[] }
 export interface StatusAlert {
   vm: string;
-  code: "node_down" | "service_down" | "rule";
+  code: "node_down" | "service_down" | "profile_mismatch" | "rule";
   severity: string;
   source: "panel" | "rule";
   job?: string;
   name?: string;
+  expected?: string;
+  actual?: string;
 }
 export interface AlertGroup { vm: string; severity: string; alerts: StatusAlert[] }
 export interface TopologyNode { name: string; role: string; kind: string; layer: string }
@@ -86,6 +88,9 @@ function Notice({ alert, mode }: { alert: StatusAlert; mode: Mode }) {
   } else if (alert.code === "service_down") {
     title = t("status.service_down", { job: jobLabel(t, alert.job) });
     why = whyLabel(t, alert.job);
+  } else if (alert.code === "profile_mismatch") {
+    title = t("status.profile_mismatch", { expected: alert.expected ?? "", actual: alert.actual ?? "" });
+    why = whyLabel(t, "profile_mismatch");
   } else {
     title = alertLabel(t, alert.name);
     why = whyLabel(t, alert.name);
@@ -111,7 +116,7 @@ export function ServiceNotices({ data }: { data: StatusResp | null }) {
       <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
         <h2 id="notices-title" className="font-bold text-ink">{t("alerts.title")}</h2>
         {count > 0 && (
-          <span className="rounded-full bg-critical px-2.5 py-0.5 text-sm font-bold text-white">{t("alerts.active", { count })}</span>
+          <span className="rounded-full bg-critical px-2.5 py-0.5 text-sm font-bold text-on-critical">{t("alerts.active", { count })}</span>
         )}
       </header>
       {!data ? null : !data.available ? (

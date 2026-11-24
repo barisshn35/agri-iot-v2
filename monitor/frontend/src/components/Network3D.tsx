@@ -51,7 +51,7 @@ function SidePanel({ data, name, onClose }: { data: StatusResp; name: string; on
           <h3 className="text-lg font-extrabold text-ink"><Mono>{name}</Mono></h3>
           <p className="text-sm text-muted">{node ? t(LAYER_KEY[node.layer] ?? "layer.mgmt") : ""}</p>
         </div>
-        <button type="button" onClick={onClose} aria-label={t("topology3d.close")}
+        <button type="button" autoFocus onClick={onClose} aria-label={t("topology3d.close")}
           className="flex h-9 w-9 items-center justify-center rounded-md text-ink-2 hover:bg-surface-2 hover:text-ink">
           <Icon name="x" size={16} />
         </button>

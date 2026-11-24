@@ -12,14 +12,14 @@ import { IngestView } from "./IngestView";
 import { RunStateNote, type RunCurrent } from "../components/RunParts";
 import { EmptyState, ErrorState, Meter, Mono, Panel, Segmented, Skeleton, StatusBadge } from "../components/ui";
 
-interface VmRow { vm: string; up: boolean; cpu: number | null; ram: number | null; net_tx: number | null; net_rx: number | null; offset_ms: number | null; disk: number | null; steal: number | null }
+interface VmRow { vm: string; up: boolean; cpu: number | null; ram: number | null; net_tx: number | null; net_rx: number | null; offset_ms: number | null; disk: number | null; steal: number | null; freq_ppm: number | null }
 interface JobRow { job: string; up: number; total: number }
 interface SeriesResp { step: number; rate_window: number; start: number; end: number; series: { name: string; points: Point[] }[] }
-type Metric = "cpu" | "ram" | "net_tx" | "net_rx" | "offset_ms" | "disk" | "steal";
-const METRICS: Metric[] = ["cpu", "ram", "net_tx", "net_rx", "offset_ms", "disk", "steal"];
-const METRIC_KEY: Record<Metric, string> = { cpu: "vm.cpu", ram: "vm.ram", net_tx: "vm.net_tx", net_rx: "vm.net_rx", offset_ms: "vm.offset", disk: "vm.disk", steal: "vm.steal" };
+type Metric = "cpu" | "ram" | "net_tx" | "net_rx" | "offset_ms" | "freq_ppm" | "disk" | "steal";
+const METRICS: Metric[] = ["cpu", "ram", "net_tx", "net_rx", "offset_ms", "freq_ppm", "disk", "steal"];
+const METRIC_KEY: Record<Metric, string> = { cpu: "vm.cpu", ram: "vm.ram", net_tx: "vm.net_tx", net_rx: "vm.net_rx", offset_ms: "vm.offset", freq_ppm: "vm.freq", disk: "vm.disk", steal: "vm.steal" };
 const METRIC_LONG: Record<Metric, string> = {
-  cpu: "vm.cpu_long", ram: "vm.ram_long", net_tx: "vm.net_tx_long", net_rx: "vm.net_rx_long", offset_ms: "vm.offset_long", disk: "vm.disk_long", steal: "vm.steal_long",
+  cpu: "vm.cpu_long", ram: "vm.ram_long", net_tx: "vm.net_tx_long", net_rx: "vm.net_rx_long", offset_ms: "vm.offset_long", freq_ppm: "vm.freq_long", disk: "vm.disk_long", steal: "vm.steal_long",
 };
 
 export function VmsView() {
@@ -48,7 +48,7 @@ export function VmsView() {
 
   const isPct = metric === "cpu" || metric === "ram" || metric === "disk" || metric === "steal";
   const yFormat = useCallback(
-    (v: number) => (isPct ? fmtPct(locale, v, 0) : metric === "offset_ms" ? t("units.ms", { value: fmtNum(locale, v, 2) }) : fmtRate(locale, t, v)),
+    (v: number) => (isPct ? fmtPct(locale, v, 0) : metric === "offset_ms" ? t("units.ms", { value: fmtNum(locale, v, 2) }) : metric === "freq_ppm" ? t("units.ppm", { value: fmtNum(locale, v, 2) }) : fmtRate(locale, t, v)),
     [isPct, metric, locale, t],
   );
   const chartSeries: ChartSeries[] = useMemo(
@@ -155,7 +155,7 @@ export function VmsView() {
             {series.data && (
               <>
                 {" · "}
-                <StepNote step={series.data.step} rateWindow={metric === "ram" || metric === "disk" || metric === "offset_ms" ? undefined : series.data.rate_window} />
+                <StepNote step={series.data.step} rateWindow={metric === "ram" || metric === "disk" || metric === "offset_ms" || metric === "freq_ppm" ? undefined : series.data.rate_window} />
               </>
             )}
           </>
@@ -183,7 +183,7 @@ export function VmsView() {
                 xMax={series.data.end}
                 height={280}
                 yFormat={yFormat}
-                yMin={metric === "offset_ms" ? undefined : 0}
+                yMin={metric === "offset_ms" || metric === "freq_ppm" ? undefined : 0}
                 yMax={isPct ? 100 : undefined}
                 ariaLabel={t("chart.aria", { title: t(METRIC_LONG[metric]), count: fmtNum(locale, chartSeries.length, 0), range: rangeLabel(t, range) })}
               />
@@ -237,6 +237,7 @@ export function VmsView() {
                 <tr className="border-b border-line text-left text-ink-2">
                   <th scope="col" className="py-2 pr-3 font-medium">{t("vm.name")}</th>
                   <th scope="col" className="py-2 pr-3 text-right font-medium">{t("vm.offset")}</th>
+                  <th scope="col" className="py-2 pr-3 text-right font-medium">{t("vm.freq")}</th>
                   <th scope="col" className="py-2 pr-3 text-right font-medium">{t("vm.disk")}</th>
                   <th scope="col" className="py-2 text-right font-medium">{t("vm.steal")}</th>
                 </tr>
@@ -246,6 +247,7 @@ export function VmsView() {
                   <tr key={v.vm} className="border-b border-line last:border-0">
                     <th scope="row" className="py-2 pr-3 text-left font-medium"><Mono>{v.vm}</Mono></th>
                     <td className="num py-2 pr-3 text-right">{v.offset_ms === null ? "–" : t("units.ms", { value: fmtNum(locale, v.offset_ms, 2) })}</td>
+                    <td className="num py-2 pr-3 text-right">{v.freq_ppm === null ? "–" : t("units.ppm", { value: fmtNum(locale, v.freq_ppm, 2) })}</td>
                     <td className="num py-2 pr-3 text-right">{fmtPct(locale, v.disk, 0)}</td>
                     <td className="num py-2 text-right">{fmtPct(locale, v.steal, 1)}</td>
                   </tr>
