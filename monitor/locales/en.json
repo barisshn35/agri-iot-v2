@@ -333,7 +333,8 @@
     "none": "No unexpected alerts",
     "unavailable": "Status is unavailable: Prometheus cannot be reached.",
     "standby": "{count} services on standby, as expected",
-    "rules_unavailable": "Prometheus rule alerts could not be read."
+    "rules_unavailable": "Prometheus rule alerts could not be read.",
+    "hub_not_provisioned": "Hub not provisioned; its services are not counted."
   },
   "alert": {
     "TargetDown": "Target unreachable",
@@ -616,7 +617,8 @@
     "flow_no": "no flow",
     "decision": "Decision time",
     "hub_role": "field broker, gateway and nodewatch",
-    "wan": "WAN"
+    "wan": "WAN",
+    "hub_not_provisioned": "Hub not provisioned"
   },
   "topology3d": {
     "camera": "Camera",

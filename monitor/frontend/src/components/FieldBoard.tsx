@@ -1,5 +1,6 @@
 import { useI18n } from "../i18n";
 import { DASH, ageTone, faultList, lastMessage, rssiTone, show, type Tone } from "../lib/fieldfmt";
+import { hubView, type HubLive } from "../lib/hubview";
 import { fmtDateTime, fmtDuration, fmtFixed, fmtInt, fmtNum } from "../lib/format";
 import { actionLabel, archLabel, wanLabel } from "../lib/labels";
 import { Mono, StatusBadge } from "./ui";
@@ -23,7 +24,7 @@ export interface FieldNodes {
   live: {
     available: boolean;
     nodewatch: Record<string, { up: boolean | null; last_seen: number | null }>;
-    hub: { tunnel: boolean | null; broker: boolean | null; nodewatch: boolean | null };
+    hub: HubLive;
   };
   stale_after: number;
   ts: number;
@@ -47,11 +48,6 @@ function Tile({ label, sensor, value, tone = "neutral", small = false }: { label
   );
 }
 
-function State({ ok, labelOk, labelBad }: { ok: boolean | null; labelOk: string; labelBad: string }) {
-  const { t } = useI18n();
-  if (ok === null) return <StatusBadge status="neutral" label={t("fieldboard.unknown")} />;
-  return <StatusBadge status={ok ? "good" : "critical"} label={ok ? labelOk : labelBad} />;
-}
 
 function DeviceHeader({ name, role, device, live, now, staleAfter }: {
   name: string; role: string; device: FieldDevice; live: FieldNodes["live"]; now: number; staleAfter: number;
@@ -105,16 +101,21 @@ function LinkRow({ device }: { device: FieldDevice }) {
 
 function FieldStrip({ data }: { data: FieldNodes }) {
   const { t } = useI18n();
-  const tunnel = data.live.hub.tunnel;
+  const view = hubView(data.live.hub);
   const node = (name: string) => data.live.nodewatch[name]?.up;
   const deviceFill = (up: boolean | null | undefined) => (up === false ? "var(--critical)" : "var(--ink)");
-  const hubRing = tunnel === false ? "var(--warning)" : "var(--station-ring)";
+  const hubRing = view.ring === "warning" ? "var(--warning)" : view.ring === "muted" ? "var(--muted)" : "var(--station-ring)";
+  const tunnelColor = view.tunnel === "idle" ? "var(--l-mgmt)" : "var(--l-wg)";
+  const label = view.tunnel === "up" ? t("fieldboard.tunnel_up") : view.tunnel === "down" ? t("fieldboard.tunnel_down")
+    : data.live.hub.state === "not_provisioned" ? t("fieldboard.hub_not_provisioned") : t("fieldboard.tunnel_unknown");
+  const labelColor = view.tunnel === "down" ? "var(--critical)" : view.tunnel === "up" ? "var(--l-wg)" : "var(--muted)";
   return (
     <svg viewBox="0 0 900 130" className="transit-map mx-auto block h-auto w-full max-w-[760px]" role="img" aria-label={t("fieldboard.strip_caption")}>
       <path d="M200 32 L240 32 L410 65" fill="none" stroke="var(--l-field)" strokeWidth={3} strokeDasharray="1 7" strokeLinecap="round" />
       <path d="M200 98 L240 98 L410 65" fill="none" stroke="var(--l-field)" strokeWidth={3} strokeDasharray="1 7" strokeLinecap="round" />
-      <path d="M430 65 L800 65" stroke="var(--l-wg)" strokeWidth={6} strokeDasharray="12 8" strokeOpacity={tunnel === false ? 0.35 : 1} />
-      {tunnel === false && (
+      <path d="M430 65 L800 65" stroke={tunnelColor} strokeWidth={view.tunnel === "idle" ? 4 : 6}
+        strokeDasharray={view.tunnel === "idle" ? "6 8" : "12 8"} strokeOpacity={view.tunnel === "down" ? 0.35 : 1} />
+      {view.cross && (
         <g transform="translate(615 65)">
           <rect x={-14} y={-14} width={28} height={28} rx={6} fill="var(--station)" />
           <path d="M-8 -8 L8 8 M8 -8 L-8 8" stroke="var(--critical)" strokeWidth={4} strokeLinecap="round" />
@@ -122,16 +123,14 @@ function FieldStrip({ data }: { data: FieldNodes }) {
       )}
       <rect x={184} y={24} width={16} height={16} rx={3} fill={deviceFill(node("n1"))} />
       <rect x={184} y={90} width={16} height={16} rx={3} fill={deviceFill(node("n2"))} />
-      <circle cx={420} cy={65} r={13} fill="var(--station)" stroke={hubRing} strokeWidth={4.5} />
+      <circle cx={420} cy={65} r={13} fill="var(--station)" stroke={hubRing} strokeWidth={4.5} strokeDasharray={view.ring === "muted" ? "4 4" : undefined} />
       <circle cx={810} cy={65} r={13} fill="var(--station)" stroke="var(--station-ring)" strokeWidth={4.5} />
       <text x={172} y={38} textAnchor="end" fontSize={17} fontWeight={800} fill="var(--ink)">{"n1"}</text>
       <text x={172} y={104} textAnchor="end" fontSize={17} fontWeight={800} fill="var(--ink)">{"n2"}</text>
       <text x={420} y={36} textAnchor="middle" fontSize={17} fontWeight={800} fill="var(--ink)">{"hub"}</text>
       <text x={810} y={36} textAnchor="middle" fontSize={17} fontWeight={800} fill="var(--ink)">{"access"}</text>
       <text x={300} y={124} textAnchor="middle" fontSize={12.5} fill="var(--muted)">{t("fieldboard.wifi")}</text>
-      <text x={615} y={104} textAnchor="middle" fontSize={12.5} fontWeight={700} fill={tunnel === false ? "var(--critical)" : "var(--l-wg)"}>
-        {tunnel === null ? t("fieldboard.tunnel_unknown") : tunnel ? t("fieldboard.tunnel_up") : t("fieldboard.tunnel_down")}
-      </text>
+      <text x={615} y={104} textAnchor="middle" fontSize={12.5} fontWeight={700} fill={labelColor}>{label}</text>
     </svg>
   );
 }
@@ -152,9 +151,7 @@ export function FieldBoard({ data }: { data: FieldNodes }) {
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
           <h2 id="field-strip" className="font-bold text-ink">{t("fieldboard.strip_title")}</h2>
           <div className="flex flex-wrap gap-2">
-            <State ok={data.live.hub.tunnel} labelOk={t("fieldboard.tunnel_up")} labelBad={t("fieldboard.tunnel_down")} />
-            <State ok={data.live.hub.broker} labelOk={t("fieldboard.broker_up")} labelBad={t("fieldboard.broker_down")} />
-            <State ok={data.live.hub.nodewatch} labelOk={t("fieldboard.nodewatch_up")} labelBad={t("fieldboard.nodewatch_down")} />
+            {hubView(data.live.hub).badges.map((b) => <StatusBadge key={b.key + b.tone} status={b.tone} label={t(b.key)} />)}
           </div>
         </header>
         <div className="px-4 py-2"><FieldStrip data={data} /></div>

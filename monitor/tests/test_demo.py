@@ -1,11 +1,17 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 
+import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from app import status
+from app.auth import hash_password
+from app.main import create_app
 from dev import demo
 
+from .conftest import PASSWORD
 from .test_status import TOPOLOGY
 
 SCENARIOS = sorted(demo.SCENARIO_DIR.glob("*.json"))
@@ -85,3 +91,42 @@ def test_running_scenario_is_never_stale():
     assert current["phase_ends_at"] > 5000.0
     assert json.loads(json.dumps(current))["placement"] == "fog"
     assert Path(demo.SCENARIO_DIR).is_dir()
+
+
+def demo_client(tmp_path, settings, clock, name):
+    scenario = demo.load_scenario(name)
+
+    def handler(request):
+        params = dict(request.url.params)
+        answer = demo.prom_answer(TOPOLOGY, scenario, request.url.path, params, clock.t)
+        if answer is None:
+            answer = {"status": "success", "data": {"resultType": "vector", "result": []}}
+        return httpx.Response(200, json=answer)
+
+    state = tmp_path / "state"
+    demo.write_current(state, demo.current_of(scenario, now=clock.t))
+    app = create_app(replace(settings, state_dir=state), prom_transport=httpx.MockTransport(handler), clock=clock)
+    app.state.db.set_user("alice", hash_password(PASSWORD))
+    client = TestClient(app, base_url="https://testserver")
+    client.__enter__()
+    assert client.post("/login", json={"username": "alice", "password": PASSWORD}).status_code == 200
+    return client
+
+
+def test_idle_field_line_has_nothing_down_and_standby_leaves_the_hub_out(tmp_path, settings, clock):
+    client = demo_client(tmp_path, settings, clock, "idle")
+    hub = client.get("/api/field/nodes").json()["live"]["hub"]
+    assert hub == {"state": "not_provisioned", "tunnel": None, "broker": None, "nodewatch": None}
+    body = client.get("/api/status").json()
+    hub_row = next(vm for vm in body["vms"] if vm["vm"] == "hub")
+    others = sum(1 for vm in body["vms"] if vm["vm"] != "hub" for s in vm["services"] if s["state"] == "standby")
+    assert body["counts"]["standby"] == others
+    assert hub_row["services"] and all(s["state"] == "standby" for s in hub_row["services"])
+    client.__exit__(None, None, None)
+
+
+def test_hub_unreachable_field_line_shows_everything_down(tmp_path, settings, clock):
+    client = demo_client(tmp_path, settings, clock, "hub-unreachable")
+    hub = client.get("/api/field/nodes").json()["live"]["hub"]
+    assert hub == {"state": "unreachable", "tunnel": False, "broker": False, "nodewatch": False}
+    client.__exit__(None, None, None)

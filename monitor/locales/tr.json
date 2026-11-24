@@ -333,7 +333,8 @@
     "none": "Beklenmeyen uyarı yok",
     "unavailable": "Durum alınamıyor: Prometheus'a ulaşılamıyor.",
     "standby": "{count} servis beklendiği gibi beklemede",
-    "rules_unavailable": "Prometheus kural uyarıları okunamadı."
+    "rules_unavailable": "Prometheus kural uyarıları okunamadı.",
+    "hub_not_provisioned": "Hub kurulmadı; servisleri sayılmıyor."
   },
   "alert": {
     "TargetDown": "Hedef erişilemez",
@@ -616,7 +617,8 @@
     "flow_no": "akış yok",
     "decision": "Karar süresi",
     "hub_role": "saha broker'ı, ağ geçidi ve nodewatch",
-    "wan": "WAN durumu"
+    "wan": "WAN durumu",
+    "hub_not_provisioned": "Hub kurulmadı"
   },
   "topology3d": {
     "camera": "Kamera",

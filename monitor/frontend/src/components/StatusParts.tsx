@@ -125,6 +125,7 @@ export function ServiceNotices({ data }: { data: StatusResp | null }) {
         <div className="flex flex-col gap-2 px-4 py-4">
           <StatusBadge status="good" label={t("alerts.none")} />
           {data.counts.standby > 0 && <p className="text-sm text-ink-2">{t("alerts.standby", { count: data.counts.standby })}</p>}
+          {data.hub.state === "not_provisioned" && <p className="text-sm text-ink-2">{t("alerts.hub_not_provisioned")}</p>}
           {!data.rules_available && <p className="text-sm text-ink-2">{t("alerts.rules_unavailable")}</p>}
         </div>
       ) : (
@@ -144,8 +145,11 @@ export function ServiceNotices({ data }: { data: StatusResp | null }) {
               </li>
             ))}
           </ol>
-          {data.counts.standby > 0 && (
-            <p className="mt-auto border-t border-line px-4 py-3 text-sm text-ink-2">{t("alerts.standby", { count: data.counts.standby })}</p>
+          {(data.counts.standby > 0 || data.hub.state === "not_provisioned") && (
+            <div className="mt-auto flex flex-col gap-1 border-t border-line px-4 py-3 text-sm text-ink-2">
+              {data.counts.standby > 0 && <p>{t("alerts.standby", { count: data.counts.standby })}</p>}
+              {data.hub.state === "not_provisioned" && <p>{t("alerts.hub_not_provisioned")}</p>}
+            </div>
           )}
         </>
       )}

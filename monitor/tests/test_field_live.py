@@ -16,6 +16,7 @@ class FieldProm:
         self.calls: list[str] = []
         self.fail = False
         self.hub_up = True
+        self.hub_down_jobs: set[str] = set()
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if self.fail:
@@ -32,7 +33,8 @@ class FieldProm:
                 {"metric": {"__name__": "nodewatch_last_seen_timestamp_seconds", "target": "n2"}, "value": [NOW, str(NOW - 95)]},
             ]
         elif query == "up":
-            result = [{"metric": {"job": job, "vm": "hub"}, "value": [NOW, "1" if self.hub_up else "0"]}
+            result = [{"metric": {"job": job, "vm": "hub"},
+                       "value": [NOW, "1" if self.hub_up and job not in self.hub_down_jobs else "0"]}
                       for job in ("node", "mosquitto-exporter", "nodewatch")]
         else:
             result = []
@@ -107,7 +109,7 @@ def test_live_part_comes_from_nodewatch_and_hub_targets(field_client, prom):
     assert live["available"] is True
     assert live["nodewatch"]["n1"] == {"up": True, "last_seen": NOW - 4}
     assert live["nodewatch"]["n2"] == {"up": False, "last_seen": NOW - 95}
-    assert live["hub"] == {"tunnel": True, "broker": True, "nodewatch": True}
+    assert live["hub"] == {"state": "up", "tunnel": True, "broker": True, "nodewatch": True}
 
 
 def test_live_part_is_cached_and_survives_prometheus_failure(field_client, prom, clock):
@@ -123,10 +125,26 @@ def test_live_part_is_cached_and_survives_prometheus_failure(field_client, prom,
     assert body["devices"]["n1"]["heartbeat"] is None
 
 
-def test_hub_down_shows_tunnel_and_broker_down(field_client, prom):
+def test_unreachable_hub_shows_tunnel_broker_and_nodewatch_down(field_client, prom):
+    client, app = field_client
+    app.state.db.mark_hub_seen(NOW - 3600)
+    prom.hub_up = False
+    assert client.get("/api/field/nodes").json()["live"]["hub"] == {
+        "state": "unreachable", "tunnel": False, "broker": False, "nodewatch": False}
+
+
+def test_hub_never_seen_is_not_provisioned_and_nothing_is_down(field_client, prom):
     client, _ = field_client
     prom.hub_up = False
-    assert client.get("/api/field/nodes").json()["live"]["hub"] == {"tunnel": False, "broker": False, "nodewatch": False}
+    assert client.get("/api/field/nodes").json()["live"]["hub"] == {
+        "state": "not_provisioned", "tunnel": None, "broker": None, "nodewatch": None}
+
+
+def test_hub_up_reports_each_target(field_client, prom):
+    client, _ = field_client
+    prom.hub_down_jobs = {"nodewatch"}
+    assert client.get("/api/field/nodes").json()["live"]["hub"] == {
+        "state": "up", "tunnel": True, "broker": True, "nodewatch": False}
 
 
 def test_field_nodes_works_without_the_app(app):
