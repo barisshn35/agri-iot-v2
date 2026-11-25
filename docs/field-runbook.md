@@ -68,8 +68,8 @@ Once, before the first campaign. Each step ends with a check; stop at the first 
 | 6 | `forward-hub.sh --mgmt-if ens160` | Access VM | Eight `route allow` rules to 10.30.0.2 |
 | 7 | Monitoring static route | Monitoring | `ip route get 10.30.0.2` shows `via 10.20.0.5` |
 | 8 | `sudo field/prepare-hub.sh --wifi-if <wifi> --uplink-if <ethernet> --psk-file <file> --ssh-pubkey-file <key>`, first with `--dry-run` | Hub | Ends with all ten steps, no error |
-| 9 | Flash both nodes once, read the MAC lines on the serial port, run `prepare-hub.sh` again with `--n1-mac` and `--n2-mac` | Admin, hub | `/etc/dnsmasq.d/agri-field.conf` has both `dhcp-host` lines |
-| 10 | Calibration: copy `firmware/include/calibration.h.example` to `calibration.h`, read the `raw soil10=… soil30=…` lines with the probes in dry soil and in water, enter the values, flash N1 again | Admin | Soil percentages near 0 in dry soil and near 100 in water |
+| 9 | Flash both nodes once with the run-time images, `pio run -e field` on N1 and `pio run -e climate` on N2, the CA filled in `secrets.h`. Read the MAC lines on the serial port, run `prepare-hub.sh` again with `--n1-mac` and `--n2-mac` | Admin, hub | `/etc/dnsmasq.d/agri-field.conf` has both `dhcp-host` lines |
+| 10 | Calibration: copy `firmware/include/calibration.h.example` to `calibration.h`, read the `raw soil10=… soil30=…` lines with the probes in dry soil and in water, enter the values, flash `field` on N1 again | Admin | Soil percentages near 0 in dry soil and near 100 in water |
 | 11 | `infra/compose/hub/.env` from the example, `UPSTREAM_MQTT_HOST` the public NSX address | Hub | `field/switch-mode.sh fog --dry-run` shows no missing variable |
 | 12 | Orchestrator on Monitoring: `env-field.yml`, SSH key on hub and Cloud, `~/.agri-exp/hub-monitor.pass`, `sudo -n` on the hub for `fault.sh`, `wan-counter.sh`, `pkill` | Monitoring | `python run.py matrices/field-f1.yml --dry-run` prints 18 runs |
 
@@ -83,7 +83,8 @@ Things the tests do not prove. Do them once on the real hardware, in this order,
 | Field listener refuses `monitor` | `mosquitto_sub -h 192.168.50.1 -u monitor -P <pass> -t '#' -C 1 -W 5` | Connection refused, not authorised |
 | Monitor listener refuses others | From Monitoring: `mosquitto_sub -h 10.30.0.2 -p 1883 -u orchestrator -P <pass> -t '#' -W 5` | Connection refused |
 | TLS handshake with the node name | From a laptop on `agri-field`: `openssl s_client -connect 192.168.50.1:8883 -servername hub.agri-field -CAfile ca.crt -verify_hostname hub.agri-field </dev/null` | `Verify return code: 0 (ok)` |
-| Node TLS | Flash N1 with `field-tls-on`, watch the serial port | MQTT connected on 8883, heartbeats on the panel |
+| Node TLS | `field/node-config.sh n1 --arch fog --tls on`, watch the serial port; then `--tls off` | The node restarts, connects on 8883, then on 1883; the heartbeat carries the new `cfg` and `tls` |
+| Stored configuration | Power N1 off and on with the hub stack stopped | The boot line shows the last `cfg`, not `build` |
 | hostapd | `systemctl status hostapd`, `iw dev <wifi> info` | Active, `type AP`, the chosen channel, `width: 20 MHz` |
 | Leases | `cat /var/lib/misc/dnsmasq.leases` after both nodes join | N1 .10, N2 .11 |
 | No route out of the field network | From a laptop on `agri-field`: `ping -c 3 1.1.1.1` and `ping -c 3 <Ethernet gateway>` | Both fail |
@@ -98,10 +99,19 @@ F1 and F2 run on the lab desk only. Use `--dry-run` first; it prints the plan, t
 ```
 python run.py matrices/field-f1.yml --dry-run --detail all
 python run.py matrices/field-f1.yml --yes
-python run.py matrices/field-f2.yml --yes
+python run.py matrices/field-f2.yml --yes --operator-last --limit 27
+python run.py matrices/field-f2.yml --yes --operator-last
 ```
 
-`--yes` skips only the question before the start. The orchestrator still asks when the node firmware must change and twice in every N2 power run.
+The orchestrator sets mode, TLS and the stimulus on the nodes before every run, so there is no reflash prompt. `--yes` skips the question before the start. The only prompts left are the two in every N2 power run, 18 in F2. `--operator-last` puts these 9 runs after the others:
+
+| Day | Command | Runs | Estimated | Operator |
+|---|---|---|---|---|
+| 1 | F1 | 18 | 7 h 18 min | No |
+| 2 | F2 with `--limit 27` | 27, wan and hub | 9 h 27 min | No |
+| 3 | F2 again | the 9 N2 power runs | 2 h 45 min | At the desk |
+
+A run whose nodes do not report the published configuration ends `invalid` before its window; run the command again with `--retry-failed`. `--config-channel flash` is the old path with a reflash prompt whenever mode or TLS changes.
 
 ## N2 power cut in F2
 

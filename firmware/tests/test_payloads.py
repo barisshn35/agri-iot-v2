@@ -10,10 +10,13 @@ KINDS = {
     "sensor_field": "sensor",
     "sensor_field_fault": "sensor",
     "sensor_climate": "sensor",
+    "sensor_climate_rain": "sensor",
+    "sensor_field_stimulus": "sensor",
     "actuator_open": "actuator",
     "actuator_safety_close": "actuator",
     "power": "power",
     "status": "status",
+    "status_node": "status",
     "command": "cmd",
 }
 
@@ -64,7 +67,14 @@ def test_failed_field_is_named_and_has_no_value():
 def test_climate_payload_has_no_soil_values():
     message = json.loads((PAYLOADS / "sensor_climate.json").read_text())
     assert not {"soil_moisture", "soil_moisture_30", "soil_temp_c"} & set(message)
-    assert {"temp_c", "humidity", "pressure_hpa", "lux", "rain"} <= set(message)
+    assert {"temp_c", "humidity", "pressure_hpa", "lux"} <= set(message)
+    assert "rain" not in message
+    assert "sensor_faults" not in message
+
+
+def test_climate_payload_with_a_rain_sensor_carries_rain():
+    message = json.loads((PAYLOADS / "sensor_climate_rain.json").read_text())
+    assert message["rain"] == 5.5
 
 
 def test_firmware_holds_no_placeholder_values(firmware):

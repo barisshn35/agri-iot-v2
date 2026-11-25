@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS sensor_readings (
     lux              REAL,
     rain             REAL,
     sensor_faults    TEXT,
+    stimulus         INTEGER,
+    probe_moisture   REAL,
     broker           TEXT NOT NULL,
     UNIQUE (device_id, msg_id)
 );
@@ -30,6 +32,7 @@ SENSOR_TABLE_COLUMNS = ("msg_id, device_id, arch, ts, soil_moisture, temp_c, hum
                         "soil_moisture_30, soil_temp_c, pressure_hpa, lux, rain, broker")
 OPTIONAL_READING_COLUMNS = ("soil_moisture", "temp_c", "humidity")
 FAULT_SEPARATOR = ";"
+ADDED_COLUMNS = (("sensor_readings", "stimulus", "INTEGER"), ("sensor_readings", "probe_moisture", "REAL"), ("node_status", "cfg", "TEXT"))
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -119,6 +122,7 @@ CREATE TABLE IF NOT EXISTS node_status (
     wifi_rssi  REAL,
     event      TEXT,
     target     TEXT,
+    cfg        TEXT,
     broker     TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_node_status ON node_status(node, ts, IFNULL(event, ''), IFNULL(target, ''));
@@ -134,12 +138,12 @@ CREATE TABLE IF NOT EXISTS panel_state (
 COLUMNS: dict[str, tuple[str, ...]] = {
     "results": ("msg_id", "arch", "profile", "devices", "t_sensor", "t_decision", "t_actuator", "ts"),
     "sensor": ("msg_id", "device_id", "arch", "ts", "soil_moisture", "temp_c", "humidity", "source",
-               "soil_moisture_30", "soil_temp_c", "pressure_hpa", "lux", "rain", "sensor_faults"),
+               "soil_moisture_30", "soil_temp_c", "pressure_hpa", "lux", "rain", "sensor_faults", "stimulus", "probe_moisture"),
     "actuator": ("msg_id", "device_id", "arch", "ts", "action", "reason", "decision_ms"),
     "cmd": ("msg_id", "device_id", "ts", "action"),
     "anomaly": ("msg_id", "device_id", "arch", "ts", "score", "is_anomaly"),
     "power": ("msg_id", "device_id", "arch", "tls", "ts", "current_ma", "voltage_v", "power_mw"),
-    "status": ("node", "ts", "wan_state", "queue_len", "uptime_s", "buffer_len", "wifi_rssi", "event", "target"),
+    "status": ("node", "ts", "wan_state", "queue_len", "uptime_s", "buffer_len", "wifi_rssi", "event", "target", "cfg"),
 }
 TABLES: dict[str, str] = {
     "results": "messages",
@@ -165,7 +169,8 @@ INSERTS: dict[str, str] = {kind: _insert_sql(kind) for kind in TABLES}
 def _bindable(kind: str, row: dict[str, Any]) -> dict[str, Any]:
     if kind != "sensor":
         return row
-    return {**row, "sensor_faults": FAULT_SEPARATOR.join(row.get("sensor_faults") or []) or None}
+    stimulus = row.get("stimulus")
+    return {**row, "sensor_faults": FAULT_SEPARATOR.join(row.get("sensor_faults") or []) or None, "stimulus": None if stimulus is None else int(bool(stimulus))}
 
 
 class Database:
@@ -180,6 +185,7 @@ class Database:
             self._allow_absent_readings(conn)
             self._add_fault_column(conn)
             conn.executescript(SCHEMA)
+            self._add_columns(conn)
             conn.commit()
 
     @staticmethod
@@ -197,6 +203,13 @@ class Database:
             "DROP TABLE sensor_readings_required;"
             "COMMIT;"
         )
+
+    @staticmethod
+    def _add_columns(conn: sqlite3.Connection) -> None:
+        for table, column, kind in ADDED_COLUMNS:
+            present = {c["name"] for c in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            if column not in present:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
     @staticmethod
     def _add_fault_column(conn: sqlite3.Connection) -> None:
@@ -233,7 +246,7 @@ class Database:
         with self._write_lock:
             conn = self.conn()
             try:
-                cur = conn.execute(INSERTS[kind], {**_bindable(kind, row), "broker": broker})
+                cur = conn.execute(INSERTS[kind], {**dict.fromkeys(COLUMNS[kind]), **_bindable(kind, row), "broker": broker})
                 conn.commit()
             except Exception:
                 conn.rollback()

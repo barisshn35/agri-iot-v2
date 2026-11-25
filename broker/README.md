@@ -44,7 +44,7 @@ The Cloud certificate must list `mosquitto`, because the Cloud decision service 
 | `edge-vm` | fog | `<EDGE_ID>`, enforced as `edge<k>` | vsensors of one Edge VM | Write `raw/agri/<EDGE_ID>/{sensors,actuator,power,status}/+`, read `raw/agri/<EDGE_ID>/cmd/+` |
 | `edge-vm` | cloud | same | Nobody, Edge VMs reach the cloud only through the Fog broker | Nothing |
 | `device` | fog | device id | A real device on the Fog broker | Own topics under `raw/agri/+/...` |
-| `device` | hub | `n1`, `n2` | ESP32 nodes | Own topics under `raw/agri/...` |
+| `device` | hub | `n1`, `n2` | ESP32 nodes | Own topics under `raw/agri/...`, read its own retained configuration `field/config/<user>` |
 | `device` | cloud | device id | Nobody, nodes connect only to the hub | Nothing |
 | `gateway` | fog | `gateway-<NODE_ID>` | Gateway on Fog and Edge VMs | Read raw uplink and `agri/cmd/+`, write `agri/{sensors,actuator,power,status}/+` and `raw/agri/+/cmd/+` |
 | `gateway` | cloud | `gateway-fog` | Fog gateway upstream, `PLACEMENT=cloud` | Write `agri/{sensors,actuator,power,status}/+`, read `agri/cmd/+` |
@@ -53,7 +53,7 @@ The Cloud certificate must list `mosquitto`, because the Cloud decision service 
 | `monitor` | all | `monitor`, `orchestrator` | Panel, orchestrator | Read `agri/{sensors,actuator,anomaly,power,status,results}/+`. No write, no `raw/`, no `agri/cmd/` |
 | `router` | cloud | `router` | Router status messages | Write `agri/status/router` |
 | `hub` | cloud | `hub` | Hub gateway upstream | `n1` and `n2` only: write readings, confirmations, power and hub status nodes, read their commands |
-| `hub` | hub | `hub` | Operator tools on the hub, `field/fault.sh` | Write `agri/status/hub`, `agri/status/fieldfog` |
+| `hub` | hub | `hub` | Operator tools on the hub, `field/fault.sh`, `field/node-config.sh` | Write `agri/status/hub`, `agri/status/fieldfog`, `field/config/n1`, `field/config/n2` |
 | `nodewatch` | hub | `nodewatch` | Node heartbeat watcher | Read `raw/agri/status/+`, write `agri/status/nodewatch` |
 | `exporter` | all | `exporter` | mosquitto-exporter | Read `$SYS/#` |
 

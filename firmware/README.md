@@ -4,10 +4,10 @@ ESP32 firmware for the two field nodes, built with PlatformIO and the Arduino fr
 
 | Node | Device id | Role | Sensors and outputs |
 |---|---|---|---|
-| N1 | `n1` | `field` | Soil moisture GPIO34 (10 cm), GPIO35 (30 cm), DS18B20 GPIO4 with 4.7 kOhm pull-up, YF-S201 GPIO27 through a divider, relay GPIO26 active high to the 5 V pump on its own supply, INA219 at 0x40 on GPIO21/22 |
-| N2 | `n2` | `climate` | BME280 at 0x76 or 0x77, BH1750 at 0x23, rain AO GPIO34 and DO GPIO25 |
+| N1 | `n1` | `field` | Soil moisture GPIO34 (10 cm), GPIO35 (30 cm), DS18B20 GPIO4 with 4.7 kOhm pull-up, YF-S401 GPIO27 through a divider, D4184 MOSFET module on GPIO26, active high, switching the 5 V pump on its own supply, INA219 at 0x40 on GPIO21/22 |
+| N2 | `n2` | `climate` | BME280 at 0x76 or 0x77, BH1750 at 0x23, optional INA219 at 0x40 on GPIO21/22. A rain sensor (AO GPIO34, DO GPIO25) is read only when `RAIN_SENSOR` is true in `calibration.h`; the testbed has none |
 
-Add a 10 kOhm pull-down on GPIO26 so the relay stays off while the chip is in reset. Pure logic lives in `lib/agri_core` and compiles natively; `src/main.cpp` holds only the hardware glue.
+Add a 10 kOhm pull-down on GPIO26 so the MOSFET stays off while the chip is in reset. Pure logic lives in `lib/agri_core` and compiles natively; `src/main.cpp` holds only the hardware glue.
 
 ## Build settings
 
@@ -16,10 +16,38 @@ Add a 10 kOhm pull-down on GPIO26 so the relay stays off while the chip is in re
 | `NODE_ROLE` | `field`, `climate` | PlatformIO environment |
 | `MQTT_TLS` | `off` (1883), `on` (8883) | PlatformIO environment |
 | `MODE` | `edge`, `fog`, `cloud`, default `fog` | `AGRI_MODE` environment variable, otherwise `custom_mode` in `platformio.ini` |
+| `RUNTIME_CONFIG` | `on`, `off` | `custom_runtime_config` in the PlatformIO environment, default `off` |
 
-The environments are `field-tls-off`, `field-tls-on`, `climate-tls-off`, `climate-tls-on`, plus `native` for tests. `pio run` builds the four ESP32 environments.
+The environments are `field` and `climate` with run-time configuration, the fixed builds `field-tls-off`, `field-tls-on`, `climate-tls-off`, `climate-tls-on`, and `native` for tests. `pio run` builds the six ESP32 environments. `scripts/build_config.py` rejects an invalid value at build time, so the build fails instead of producing a node in an unknown mode.
 
-`MODE` is a build flag and not a runtime setting. The `cmd` schema carries only `open` and `close` and rejects unknown fields, so the hub has no contract-valid way to switch a node, and TLS already needs a reflash between runs. `scripts/build_config.py` rejects an invalid value at build time, and the build fails instead of producing a node in an unknown mode. Changing the mode means reflashing both nodes.
+Flash `field` on N1 and `climate` on N2 once, at the first setup and when the firmware changes. Mode, TLS and the stimulus then come from the hub, see "Run-time configuration". The fixed builds ignore that topic and the stored configuration: they run on their build flags, for the flash path of the orchestrator (`--config-channel flash`).
+
+## Run-time configuration
+
+The hub publishes one retained message per node on `field/config/<device>` with `field/node-config.sh`, QoS 1:
+
+```
+{"cfg":"3f9a1c0e7b2d","arch":"fog","tls":true,"stimulus":{"on":true,"epoch":1790000000,"period_s":140,"dry_s":70,"dry_pct":20,"wet_pct":60}}
+```
+
+| Step | Node |
+|---|---|
+| Boot | Reads the last valid configuration from NVS (`agri-cfg`); with none it uses `MODE` and `MQTT_TLS` of the build |
+| Connect | Port 1883 or 8883 from that TLS setting, then subscribes to `field/config/<device>` and gets the retained message |
+| Same `cfg` | Nothing changes |
+| New `cfg` | The message is checked (keys, `arch`, `cfg` of 12 lower-case hex digits, stimulus ranges), saved to NVS, and the node restarts into it |
+| Invalid message, or TLS on with an empty CA | Ignored with a line on the serial port; the node keeps its configuration |
+| Hub not reachable | The node keeps running on the stored configuration |
+
+Both hub listeners, 1883 and 8883, are always open with the same users and ACL, whatever the TLS of the run. A node stored with TLS on reads a configuration with TLS off on 8883, restarts and connects to 1883, and the other way round. This was chosen over a fallback in the firmware: a node never switches its TLS state on its own, so a node in the wrong state shows up in the run checks instead of silently measuring with the other one. Both images hold the CA.
+
+The ACL lets each node read only its own topic, and only the hub user `hub` writes it. The ports are open only to the field network. The node reads the topic once per connection: about 233 bytes of MQTT (subscribe 21, ack 5, retained message about 203, ack 4) before the run, and nothing during the measurement. It adds no keepalive and no polling. After a broker restart, as in the F2 hub fault, the retained message arrives again with the same `cfg` and changes nothing. A heartbeat carries `arch`, `tls` and `cfg`, so the orchestrator can check that the node runs what was published.
+
+## Stimulus
+
+With the stimulus on, N1 feeds the rule a square wave instead of the 10 cm probe: `dry_pct` for the first `dry_s` seconds of each `period_s`, then `wet_pct`, with the phase `(t - epoch) mod period_s` on the NTP clock. 20 % is below the open threshold of 30 %, 60 % is above the close threshold of 45 %. The period of 140 s (70 s dry, 70 s wet) keeps both halves above the 60 s minimum open and closed times plus the 5 s reading interval, so each half triggers one action: 6 full cycles in the 900 s F1 window. Before the first NTP sync the stimulus is off and the probe is used.
+
+Readings then carry `"stimulus":true`, `soil_moisture` is the stimulus value, and the probe is still sent: `probe_moisture` (percent, 10 cm), `probe_raw` and `probe_raw_30` (ADC). `soil_moisture_30` stays the real value. The pump, MOSFET, flow sensor and INA219 are real, and `t_actuator` is still the first flow pulse. N2 ignores the stimulus.
 
 ## Behaviour
 
@@ -33,7 +61,8 @@ Common to all modes:
 - All MQTT goes to the hub broker at QoS 1 under `raw/agri`, client id and user `n1` or `n2`. `reason` is always `threshold`.
 - `msg_id` is `<device>.<boot>.<epoch_s>.<seq>`. The boot counter is kept in NVS and the time part keeps ids unique after a full flash erase. Readings cause commands under the contract, so in `edge` the actuator message reuses the `msg_id` of the reading behind it, which lets analysis join `t_sensor` and `t_actuator`.
 - A device-side stop carries a fresh `msg_id` with suffix `.link_lost`, `.max_run` or `.no_flow`. Power messages use suffix `.p`.
-- `t_actuator` for `open` is the first pulse of the flow, accepted after 2 pulses to ignore noise. For `close` it is the moment the relay drops.
+- When the broker link drops, in every mode, the node buffers a status message `{"node":"n1",...,"event":"link_lost","target":"hub"}` with the moment of the loss. It is sent after the reconnect and gives the hub fault its detection time also in `edge`, where the pump keeps running.
+- `t_actuator` for `open` is the first pulse of the flow, accepted after 2 pulses to ignore noise. For `close` it is the moment the MOSFET switches off.
 - No flow within 10 s closes the pump and sends no `open` confirmation, so the decision service counts an acknowledgement timeout rather than a false latency.
 - The pump stops after 10 min of continuous running and then stays locked out for 10 min. It is off at boot.
 - The clock is valid only after an NTP sync from the hub. Until then nothing is published or buffered and the broker is not contacted. The edge rule still runs, on the monotonic timer.
@@ -48,9 +77,9 @@ A node sends only what it measures. No value is invented for a sensor it does no
 | Node | Role | Fields |
 |---|---|---|
 | N1 | `field` | `soil_moisture`, `soil_moisture_30`, `soil_temp_c` |
-| N2 | `climate` | `temp_c`, `humidity`, `pressure_hpa`, `lux`, `rain` |
+| N2 | `climate` | `temp_c`, `humidity`, `pressure_hpa`, `lux`; `rain` only when `RAIN_SENSOR` is true |
 
-N1 has no air sensor, so it sends no `temp_c` and no `humidity`; the DS18B20 value goes in `soil_temp_c` only. N2 has no soil sensor, so it sends no `soil_moisture`.
+N2 has no rain sensor in the testbed, so `rain` is left out, the rain pins are not read and no fault is named. N1 has no air sensor, so it sends no `temp_c` and no `humidity`; the DS18B20 value goes in `soil_temp_c` only. N2 has no soil sensor, so it sends no `soil_moisture`.
 
 A failed sensor is treated the same way: its field is left out and the rest of the reading is published, with the field named in `sensor_faults`. A field never has both a value and an entry in `sensor_faults`. A value the node reads as NaN, infinite or outside the schema range counts as failed too. With a failed 10 cm probe N1 sends no `soil_moisture` and `"sensor_faults":["soil_moisture"]`, so no rule runs on that reading, at the edge or at the decision service. With no BME280 or a BMP280, N2 omits `temp_c`, `humidity` and `pressure_hpa` and names all three. The first N1 reading after a boot has no `soil_temp_c` and no fault entry, because the first DS18B20 conversion has not finished. An edge summary names a field only when it had a failed read and no valid value in the window. A reading with no value at all is not published, even when it has failed sensors. Heartbeats continue. Flow volume has no schema field, so the node prints it on the serial port at each pump stop.
 
@@ -71,26 +100,26 @@ broker/gen-server-cert.sh hub --san hub.agri-field --san 192.168.50.1
 1. Install PlatformIO: `pip install platformio==6.1.18`.
 2. Create the hub users: `broker/add-user.sh hub n1 device` and `broker/add-user.sh hub n2 device`.
 3. `cp include/secrets.h.example include/secrets.h`, then fill in the Wi-Fi password, the MQTT password of that node, and for TLS the content of the broker `ca.crt` as a raw string, such as `R"PEM(...)PEM"`. Each node has its own MQTT password, so edit the file before each upload.
-4. Calibrate: read the raw soil and rain values in dry and wet conditions, then set `dryRaw` and `wetRaw` in `defaultNodeConfig()` in `lib/agri_core/src/node_config.h`. The committed values are typical starting points, not measurements. Measure the YF-S201 and adjust `pulsesPerLitre` if it differs from 450.
-5. Upload, choosing mode and TLS. Linux:
+4. Calibrate: `cp include/calibration.h.example include/calibration.h`. N1 prints `raw soil10=<adc> soil30=<adc>` on the serial port at every reading (N2 prints `raw rain=<adc> do=<0|1>` when `RAIN_SENSOR` is true). Read the values with each probe in dry air and in water, then set `SOIL10_DRY_RAW`, `SOIL10_WET_RAW`, `SOIL30_DRY_RAW` and `SOIL30_WET_RAW`. `PULSES_PER_LITRE` is 5880 for the YF-S401; measure a known volume and adjust it. The example values are typical starting points, not measurements, and a build without `calibration.h` uses them with a warning. `calibration.h` is not committed.
+5. Upload once. Fill the CA in `secrets.h` even when the first runs use TLS off, so the node can switch to 8883 later. Linux:
 
 ```
 cd firmware
-AGRI_MODE=fog pio run -e field-tls-off -t upload --upload-port /dev/ttyUSB0
-AGRI_MODE=fog pio run -e climate-tls-off -t upload --upload-port /dev/ttyUSB1
+pio run -e field -t upload --upload-port /dev/ttyUSB0
+pio run -e climate -t upload --upload-port /dev/ttyUSB1
 ```
 
 Windows PowerShell:
 
 ```
 cd firmware
-$env:AGRI_MODE = "fog"; pio run -e field-tls-off -t upload --upload-port COM5
-$env:AGRI_MODE = "fog"; pio run -e climate-tls-off -t upload --upload-port COM6
+pio run -e field -t upload --upload-port COM5
+pio run -e climate -t upload --upload-port COM6
 ```
 
-Use `field-tls-on` and `climate-tls-on` for port 8883, and `edge` or `cloud` for the other modes.
+`AGRI_MODE` sets only the mode used until the hub sends a configuration. For the flash path use the fixed builds instead, for example `AGRI_MODE=fog pio run -e field-tls-on -t upload`.
 
-6. Read the serial port with `pio device monitor`. The boot line prints node, role, mode, TLS, boot count and MAC. Give the MAC addresses to the hub as fixed leases: N1 192.168.50.10, N2 192.168.50.11.
+6. Read the serial port with `pio device monitor`. The boot line prints node, role, mode, TLS, boot count, MAC and `cfg` (`build` before the first configuration). Give the MAC addresses to the hub as fixed leases: N1 192.168.50.10, N2 192.168.50.11. Unplug USB before a run, see `docs/field-runbook.md`.
 7. Check that `raw/agri/status/n1` and `raw/agri/status/n2` arrive every 10 s on the hub.
 
 ## Tests

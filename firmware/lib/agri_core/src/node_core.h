@@ -9,6 +9,7 @@
 #include "payload.h"
 #include "pump.h"
 #include "rule.h"
+#include "runtime_config.h"
 #include "types.h"
 
 namespace agri {
@@ -27,6 +28,8 @@ struct Identity {
     Mode mode;
     bool tls;
     uint32_t boot;
+    char cfg[CONFIG_ID_LENGTH + 1];
+    Identity() : role(Role::Invalid), mode(Mode::Invalid), tls(false), boot(0) { cfg[0] = '\0'; }
 };
 
 const int SEEN_COMMANDS = 16;
@@ -37,6 +40,8 @@ public:
     NodeCore(NodeHost& host, const Identity& identity, const NodeConfig& config);
     void begin();
     void onReading(const Reading& reading, uint64_t sampledUs);
+    void setStimulus(const StimulusConfig& stimulus);
+    bool stimulusActive() const;
     void onCommand(const char* json, size_t length);
     void onLinkChanged(bool up);
     void onPowerSample(double currentMa, double voltageV);
@@ -56,6 +61,7 @@ private:
     bool commandSeen(const char* msgId);
     double commandDecisionMs(const Command& command) const;
     void rememberReading(const char* msgId, uint64_t epochMs);
+    Reading withStimulus(const Reading& reading);
 
     NodeHost& host_;
     Identity identity_;
@@ -64,6 +70,7 @@ private:
     IrrigationRule rule_;
     Pump pump_;
     EdgeReporter reporter_;
+    StimulusConfig stimulus_;
     bool relayOn_;
     uint32_t seq_;
     uint32_t withheld_;

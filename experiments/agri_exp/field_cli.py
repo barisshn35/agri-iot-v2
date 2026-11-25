@@ -11,7 +11,7 @@ from .capture import BrokerCapture, NullCapture
 from .envconfig import EXPERIMENTS_DIR, EnvError
 from .field_env import DEFAULT_ENV_NAME, FieldEnv, load_field_env
 from .field_matrix import is_field_matrix, load_field_matrix
-from .field_orchestrator import IDLE, FieldCommands, FieldOrchestrator
+from .field_orchestrator import CONFIG_CHANNELS, IDLE, FieldCommands, FieldOrchestrator
 from .matrix import MatrixError, format_duration, summary_lines
 from .orchestrator import Clock, VirtualClock
 from .remote import DryRunExecutor, SshExecutor
@@ -24,13 +24,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--env", default=str(EXPERIMENTS_DIR / DEFAULT_ENV_NAME), help="environment file")
     parser.add_argument("--dry-run", action="store_true", help="print the plan, condition count, duration and commands, run nothing")
     parser.add_argument("--detail", default="1", help="runs whose commands --dry-run prints, a number or all")
-    parser.add_argument("--yes", "-y", action="store_true", help="do not ask before starting; reflash and N2 prompts still come")
+    parser.add_argument("--yes", "-y", action="store_true", help="do not ask before starting; N2 power prompts, and reflash prompts with --config-channel flash, still come")
     parser.add_argument("--data", help="data root, default data_dir of the environment file")
     parser.add_argument("--retry-failed", action="store_true", help="run failed, incomplete and invalid runs again")
     parser.add_argument("--only", nargs="+", metavar="RUN_ID", help="only these runs")
     parser.add_argument("--limit", type=int, help="at most this many runs")
     parser.add_argument("--list", action="store_true", help="print the plan and exit")
+    parser.add_argument("--config-channel", choices=CONFIG_CHANNELS, default="mqtt", help="mqtt: mode, TLS and stimulus through the retained hub topic; flash: reflash prompt whenever mode or TLS changes")
+    parser.add_argument("--operator-last", action="store_true", help="runs that need the operator (N2 power cut) after all others, each group in plan order")
     return parser
+
+
+def operator_last(conditions):
+    return [condition for condition in conditions if condition.fault != "node"] + [condition for condition in conditions if condition.fault == "node"]
 
 
 def foreign_campaign(env: FieldEnv, executor, plan_ids: Sequence[str]) -> str | None:
@@ -65,7 +71,7 @@ def main(
         return 2
     plan = matrix.plan()
     if args.list:
-        for number, condition in enumerate(plan, 1):
+        for number, condition in enumerate(operator_last(plan) if args.operator_last else plan, 1):
             out(f"{number:>4}  {condition.run_id:<42} seed {condition.seed:<11} {format_duration(condition.estimate_s())}")
         for line in summary_lines(matrix, plan):
             out(line)
@@ -110,6 +116,9 @@ def main(
             out(f"unknown run: {', '.join(unknown)}")
             return 2
         pending = [run_id for run_id in pending if run_id in set(args.only)]
+    if args.operator_last:
+        by_id = matrix.by_run_id()
+        pending = [condition.run_id for condition in operator_last([by_id[run_id] for run_id in pending])]
     if args.limit is not None:
         pending = pending[: max(0, args.limit)]
 
@@ -126,7 +135,8 @@ def main(
     if args.dry_run:
         detail = len(todo) if args.detail == "all" else max(0, int(args.detail))
         orchestrator = FieldOrchestrator(
-            env, matrix, DryRunExecutor(env, out), NullCapture(env, out), campaign_dir=campaign_dir, state=None, clock=clock or VirtualClock(out=out), out=out
+            env, matrix, DryRunExecutor(env, out), NullCapture(env, out), campaign_dir=campaign_dir, state=None, clock=clock or VirtualClock(out=out), out=out,
+            config_channel=args.config_channel,
         )
         out(f"--- dry run: commands of the first {min(detail, len(todo))} runs, none executed ---")
         for number, condition in enumerate(todo[:detail], 1):
@@ -155,7 +165,7 @@ def main(
         campaign_dir / "campaign.json",
         {"format": 1, "target": "field", "matrix": matrix.name, "matrix_sha256": matrix.sha256, "seed": matrix.seed, "edges": [], "plan": plan_ids},
     )
-    orchestrator = FieldOrchestrator(env, matrix, executor, capture, campaign_dir=campaign_dir, state=state, clock=clock or Clock(), out=out, operator=prompt)
+    orchestrator = FieldOrchestrator(env, matrix, executor, capture, campaign_dir=campaign_dir, state=state, clock=clock or Clock(), out=out, operator=prompt, config_channel=args.config_channel)
 
     def on_terminate(signum, frame):
         raise KeyboardInterrupt

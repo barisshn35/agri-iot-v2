@@ -1,0 +1,8 @@
+namespace calibration {
+static const int SOIL10_DRY_RAW = 3200;
+static const int SOIL10_WET_RAW = 1400;
+static const int SOIL30_DRY_RAW = 3200;
+static const int SOIL30_WET_RAW = 1400;
+static const double PULSES_PER_LITRE = 5880.0;
+static const bool RAIN_SENSOR = false;
+}

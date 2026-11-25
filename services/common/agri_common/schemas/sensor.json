@@ -256,6 +256,24 @@
       "minimum": 0,
       "maximum": 100
     },
+    "stimulus": {
+      "type": "boolean"
+    },
+    "probe_moisture": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "probe_raw": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4095
+    },
+    "probe_raw_30": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4095
+    },
     "source": {
       "type": "string",
       "enum": [

@@ -168,7 +168,7 @@ M7 writes this format. The same rules hold as for virtual runs: CSV with `,`, LF
 | `power.csv` | `run_id,msg_id,device_id,ts,arch,tls,current_ma,voltage_v,power_mw,rx_ts`: `agri/power/+`. Energy uses `device_id` `n1` |
 | `results.csv` | The columns of the virtual `results.csv`. Uses `t_sensor` and `latency_ms` |
 | `traffic.csv` | One row: `run_id,ts_start,ts_end,wan_tx_bytes,wan_rx_bytes,wan_messages,mgmt_bytes,wifi_tx_bytes,wifi_rx_bytes`. Differences over the window. `wan_*` is only hub to and from Cloud:8883. Tunnel traffic is only in `mgmt_bytes`. `wan_tx_bytes` is the data leaving the field |
-| `readings.csv` | `run_id,msg_id,device_id,ts,soil_moisture,soil_moisture_30,soil_temp_c,temp_c,humidity,pressure_hpa,lux,rain,sensor_faults,rx_ts`. Values as received, empty when not sent |
+| `readings.csv` | `run_id,msg_id,device_id,ts,soil_moisture,soil_moisture_30,soil_temp_c,temp_c,humidity,pressure_hpa,lux,rain,sensor_faults,stimulus,probe_moisture,probe_raw,probe_raw_30,rx_ts`. Values as received, empty when not sent. `stimulus` is `true` on N1 readings of a stimulus run |
 | `fault.csv` | One row: `run_id,fault,target,requested_s,start_ts,end_ts,exit_code` |
 | `actuator.csv` | `run_id,msg_id,device_id,ts,action,reason,rx_ts`: `agri/actuator/+`. `msg_id` endings `.link_lost`, `.max_run`, `.no_flow` count as safety events, not as decisions |
 | `events.csv` | `run_id,ts,node,event,target`. `event` is `wan_down`, `wan_up` for fault `wan`, `link_lost`, `link_back` for `hub`, `node_lost`, `node_back` for `node` |
@@ -183,7 +183,9 @@ M7 writes this format. The same rules hold as for virtual runs: CSV with `,`, LF
 | `decisions_during_fault` | `n1` confirmations with `ts` inside the fault, safety events apart |
 | `pump_open_s`, `pump_open_at_end_runs` | From the last action before the fault, closed if none |
 | `lost_readings`, `loss_pct` | Per device, `expected_readings` minus unique readings in the window, not below 0 |
-| `detection_s`, `recovery_s` | First down event at or after `start_ts` minus `start_ts`; first up event at or after `end_ts` minus `end_ts` |
+| `detection_s`, `recovery_s` | First down event at or after `start_ts` minus `start_ts`; first up event at or after `end_ts` minus `end_ts`. Expected in every run: an empty `detection_s` adds the warning `no_detection` |
+| `link_lost_close` | Per run `yes`, `missing` or `n/a`; per cell `<yes>/<runs>` or `n/a`. A `.link_lost` stop of `n1` inside the fault is expected only for the `hub` fault in `fog` and `cloud`, and `missing` there adds the warning `no_link_lost`. In `edge` the pump stays on the node by design, and the `wan` and `node` faults leave the link to the hub up, so these cells are `n/a` and never count as missing data |
+| `stimulus` | Per run, true when `meta.json` has a `config.stimulus`. Then `soil_moisture` in `readings.csv` is the value fed to the rule, and `field_sensors.csv` takes `probe_moisture`, the real 10 cm probe, for those rows |
 
 ### Placeholders
 

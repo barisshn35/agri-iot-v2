@@ -1,0 +1,201 @@
+exit 0
+matrix: procml, seed 20261120, order random
+  latency: 18 conditions, 36 runs, 8 h 3 min
+conditions: 18
+runs: 36
+estimated_total_s: 28980
+estimated_total: 8 h 3 min
+plan: latency-edge-good-n100-i5-ap1-k00, latency-fog-good-n50-i5-k00, latency-cloud-good-n100-i5-ap1-k00, latency-fog-good-n100-i5-ap1-k00, latency-cloud-good-n10-i5-k00 ...
+data: <data>/procml
+--- dry run: commands of the first 3 runs, none executed ---
+  phase versions
+    [cloud 10.20.0.11] $ git -C ~/agri-iot-v2 log -1 '--format=%H %cI'
+    [fog 10.20.0.12] $ git -C ~/agri-iot-v2 log -1 '--format=%H %cI'
+    [edge1 10.20.0.21] $ git -C ~/agri-iot-v2 log -1 '--format=%H %cI'
+    [edge2 10.20.0.22] $ git -C ~/agri-iot-v2 log -1 '--format=%H %cI'
+    [router 10.20.0.13] $ sha256sum /opt/agri-router/setup-router.sh /opt/agri-router/wan-profile.sh /opt/agri-router/outage.sh /opt/agri-router/traffic-counters.sh /opt/agri-router/boot.sh /opt/agri-router/lib/common.sh /opt/agri-router/profiles.conf /opt/agri-router/router.conf
+    [monitoring 10.20.0.10] $ git -C ~/agri-iot-v2 log -1 '--format=%H %cI'
+    [cloud 10.20.0.11] $ chronyc -n -c -m tracking sources sourcestats
+    [fog 10.20.0.12] $ chronyc -n -c -m tracking sources sourcestats
+    [edge1 10.20.0.21] $ chronyc -n -c -m tracking sources sourcestats
+    [edge2 10.20.0.22] $ chronyc -n -c -m tracking sources sourcestats
+    [router 10.20.0.13] $ chronyc -n -c -m tracking sources sourcestats
+    [monitoring 10.20.0.10] $ chronyc -n -c -m tracking sources sourcestats
+  phase profile
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/wan-profile.sh good
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/wan-profile.sh --status
+  phase reset
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh edge --vm edge --reset-state --no-up
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh edge --vm edge --reset-state --no-up
+    [fog 10.20.0.12] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh edge --vm fog --reset-state --no-up
+    [cloud 10.20.0.11] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh edge --vm cloud --reset-state --no-up
+    [edge1 10.20.0.21] $ test -e /var/lib/agri-iot/vsensors/labels.csv
+    [edge2 10.20.0.22] $ test -e /var/lib/agri-iot/vsensors/labels.csv
+    [cloud 10.20.0.11] $ docker ps -a --filter label=com.docker.compose.project=agri-cloud --format '{{.Names}}	{{.State}}	{{.Status}}'
+    [fog 10.20.0.12] $ docker ps -a --filter label=com.docker.compose.project=agri-fog --format '{{.Names}}	{{.State}}	{{.Status}}'
+    [edge1 10.20.0.21] $ docker ps -a --filter label=com.docker.compose.project=agri-edge --format '{{.Names}}	{{.State}}	{{.Status}}'
+    [edge2 10.20.0.22] $ docker ps -a --filter label=com.docker.compose.project=agri-edge --format '{{.Names}}	{{.State}}	{{.Status}}'
+    [mqtt fog 10.20.0.12:1884] clean_session connect and disconnect: vsensors-edge1 vsensors-edge2 gateway-edge1 gateway-edge1-up gateway-edge1-sync decision-edge1 gateway-edge2 gateway-edge2-up gateway-edge2-sync decision-edge2 gateway-fog gateway-fog-up gateway-fog-sync decision-fog gateway-cloud gateway-cloud-up gateway-cloud-sync decision-cloud orchestrator-fog orchestrator-cloud
+    [mqtt cloud 10.20.0.11:8883] clean_session connect and disconnect: vsensors-edge1 vsensors-edge2 gateway-edge1 gateway-edge1-up gateway-edge1-sync decision-edge1 gateway-edge2 gateway-edge2-up gateway-edge2-sync decision-edge2 gateway-fog gateway-fog-up gateway-fog-sync decision-fog gateway-cloud gateway-cloud-up gateway-cloud-sync decision-cloud orchestrator-fog orchestrator-cloud
+  phase services
+    [cloud 10.20.0.11] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh edge --vm cloud --metrics --no-fleet --no-infra --net-profile good --gateway-publisher sf_queue --store-and-forward on --set EXPERIMENT_DEVICES=100 --set RUN_ID=latency-edge-good-n100-i5-ap1-k00 --set SEED=386947798 --set ANOMALY_RATE=0.02 --set SENSOR_INTERVAL_S=5 --set TIME_SCALE=360 --set UPSTREAM_SYNC=off --set ANOMALY_MODE=process --wait
+    [fog 10.20.0.12] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh edge --vm fog --metrics --no-fleet --no-infra --net-profile good --gateway-publisher sf_queue --store-and-forward on --set EXPERIMENT_DEVICES=100 --set RUN_ID=latency-edge-good-n100-i5-ap1-k00 --set SEED=386947798 --set ANOMALY_RATE=0.02 --set SENSOR_INTERVAL_S=5 --set TIME_SCALE=360 --set UPSTREAM_SYNC=off --set ANOMALY_MODE=process --wait
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh edge --vm edge --metrics --no-fleet --no-infra --net-profile good --gateway-publisher sf_queue --store-and-forward on --set EXPERIMENT_DEVICES=100 --set RUN_ID=latency-edge-good-n100-i5-ap1-k00 --set SEED=386947798 --set ANOMALY_RATE=0.02 --set SENSOR_INTERVAL_S=5 --set TIME_SCALE=360 --set UPSTREAM_SYNC=off --set ANOMALY_MODE=process --set DEVICES=50 --wait
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh edge --vm edge --metrics --no-fleet --no-infra --net-profile good --gateway-publisher sf_queue --store-and-forward on --set EXPERIMENT_DEVICES=100 --set RUN_ID=latency-edge-good-n100-i5-ap1-k00 --set SEED=386947798 --set ANOMALY_RATE=0.02 --set SENSOR_INTERVAL_S=5 --set TIME_SCALE=360 --set UPSTREAM_SYNC=off --set ANOMALY_MODE=process --set DEVICES=50 --wait
+    [cloud 10.20.0.11] $ docker ps --filter label=com.docker.compose.project=agri-cloud --format '{{.Names}} {{.Image}}'
+    [fog 10.20.0.12] $ docker ps --filter label=com.docker.compose.project=agri-fog --format '{{.Names}} {{.Image}}'
+    [edge1 10.20.0.21] $ docker ps --filter label=com.docker.compose.project=agri-edge --format '{{.Names}} {{.Image}}'
+    [edge2 10.20.0.22] $ docker ps --filter label=com.docker.compose.project=agri-edge --format '{{.Names}} {{.Image}}'
+  phase capture
+    [mqtt fog 10.20.0.12:1884 tls=False user=orchestrator] subscribe agri/results/+ agri/actuator/+ agri/anomaly/+ agri/status/+
+    [mqtt cloud 10.20.0.11:8883 tls=True user=orchestrator] subscribe agri/results/+ agri/actuator/+ agri/anomaly/+ agri/status/+ sync/event/+ sync/summary/+
+  phase fleet
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge up -d vsensors
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge up -d vsensors
+  phase warmup
+    wait 50 s
+    [panel] GET http://127.0.0.1:8081/api/internal/broker-state
+    wait 10 s
+  phase measure
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/traffic-counters.sh show
+    wait 600 s
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/traffic-counters.sh show
+  phase fleet_stop
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge stop vsensors
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge stop vsensors
+  phase drain
+    wait 15 s
+  phase capture_stop
+  phase teardown
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm edge
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm edge
+    [fog 10.20.0.12] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm fog
+    [cloud 10.20.0.11] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm cloud
+    wait 10 s
+  phase collect
+  phase versions
+    [cloud 10.20.0.11] $ chronyc -n -c -m tracking sources sourcestats
+    [fog 10.20.0.12] $ chronyc -n -c -m tracking sources sourcestats
+    [edge1 10.20.0.21] $ chronyc -n -c -m tracking sources sourcestats
+    [edge2 10.20.0.22] $ chronyc -n -c -m tracking sources sourcestats
+    [router 10.20.0.13] $ chronyc -n -c -m tracking sources sourcestats
+    [monitoring 10.20.0.10] $ chronyc -n -c -m tracking sources sourcestats
+  phase profile
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/wan-profile.sh good
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/wan-profile.sh --status
+  phase reset
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh fog --vm edge --reset-state --no-up
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh fog --vm edge --reset-state --no-up
+    [fog 10.20.0.12] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh fog --vm fog --reset-state --no-up
+    [cloud 10.20.0.11] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh fog --vm cloud --reset-state --no-up
+    [edge1 10.20.0.21] $ test -e /var/lib/agri-iot/vsensors/labels.csv
+    [edge2 10.20.0.22] $ test -e /var/lib/agri-iot/vsensors/labels.csv
+    [cloud 10.20.0.11] $ docker ps -a --filter label=com.docker.compose.project=agri-cloud --format '{{.Names}}	{{.State}}	{{.Status}}'
+    [fog 10.20.0.12] $ docker ps -a --filter label=com.docker.compose.project=agri-fog --format '{{.Names}}	{{.State}}	{{.Status}}'
+    [edge1 10.20.0.21] $ docker ps -a --filter label=com.docker.compose.project=agri-edge --format '{{.Names}}	{{.State}}	{{.Status}}'
+    [edge2 10.20.0.22] $ docker ps -a --filter label=com.docker.compose.project=agri-edge --format '{{.Names}}	{{.State}}	{{.Status}}'
+    [mqtt fog 10.20.0.12:1884] clean_session connect and disconnect: vsensors-edge1 vsensors-edge2 gateway-edge1 gateway-edge1-up gateway-edge1-sync decision-edge1 gateway-edge2 gateway-edge2-up gateway-edge2-sync decision-edge2 gateway-fog gateway-fog-up gateway-fog-sync decision-fog gateway-cloud gateway-cloud-up gateway-cloud-sync decision-cloud orchestrator-fog orchestrator-cloud
+    [mqtt cloud 10.20.0.11:8883] clean_session connect and disconnect: vsensors-edge1 vsensors-edge2 gateway-edge1 gateway-edge1-up gateway-edge1-sync decision-edge1 gateway-edge2 gateway-edge2-up gateway-edge2-sync decision-edge2 gateway-fog gateway-fog-up gateway-fog-sync decision-fog gateway-cloud gateway-cloud-up gateway-cloud-sync decision-cloud orchestrator-fog orchestrator-cloud
+  phase services
+    [cloud 10.20.0.11] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh fog --vm cloud --metrics --no-fleet --no-infra --net-profile good --gateway-publisher sf_queue --store-and-forward on --set EXPERIMENT_DEVICES=50 --set RUN_ID=latency-fog-good-n50-i5-k00 --set SEED=941800832 --set ANOMALY_RATE=0.02 --set SENSOR_INTERVAL_S=5 --set TIME_SCALE=360 --set UPSTREAM_SYNC=off --wait
+    [fog 10.20.0.12] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh fog --vm fog --metrics --no-fleet --no-infra --net-profile good --gateway-publisher sf_queue --store-and-forward on --set EXPERIMENT_DEVICES=50 --set RUN_ID=latency-fog-good-n50-i5-k00 --set SEED=941800832 --set ANOMALY_RATE=0.02 --set SENSOR_INTERVAL_S=5 --set TIME_SCALE=360 --set UPSTREAM_SYNC=off --wait
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh fog --vm edge --metrics --no-fleet --no-infra --net-profile good --gateway-publisher sf_queue --store-and-forward on --set EXPERIMENT_DEVICES=50 --set RUN_ID=latency-fog-good-n50-i5-k00 --set SEED=941800832 --set ANOMALY_RATE=0.02 --set SENSOR_INTERVAL_S=5 --set TIME_SCALE=360 --set UPSTREAM_SYNC=off --set DEVICES=25 --wait
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh fog --vm edge --metrics --no-fleet --no-infra --net-profile good --gateway-publisher sf_queue --store-and-forward on --set EXPERIMENT_DEVICES=50 --set RUN_ID=latency-fog-good-n50-i5-k00 --set SEED=941800832 --set ANOMALY_RATE=0.02 --set SENSOR_INTERVAL_S=5 --set TIME_SCALE=360 --set UPSTREAM_SYNC=off --set DEVICES=25 --wait
+    [cloud 10.20.0.11] $ docker ps --filter label=com.docker.compose.project=agri-cloud --format '{{.Names}} {{.Image}}'
+    [fog 10.20.0.12] $ docker ps --filter label=com.docker.compose.project=agri-fog --format '{{.Names}} {{.Image}}'
+    [edge1 10.20.0.21] $ docker ps --filter label=com.docker.compose.project=agri-edge --format '{{.Names}} {{.Image}}'
+    [edge2 10.20.0.22] $ docker ps --filter label=com.docker.compose.project=agri-edge --format '{{.Names}} {{.Image}}'
+  phase capture
+    [mqtt fog 10.20.0.12:1884 tls=False user=orchestrator] subscribe agri/results/+ agri/actuator/+ agri/anomaly/+ agri/status/+
+    [mqtt cloud 10.20.0.11:8883 tls=True user=orchestrator] subscribe agri/results/+ agri/actuator/+ agri/anomaly/+ agri/status/+ sync/event/+ sync/summary/+
+  phase fleet
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge up -d vsensors
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge up -d vsensors
+  phase warmup
+    wait 50 s
+    [panel] GET http://127.0.0.1:8081/api/internal/broker-state
+    wait 10 s
+  phase measure
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/traffic-counters.sh show
+    wait 600 s
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/traffic-counters.sh show
+  phase fleet_stop
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge stop vsensors
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge stop vsensors
+  phase drain
+    wait 15 s
+  phase capture_stop
+  phase teardown
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm edge
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm edge
+    [fog 10.20.0.12] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm fog
+    [cloud 10.20.0.11] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm cloud
+    wait 10 s
+  phase collect
+  phase versions
+    [cloud 10.20.0.11] $ chronyc -n -c -m tracking sources sourcestats
+    [fog 10.20.0.12] $ chronyc -n -c -m tracking sources sourcestats
+    [edge1 10.20.0.21] $ chronyc -n -c -m tracking sources sourcestats
+    [edge2 10.20.0.22] $ chronyc -n -c -m tracking sources sourcestats
+    [router 10.20.0.13] $ chronyc -n -c -m tracking sources sourcestats
+    [monitoring 10.20.0.10] $ chronyc -n -c -m tracking sources sourcestats
+  phase profile
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/wan-profile.sh good
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/wan-profile.sh --status
+  phase reset
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh cloud --vm edge --reset-state --no-up
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh cloud --vm edge --reset-state --no-up
+    [fog 10.20.0.12] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh cloud --vm fog --reset-state --no-up
+    [cloud 10.20.0.11] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh cloud --vm cloud --reset-state --no-up
+    [edge1 10.20.0.21] $ test -e /var/lib/agri-iot/vsensors/labels.csv
+    [edge2 10.20.0.22] $ test -e /var/lib/agri-iot/vsensors/labels.csv
+    [cloud 10.20.0.11] $ docker ps -a --filter label=com.docker.compose.project=agri-cloud --format '{{.Names}}	{{.State}}	{{.Status}}'
+    [fog 10.20.0.12] $ docker ps -a --filter label=com.docker.compose.project=agri-fog --format '{{.Names}}	{{.State}}	{{.Status}}'
+    [edge1 10.20.0.21] $ docker ps -a --filter label=com.docker.compose.project=agri-edge --format '{{.Names}}	{{.State}}	{{.Status}}'
+    [edge2 10.20.0.22] $ docker ps -a --filter label=com.docker.compose.project=agri-edge --format '{{.Names}}	{{.State}}	{{.Status}}'
+    [mqtt fog 10.20.0.12:1884] clean_session connect and disconnect: vsensors-edge1 vsensors-edge2 gateway-edge1 gateway-edge1-up gateway-edge1-sync decision-edge1 gateway-edge2 gateway-edge2-up gateway-edge2-sync decision-edge2 gateway-fog gateway-fog-up gateway-fog-sync decision-fog gateway-cloud gateway-cloud-up gateway-cloud-sync decision-cloud orchestrator-fog orchestrator-cloud
+    [mqtt cloud 10.20.0.11:8883] clean_session connect and disconnect: vsensors-edge1 vsensors-edge2 gateway-edge1 gateway-edge1-up gateway-edge1-sync decision-edge1 gateway-edge2 gateway-edge2-up gateway-edge2-sync decision-edge2 gateway-fog gateway-fog-up gateway-fog-sync decision-fog gateway-cloud gateway-cloud-up gateway-cloud-sync decision-cloud orchestrator-fog orchestrator-cloud
+  phase services
+    [cloud 10.20.0.11] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh cloud --vm cloud --metrics --no-fleet --no-infra --net-profile good --gateway-publisher sf_queue --store-and-forward on --set EXPERIMENT_DEVICES=100 --set RUN_ID=latency-cloud-good-n100-i5-ap1-k00 --set SEED=901928866 --set ANOMALY_RATE=0.02 --set SENSOR_INTERVAL_S=5 --set TIME_SCALE=360 --set UPSTREAM_SYNC=off --set ANOMALY_MODE=process --wait
+    [fog 10.20.0.12] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh cloud --vm fog --metrics --no-fleet --no-infra --net-profile good --gateway-publisher sf_queue --store-and-forward on --set EXPERIMENT_DEVICES=100 --set RUN_ID=latency-cloud-good-n100-i5-ap1-k00 --set SEED=901928866 --set ANOMALY_RATE=0.02 --set SENSOR_INTERVAL_S=5 --set TIME_SCALE=360 --set UPSTREAM_SYNC=off --set ANOMALY_MODE=process --wait
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh cloud --vm edge --metrics --no-fleet --no-infra --net-profile good --gateway-publisher sf_queue --store-and-forward on --set EXPERIMENT_DEVICES=100 --set RUN_ID=latency-cloud-good-n100-i5-ap1-k00 --set SEED=901928866 --set ANOMALY_RATE=0.02 --set SENSOR_INTERVAL_S=5 --set TIME_SCALE=360 --set UPSTREAM_SYNC=off --set ANOMALY_MODE=process --set DEVICES=50 --wait
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash switch-placement.sh cloud --vm edge --metrics --no-fleet --no-infra --net-profile good --gateway-publisher sf_queue --store-and-forward on --set EXPERIMENT_DEVICES=100 --set RUN_ID=latency-cloud-good-n100-i5-ap1-k00 --set SEED=901928866 --set ANOMALY_RATE=0.02 --set SENSOR_INTERVAL_S=5 --set TIME_SCALE=360 --set UPSTREAM_SYNC=off --set ANOMALY_MODE=process --set DEVICES=50 --wait
+    [cloud 10.20.0.11] $ docker ps --filter label=com.docker.compose.project=agri-cloud --format '{{.Names}} {{.Image}}'
+    [fog 10.20.0.12] $ docker ps --filter label=com.docker.compose.project=agri-fog --format '{{.Names}} {{.Image}}'
+    [edge1 10.20.0.21] $ docker ps --filter label=com.docker.compose.project=agri-edge --format '{{.Names}} {{.Image}}'
+    [edge2 10.20.0.22] $ docker ps --filter label=com.docker.compose.project=agri-edge --format '{{.Names}} {{.Image}}'
+  phase capture
+    [mqtt fog 10.20.0.12:1884 tls=False user=orchestrator] subscribe agri/results/+ agri/actuator/+ agri/anomaly/+ agri/status/+
+    [mqtt cloud 10.20.0.11:8883 tls=True user=orchestrator] subscribe agri/results/+ agri/actuator/+ agri/anomaly/+ agri/status/+ sync/event/+ sync/summary/+
+  phase fleet
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge up -d vsensors
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge up -d vsensors
+  phase warmup
+    wait 50 s
+    [panel] GET http://127.0.0.1:8081/api/internal/broker-state
+    wait 10 s
+  phase measure
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/traffic-counters.sh show
+    wait 600 s
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/traffic-counters.sh show
+  phase fleet_stop
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge stop vsensors
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge stop vsensors
+  phase drain
+    wait 15 s
+  phase capture_stop
+  phase teardown
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm edge
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm edge
+    [fog 10.20.0.12] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm fog
+    [cloud 10.20.0.11] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm cloud
+    wait 10 s
+  phase collect
+--- dry run: commands when stopped ---
+    [router 10.20.0.13] $ sudo -n /opt/agri-router/wan-profile.sh clear
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge stop vsensors
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash compose.sh --vm edge stop vsensors
+    [edge1 10.20.0.21] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm edge
+    [edge2 10.20.0.22] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm edge
+    [fog 10.20.0.12] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm fog
+    [cloud 10.20.0.11] $ cd ~/agri-iot-v2/infra/compose && bash stop-services.sh --vm cloud

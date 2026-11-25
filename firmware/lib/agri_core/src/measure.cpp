@@ -21,12 +21,21 @@ const FieldSpec& fieldSpec(Field field) {
     return SPECS[static_cast<int>(field)];
 }
 
-Reading::Reading() {
+Reading::Reading() : stimulus(false), probePresent(false), probeMoisture(0.0), rawPresent(false), raw10(0), raw30(0) {
     for (int i = 0; i < FIELD_COUNT; ++i) {
         values[i] = 0.0;
         present[i] = false;
         faults[i] = false;
     }
+}
+
+void Reading::copyStimulus(const Reading& other) {
+    stimulus = other.stimulus;
+    probePresent = other.probePresent;
+    probeMoisture = other.probeMoisture;
+    rawPresent = other.rawPresent;
+    raw10 = other.raw10;
+    raw30 = other.raw30;
 }
 
 void Reading::set(Field field, double value) {
@@ -92,6 +101,9 @@ double rainPercent(int aoRaw, bool doWet, const SoilCalibration& calibration) {
 
 Reading buildFieldReading(const FieldInputs& inputs, const NodeConfig& config) {
     Reading reading;
+    reading.rawPresent = true;
+    reading.raw10 = inputs.rawSoil10;
+    reading.raw30 = inputs.rawSoil30;
     if (rawIsFault(inputs.rawSoil10, config.soil10)) reading.markFault(Field::Soil);
     else reading.set(Field::Soil, percentFromRaw(inputs.rawSoil10, config.soil10));
     if (rawIsFault(inputs.rawSoil30, config.soil30)) reading.markFault(Field::Soil30);
@@ -114,7 +126,7 @@ Reading buildClimateReading(const ClimateInputs& inputs, const NodeConfig& confi
     }
     if (inputs.luxOk) reading.set(Field::Lux, inputs.lux);
     else reading.markFault(Field::Lux);
-    reading.set(Field::Rain, rainPercent(inputs.rainRaw, inputs.rainWet, config.rain));
+    if (config.rainSensor) reading.set(Field::Rain, rainPercent(inputs.rainRaw, inputs.rainWet, config.rain));
     return reading;
 }
 

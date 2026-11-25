@@ -143,6 +143,12 @@ size_t encodeSensor(char* out, size_t capacity, const char* deviceId, Mode mode,
         }
         writer.add("]");
     }
+    if (reading.stimulus) {
+        writer.add(",\"stimulus\":true");
+        if (reading.probePresent && inRange(reading.probeMoisture, 0.0, 100.0)) writer.add(",\"probe_moisture\":%.2f", reading.probeMoisture);
+        if (reading.rawPresent && reading.raw10 >= 0 && reading.raw10 <= 4095) writer.add(",\"probe_raw\":%d", reading.raw10);
+        if (reading.rawPresent && reading.raw30 >= 0 && reading.raw30 <= 4095) writer.add(",\"probe_raw_30\":%d", reading.raw30);
+    }
     writer.add(",\"source\":\"%s\",\"msg_id\":\"%s\"}", SOURCE_ESP32, msgId);
     return writer.finish();
 }
@@ -166,14 +172,41 @@ size_t encodePower(char* out, size_t capacity, const char* deviceId, Mode mode, 
     return writer.finish();
 }
 
-size_t encodeStatus(char* out, size_t capacity, const char* node, uint64_t epochMs, size_t bufferLen, double uptimeS, int wifiRssi) {
+namespace {
+
+size_t encodeStatusFields(char* out, size_t capacity, const char* node, uint64_t epochMs, size_t bufferLen, double uptimeS, int wifiRssi, Mode mode, bool tls, const char* cfg, bool identity) {
     if (!timestampInRange(epochMs) || !inRange(uptimeS, 0.0, TS_MAX)) return 0;
     int rssi = wifiRssi < -127 ? -127 : (wifiRssi > 20 ? 20 : wifiRssi);
     Writer writer(out, capacity);
     writer.add("{\"node\":\"%s\",\"ts\":", node);
     writer.timestamp(epochMs);
-    writer.add(",\"wan_state\":\"up\",\"queue_len\":%lu,\"uptime_s\":%.1f,\"buffer_len\":%lu,\"wifi_rssi\":%d}", static_cast<unsigned long>(bufferLen), uptimeS, static_cast<unsigned long>(bufferLen), rssi);
+    writer.add(",\"wan_state\":\"up\",\"queue_len\":%lu,\"uptime_s\":%.1f,\"buffer_len\":%lu,\"wifi_rssi\":%d", static_cast<unsigned long>(bufferLen), uptimeS, static_cast<unsigned long>(bufferLen), rssi);
+    if (identity) {
+        writer.add(",\"arch\":\"%s\",\"tls\":%s", modeName(mode), tls ? "true" : "false");
+        if (cfg != nullptr && cfg[0] != '\0') writer.add(",\"cfg\":\"%s\"", cfg);
+    }
+    writer.add("}");
     return writer.finish();
+}
+
+}
+
+size_t encodeStatus(char* out, size_t capacity, const char* node, uint64_t epochMs, size_t bufferLen, double uptimeS, int wifiRssi) {
+    return encodeStatusFields(out, capacity, node, epochMs, bufferLen, uptimeS, wifiRssi, Mode::Invalid, false, nullptr, false);
+}
+
+size_t encodeLinkLost(char* out, size_t capacity, const char* node, uint64_t epochMs) {
+    if (!timestampInRange(epochMs)) return 0;
+    Writer writer(out, capacity);
+    writer.add("{\"node\":\"%s\",\"ts\":", node);
+    writer.timestamp(epochMs);
+    writer.add(",\"wan_state\":\"up\",\"queue_len\":0,\"event\":\"link_lost\",\"target\":\"hub\"}");
+    return writer.finish();
+}
+
+size_t encodeNodeStatus(char* out, size_t capacity, const char* node, uint64_t epochMs, size_t bufferLen, double uptimeS, int wifiRssi, Mode mode, bool tls, const char* cfg) {
+    if (mode == Mode::Invalid) return 0;
+    return encodeStatusFields(out, capacity, node, epochMs, bufferLen, uptimeS, wifiRssi, mode, tls, cfg, true);
 }
 
 }

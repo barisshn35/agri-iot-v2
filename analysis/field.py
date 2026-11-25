@@ -17,6 +17,10 @@ MEASURED_FIELDS = ("soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c",
 FAULT_SEPARATOR = ";"
 FAULT_EVENTS = {"wan": ("wan_down", "wan_up"), "hub": ("link_lost", "link_back"), "node": ("node_lost", "node_back")}
 SAFETY_SUFFIXES = (".link_lost", ".max_run", ".no_flow")
+LINK_LOST_SUFFIX = ".link_lost"
+LINK_LOST_ARCHES = ("fog", "cloud")
+LINK_LOST_FAULTS = ("hub",)
+NOT_APPLICABLE = "n/a"
 ENERGY_NODE = "n1"
 F1_MEANS = ("n1_mwh_per_h", "n1_mean_power_mw", "latency_p50_ms", "latency_p95_ms", "field_exit_mb_per_h", "wan_rx_mb_per_h", "mgmt_mb_per_h", "wifi_mb_per_h", "wan_messages_per_h")
 F2_MEANS = ("decisions_during_fault", "safety_events", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s")
@@ -47,13 +51,35 @@ def fault_counts(frame: pd.DataFrame) -> dict[tuple[str, str], int]:
     return counts
 
 
+def link_lost_applies(fault: str, arch: str) -> bool:
+    return fault in LINK_LOST_FAULTS and arch in LINK_LOST_ARCHES
+
+
+def stimulus_run(run: Run) -> bool:
+    config = run.meta.get("config") if isinstance(run.meta.get("config"), dict) else {}
+    return bool(config.get("stimulus"))
+
+
+def real_probe(frame: pd.DataFrame) -> pd.DataFrame:
+    if "stimulus" not in frame.columns or "soil_moisture" not in frame.columns:
+        return frame
+    flagged = frame["stimulus"].astype(str).str.lower() == "true"
+    if not flagged.any():
+        return frame
+    frame = frame.copy()
+    probe = pd.to_numeric(frame["probe_moisture"], errors="coerce") if "probe_moisture" in frame.columns else pd.Series(np.nan, index=frame.index)
+    frame["soil_moisture"] = frame["soil_moisture"].astype(object)
+    frame.loc[flagged, "soil_moisture"] = probe[flagged]
+    return frame
+
+
 def sensor_summary(ds: Dataset) -> pd.DataFrame:
     parts = []
     for run in ds.included("f1") + ds.included("f2"):
         frame = ds.read(run, "readings.csv", GROUP_SENSORS)
         if frame is not None:
             inside = pd.to_numeric(frame["ts"], errors="coerce").between(run.window_start, run.window_end)
-            parts.append(frame[inside].assign(field_matrix=run.matrix))
+            parts.append(real_probe(frame[inside]).assign(field_matrix=run.matrix))
     rows = []
     if parts:
         joined = pd.concat(parts, ignore_index=True)
@@ -94,7 +120,7 @@ def _f1_row(ds: Dataset, run: Run, params: Params) -> dict[str, Any] | None:
     hours = run.window_s / 3600.0
     megabytes = lambda column: float(pd.to_numeric(row[column], errors="coerce")) / 1e6 / hours  # noqa: E731
     wifi = (float(pd.to_numeric(row["wifi_tx_bytes"], errors="coerce")) + float(pd.to_numeric(row["wifi_rx_bytes"], errors="coerce"))) / 1e6 / hours
-    return {"run_id": run.run_id, "arch": run.arch, "tls": run.tls, "rep": run.rep, "power_samples": energy["n"], "covered_s": energy["covered_s"], "gap_s": energy["gap_s"],
+    return {"run_id": run.run_id, "arch": run.arch, "tls": run.tls, "rep": run.rep, "stimulus": stimulus_run(run), "power_samples": energy["n"], "covered_s": energy["covered_s"], "gap_s": energy["gap_s"],
             "n1_mwh_per_h": energy["energy_mwh"] / energy["covered_s"] * 3600 if energy["covered_s"] > 0 else np.nan, "n1_mean_power_mw": energy["mean_power_mw"],
             "n_results": latency.size, "latency_p50_ms": p50, "latency_p95_ms": p95, "field_exit_mb_per_h": megabytes("wan_tx_bytes"), "wan_rx_mb_per_h": megabytes("wan_rx_bytes"),
             "mgmt_mb_per_h": megabytes("mgmt_bytes"), "wifi_mb_per_h": wifi, "wan_messages_per_h": float(pd.to_numeric(row["wan_messages"], errors="coerce")) / hours}
@@ -102,7 +128,7 @@ def _f1_row(ds: Dataset, run: Run, params: Params) -> dict[str, Any] | None:
 
 def f1_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
     rows = [row for row in (_f1_row(ds, run, params) for run in ds.included("f1")) if row is not None]
-    columns = ["run_id", "arch", "tls", "rep", "power_samples", "covered_s", "gap_s", "n1_mwh_per_h", "n1_mean_power_mw", "n_results", "latency_p50_ms", "latency_p95_ms",
+    columns = ["run_id", "arch", "tls", "rep", "stimulus", "power_samples", "covered_s", "gap_s", "n1_mwh_per_h", "n1_mean_power_mw", "n_results", "latency_p50_ms", "latency_p95_ms",
                "field_exit_mb_per_h", "wan_rx_mb_per_h", "mgmt_mb_per_h", "wifi_mb_per_h", "wan_messages_per_h"]
     runs = sort_frame(pd.DataFrame(rows, columns=columns), ["arch", "tls", "rep"])
     aggregated = []
@@ -186,26 +212,38 @@ def _f2_row(ds: Dataset, run: Run) -> dict[str, Any] | None:
     else:
         ds.issue(run, "warning", "no_expected_readings", "meta.json has no expected_readings, data loss is unknown")
     down, up = FAULT_EVENTS[run.fault]
-    return {"run_id": run.run_id, "fault": run.fault, "fault_s": run.fault_s, "arch": run.arch, "rep": run.rep, "start_ts": start, "end_ts": end, "decisions_during_fault": int((~safety).sum()),
-            "safety_events": int(safety.sum()), "pump_state_at_end": state, "pump_open_s": opened, "lost_readings": lost, "loss_pct": loss,
-            "detection_s": _first_after(events, down, start), "recovery_s": _first_after(events, up, end)}
+    detection = _first_after(events, down, start)
+    if not np.isfinite(detection):
+        ds.issue(run, "warning", "no_detection", f"no {down} event after the fault start, detection time is unknown")
+    if link_lost_applies(run.fault, run.arch):
+        closed = bool(inside["msg_id"].astype(str).str.endswith(LINK_LOST_SUFFIX).any())
+        link_lost = "yes" if closed else "missing"
+        if not closed:
+            ds.issue(run, "warning", "no_link_lost", "the pump was not closed with .link_lost during the hub fault")
+    else:
+        link_lost = NOT_APPLICABLE
+    return {"run_id": run.run_id, "fault": run.fault, "fault_s": run.fault_s, "arch": run.arch, "rep": run.rep, "stimulus": stimulus_run(run), "start_ts": start, "end_ts": end, "decisions_during_fault": int((~safety).sum()),
+            "safety_events": int(safety.sum()), "link_lost_close": link_lost, "pump_state_at_end": state, "pump_open_s": opened, "lost_readings": lost, "loss_pct": loss,
+            "detection_s": detection, "recovery_s": _first_after(events, up, end)}
 
 
 def f2_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
     rows = [row for row in (_f2_row(ds, run) for run in ds.included("f2")) if row is not None]
-    columns = ["run_id", "fault", "fault_s", "arch", "rep", "start_ts", "end_ts", "decisions_during_fault", "safety_events", "pump_state_at_end", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s"]
+    columns = ["run_id", "fault", "fault_s", "arch", "rep", "stimulus", "start_ts", "end_ts", "decisions_during_fault", "safety_events", "link_lost_close", "pump_state_at_end", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s"]
     runs = pd.DataFrame(rows, columns=columns)
     runs = sort_frame(runs, ["fault", "fault_s", "arch", "rep"])
     aggregated = []
     for fault in FAULTS:
         for (fault_s, arch), part in sort_frame(runs[runs["fault"] == fault], ["fault_s", "arch"]).groupby(["fault_s", "arch"], sort=False):
+            applicable = link_lost_applies(fault, arch)
             row: dict[str, Any] = {"fault": fault, "fault_s": fault_s, "arch": arch, "n_runs": len(part),
-                                   "pump_open_at_end_runs": int((part["pump_state_at_end"] == "open").sum())}
+                                   "pump_open_at_end_runs": int((part["pump_state_at_end"] == "open").sum()),
+                                   "link_lost_close": f"{int((part['link_lost_close'] == 'yes').sum())}/{len(part)}" if applicable else NOT_APPLICABLE}
             for column in F2_MEANS:
                 mean, low, high = stats.bootstrap_mean_ci(part[column], seed=params.seed, key=("f2", column, fault, fault_s, arch), ci=params.ci, n_boot=params.n_boot)
                 row.update({column: mean, f"{column}_lo": low, f"{column}_hi": high})
             aggregated.append(row)
-    summary_columns = ["fault", "fault_s", "arch", "n_runs", "pump_open_at_end_runs"] + [f"{name}{suffix}" for name in F2_MEANS for suffix in ("", "_lo", "_hi")]
+    summary_columns = ["fault", "fault_s", "arch", "n_runs", "pump_open_at_end_runs", "link_lost_close"] + [f"{name}{suffix}" for name in F2_MEANS for suffix in ("", "_lo", "_hi")]
     return runs, pd.DataFrame(aggregated, columns=summary_columns)
 
 
@@ -213,6 +251,7 @@ def f2_chart(table: pd.DataFrame) -> dict[str, Any]:
     return panel.table_chart(
         "rq2_field_f2_table", panel.text("Field F2: behaviour during component faults", "Saha F2: bileşen arızası sırasında davranış"), "field_f2.csv", table,
         (("fault", "Fault", "Arıza"), ("fault_s", "Length s", "Süre sn"), ("arch", "Architecture", "Mimari"), ("n_runs", "Runs", "Koşu"), ("decisions_during_fault", "Decisions", "Karar"),
-         ("pump_open_s", "Pump open s", "Pompa açık sn"), ("pump_open_at_end_runs", "Runs with pump open at end", "Sonda pompa açık koşu"), ("lost_readings", "Lost readings", "Kayıp okuma"), ("loss_pct", "Loss %", "Kayıp %"),
+         ("link_lost_close", ".link_lost close", ".link_lost kapanışı"), ("pump_open_s", "Pump open s", "Pompa açık sn"), ("pump_open_at_end_runs", "Runs with pump open at end", "Sonda pompa açık koşu"), ("lost_readings", "Lost readings", "Kayıp okuma"), ("loss_pct", "Loss %", "Kayıp %"),
          ("detection_s", "Detection s", "Algılama sn"), ("recovery_s", "Recovery s", "Toparlanma sn")),
-        note=panel.text("Physical system, never merged with virtual results.", "Fiziksel sistem; sanal sonuçlarla birleştirilmez."))
+        note=panel.text("Physical system, never merged with virtual results. .link_lost close: n/a where the design keeps the pump on the node (edge) or the link to the hub stays up (wan, node); not counted as missing.",
+                        "Fiziksel sistem; sanal sonuçlarla birleştirilmez. .link_lost kapanışı: pompanın düğümde kaldığı (edge) ya da hub bağlantısının sürdüğü (wan, node) durumlarda uygulanamaz (n/a); eksik veri sayılmaz."))

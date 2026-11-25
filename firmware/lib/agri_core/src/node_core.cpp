@@ -12,6 +12,7 @@ NodeCore::NodeCore(NodeHost& host, const Identity& identity, const NodeConfig& c
       rule_(defaultRuleConfig()),
       pump_(config.pump),
       reporter_(config.edge.summaryPeriodUs),
+      stimulus_(),
       relayOn_(false),
       seq_(0),
       withheld_(0),
@@ -107,7 +108,28 @@ void NodeCore::rememberReading(const char* msgId, uint64_t epochMs) {
     recentNext_ = (recentNext_ + 1) % RECENT_READINGS;
 }
 
-void NodeCore::onReading(const Reading& reading, uint64_t sampledUs) {
+void NodeCore::setStimulus(const StimulusConfig& stimulus) {
+    stimulus_ = stimulus;
+}
+
+bool NodeCore::stimulusActive() const {
+    double moisture = 0.0;
+    return identity_.role == Role::Field && stimulusMoisture(stimulus_, host_.epochMs(), moisture);
+}
+
+Reading NodeCore::withStimulus(const Reading& reading) {
+    double moisture = 0.0;
+    if (identity_.role != Role::Field || !stimulusMoisture(stimulus_, host_.epochMs(), moisture)) return reading;
+    Reading value = reading;
+    value.stimulus = true;
+    value.probePresent = reading.has(Field::Soil);
+    value.probeMoisture = reading.has(Field::Soil) ? reading.get(Field::Soil) : 0.0;
+    value.set(Field::Soil, moisture);
+    return value;
+}
+
+void NodeCore::onReading(const Reading& measured, uint64_t sampledUs) {
+    Reading reading = withStimulus(measured);
     if (sendsRawReadings(identity_.mode)) {
         char msgId[MSG_ID_CAPACITY];
         emitReading(reading, sampledUs, msgId);
@@ -132,6 +154,7 @@ void NodeCore::runRule(const Reading& reading, uint64_t sampledUs) {
     }
     double decisionMs = (host_.monotonicUs() - sampledUs) / 1000.0;
     Report report = reporter_.feed(reading, sampledUs, result != RuleResult::None);
+    if (report.send) report.value.copyStimulus(reading);
     char msgId[MSG_ID_CAPACITY];
     msgId[0] = '\0';
     if (report.send) emitReading(report.value, sampledUs, msgId);
@@ -180,13 +203,22 @@ void NodeCore::onCommand(const char* json, size_t length) {
 }
 
 void NodeCore::onLinkChanged(bool up) {
+    if (!up) {
+        uint64_t epochNow = host_.epochMs();
+        char json[PAYLOAD_CAPACITY];
+        size_t length = epochNow == 0 ? 0 : encodeLinkLost(json, sizeof(json), deviceId_, epochNow);
+        if (length > 0) {
+            host_.emit(MessageKind::Status, json, length);
+        } else {
+            ++withheld_;
+        }
+    }
     if (!up && closesPumpOnLinkLoss(identity_.mode) && identity_.role == Role::Field) {
         applyEvent(pump_.safetyClose(host_.monotonicUs(), PumpCause::LinkLost));
     }
 }
 
 void NodeCore::onPowerSample(double currentMa, double voltageV) {
-    if (identity_.role != Role::Field) return;
     powerCurrentSum_ += currentMa;
     powerVoltageSum_ += voltageV;
     if (++powerSamples_ < POWER_PUBLISH_SAMPLES) return;
@@ -219,7 +251,7 @@ void NodeCore::tick(uint32_t pulses, uint64_t firstPulseUs) {
 size_t NodeCore::buildHeartbeat(char* out, size_t capacity, size_t bufferLen, int wifiRssi) {
     uint64_t epochNow = host_.epochMs();
     if (epochNow == 0) return 0;
-    return encodeStatus(out, capacity, deviceId_, epochNow, bufferLen, host_.monotonicUs() / 1000000.0, wifiRssi);
+    return encodeNodeStatus(out, capacity, deviceId_, epochNow, bufferLen, host_.monotonicUs() / 1000000.0, wifiRssi, identity_.mode, identity_.tls, identity_.cfg);
 }
 
 }

@@ -17,7 +17,7 @@ ENERGY_NODE = "n1"
 CLIMATE_NODE = "n2"
 RAW_BROKERS = ("hub", "cloud")
 FIELD_TOPICS = ("agri/results/+", "agri/actuator/+", "agri/anomaly/+", "agri/status/+", "agri/sensors/+", "agri/power/+")
-READING_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c", "humidity", "pressure_hpa", "lux", "rain", "sensor_faults", "rx_ts"]
+READING_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c", "humidity", "pressure_hpa", "lux", "rain", "sensor_faults", "stimulus", "probe_moisture", "probe_raw", "probe_raw_30", "rx_ts"]
 POWER_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "arch", "tls", "current_ma", "voltage_v", "power_mw", "rx_ts"]
 TRAFFIC_COLUMNS = ["run_id", "ts_start", "ts_end", "wan_tx_bytes", "wan_rx_bytes", "wan_messages", "mgmt_bytes", "wifi_tx_bytes", "wifi_rx_bytes"]
 FAULT_COLUMNS = ["run_id", "fault", "target", "requested_s", "start_ts", "end_ts", "exit_code"]
@@ -215,6 +215,8 @@ def read_field_messages(run_dir: Path, run_id: str, arch: str, brokers: Sequence
                 messages.anomaly.add(f"{message['device_id']}|{message['msg_id']}", base)
             elif kind == "sensor":
                 row = {**base, "sensor_faults": FAULT_SEPARATOR.join(message.get("sensor_faults", []))}
+                if "stimulus" in message:
+                    row["stimulus"] = str(message["stimulus"]).lower()
                 messages.readings.add(f"{message['device_id']}|{message['msg_id']}", row)
             elif kind == "actuator":
                 messages.actuators.add(f"{message['device_id']}|{message['msg_id']}|{message['action']}", base)
@@ -251,6 +253,35 @@ def firmware_check(messages: FieldMessages, arch: str, tls: bool) -> dict[str, A
         "n1_tls": energy_tls,
         "n2_arch": climate_arch,
         "n2_tls_checked": False,
+        "detail": "; ".join(problems + missing),
+    }
+
+
+def config_check(messages: FieldMessages, cfgs: Mapping[str, str | None], arch: str, tls: bool, start: float, end: float) -> dict[str, Any]:
+    problems = []
+    heartbeats = {}
+    for device in (ENERGY_NODE, CLIMATE_NODE):
+        beats = [row for row in messages.status.rows if row["node"] == device and "event" not in row and start <= float(row["ts"]) <= end]
+        heartbeats[device] = len(beats)
+        wrong_cfg = sorted({str(row.get("cfg")) for row in beats if row.get("cfg") != cfgs.get(device)})
+        if wrong_cfg:
+            problems.append(f"{device} heartbeats carry cfg {wrong_cfg}, published {cfgs.get(device)}")
+        wrong_arch = sorted({str(row.get("arch")) for row in beats if row.get("arch") != arch})
+        if wrong_arch:
+            problems.append(f"{device} heartbeats report arch {wrong_arch}, planned {arch}")
+        wrong_tls = sorted({str(row.get("tls")) for row in beats if row.get("tls") is not tls})
+        if wrong_tls:
+            problems.append(f"{device} heartbeats report tls {wrong_tls}, planned {tls}")
+    readings = [row for row in messages.readings.rows if row["device_id"] == ENERGY_NODE and start <= float(row["ts"]) <= end]
+    plain = sum(1 for row in readings if row.get("stimulus") != "true")
+    if plain:
+        problems.append(f"{ENERGY_NODE} sent {plain} readings without the stimulus")
+    missing = [f"no heartbeat from {device} in the window" for device, count in heartbeats.items() if count == 0]
+    return {
+        "status": "fail" if problems else "missing" if missing else "pass",
+        "cfg": dict(cfgs),
+        "heartbeats": heartbeats,
+        "stimulus_readings": len(readings) - plain,
         "detail": "; ".join(problems + missing),
     }
 

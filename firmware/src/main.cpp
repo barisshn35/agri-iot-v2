@@ -16,6 +16,7 @@
 
 #include "backoff.h"
 #include "byte_ring.h"
+#include "calibration.h"
 #include "node_core.h"
 #include "secrets.h"
 
@@ -44,7 +45,18 @@ public:
     }
 };
 
-NodeConfig config = defaultNodeConfig();
+NodeConfig makeConfig() {
+    NodeConfig value = defaultNodeConfig();
+    value.soil10.dryRaw = calibration::SOIL10_DRY_RAW;
+    value.soil10.wetRaw = calibration::SOIL10_WET_RAW;
+    value.soil30.dryRaw = calibration::SOIL30_DRY_RAW;
+    value.soil30.wetRaw = calibration::SOIL30_WET_RAW;
+    value.pulsesPerLitre = calibration::PULSES_PER_LITRE;
+    value.rainSensor = calibration::RAIN_SENSOR;
+    return value;
+}
+
+NodeConfig config = makeConfig();
 
 volatile uint32_t flowPulses = 0;
 volatile uint64_t flowFirstUs = 0;
@@ -111,6 +123,11 @@ Backoff mqttBackoff(RECONNECT_BASE_MS, RECONNECT_MAX_MS);
 bool linkUp = false;
 bool ntpStarted = false;
 char commandTopic[TOPIC_BYTES];
+char configTopic[TOPIC_BYTES];
+RuntimeConfig runtime;
+char pendingConfig[CONFIG_JSON_CAPACITY];
+size_t pendingConfigLength = 0;
+bool configPending = false;
 
 PendingCommand commands[COMMAND_QUEUE];
 int commandHead = 0;
@@ -146,7 +163,74 @@ uint32_t nextBootCount() {
     return boot;
 }
 
-void onMqttMessage(MQTTClient*, char*, char* bytes, int length) {
+bool runtimeConfigEnabled() {
+    return RUNTIME_CONFIG == 1;
+}
+
+RuntimeConfig loadRuntimeConfig(Mode buildMode, bool buildTls) {
+    RuntimeConfig loaded = buildDefaultRuntimeConfig(buildMode, buildTls);
+    if (!runtimeConfigEnabled()) return loaded;
+    Preferences preferences;
+    if (!preferences.begin("agri-cfg", true)) {
+        Serial.println("config: no stored configuration, using the build flags");
+        return loaded;
+    }
+    char json[CONFIG_JSON_CAPACITY];
+    size_t length = preferences.getString("json", json, sizeof(json));
+    preferences.end();
+    RuntimeConfig selected = selectRuntimeConfig(json, length > 0 ? length - 1 : 0, buildMode, buildTls);
+    if (selected.cfg[0] != '\0') {
+        Serial.printf("config: stored cfg %s\n", selected.cfg);
+    } else {
+        Serial.println("config: no valid stored configuration, using the build flags");
+    }
+    return selected;
+}
+
+bool saveRuntimeConfig(const char* json) {
+    Preferences preferences;
+    if (!preferences.begin("agri-cfg", false)) return false;
+    bool saved = preferences.putString("json", json) > 0;
+    preferences.end();
+    return saved;
+}
+
+void serviceConfig() {
+    if (!configPending) return;
+    configPending = false;
+    RuntimeConfig incoming;
+    if (!parseRuntimeConfig(pendingConfig, pendingConfigLength, incoming)) {
+        Serial.println("config: invalid configuration ignored");
+        return;
+    }
+    switch (compareRuntimeConfig(runtime, incoming, secrets::MQTT_CA_PEM[0] != '\0')) {
+        case ConfigAction::Keep:
+            return;
+        case ConfigAction::Ignore:
+            Serial.printf("config: cfg %s needs TLS and MQTT_CA_PEM is empty, ignored\n", incoming.cfg);
+            return;
+        case ConfigAction::Restart:
+            break;
+    }
+    if (!saveRuntimeConfig(pendingConfig)) {
+        Serial.println("config: NVS write failed, configuration not applied");
+        return;
+    }
+    Serial.printf("config: cfg %s mode %s tls %s stimulus %s, restarting\n", incoming.cfg, modeName(incoming.mode), incoming.tls ? "on" : "off", incoming.stimulus.on ? "on" : "off");
+    mqtt.disconnect();
+    delay(200);
+    ESP.restart();
+}
+
+void onMqttMessage(MQTTClient*, char* topic, char* bytes, int length) {
+    if (runtimeConfigEnabled() && strcmp(topic, configTopic) == 0) {
+        if (length <= 0 || static_cast<size_t>(length) >= sizeof(pendingConfig)) return;
+        memcpy(pendingConfig, bytes, static_cast<size_t>(length));
+        pendingConfig[length] = '\0';
+        pendingConfigLength = static_cast<size_t>(length);
+        configPending = true;
+        return;
+    }
     if (length <= 0 || static_cast<size_t>(length) >= PAYLOAD_CAPACITY || commandCount >= COMMAND_QUEUE) return;
     PendingCommand& slot = commands[(commandHead + commandCount) % COMMAND_QUEUE];
     memcpy(slot.json, bytes, static_cast<size_t>(length));
@@ -173,7 +257,8 @@ void beginFieldSensors() {
 }
 
 void beginClimateSensors() {
-    pinMode(PIN_RAIN_DO, INPUT);
+    if (config.rainSensor) pinMode(PIN_RAIN_DO, INPUT);
+    ina219Ok = ina219.begin();
     uint8_t address = I2C_BME280_LOW;
     uint8_t chipId = readChipId(address);
     if (chipId == 0) {
@@ -233,6 +318,7 @@ void serviceMqtt(uint32_t nowMs) {
     }
     if (mqtt.connect(core->deviceId(), core->deviceId(), secrets::MQTT_PASSWORD)) {
         if (acceptsCommands(mode) && role == Role::Field) mqtt.subscribe(commandTopic, 1);
+        if (runtimeConfigEnabled()) mqtt.subscribe(configTopic, 1);
         setLink(true);
     }
 }
@@ -268,6 +354,7 @@ void sampleField(uint64_t sampledUs) {
     FieldInputs inputs;
     inputs.rawSoil10 = readAdcAverage(PIN_SOIL_10CM);
     inputs.rawSoil30 = readAdcAverage(PIN_SOIL_30CM);
+    Serial.printf("raw soil10=%d soil30=%d\n", inputs.rawSoil10, inputs.rawSoil30);
     inputs.soilTempC = soilTemp;
     inputs.soilTempPending = soilTempPending;
     core->onReading(buildFieldReading(inputs, config), sampledUs);
@@ -281,8 +368,13 @@ void sampleClimate(uint64_t sampledUs) {
     inputs.pressureHpa = bmeOk ? bme.readPressure() / 100.0 : NAN;
     inputs.lux = luxOk ? lightMeter.readLightLevel() : -1.0;
     inputs.luxOk = luxOk && inputs.lux >= 0.0;
-    inputs.rainRaw = readAdcAverage(PIN_RAIN_AO);
-    inputs.rainWet = digitalRead(PIN_RAIN_DO) == LOW;
+    inputs.rainRaw = 0;
+    inputs.rainWet = false;
+    if (config.rainSensor) {
+        inputs.rainRaw = readAdcAverage(PIN_RAIN_AO);
+        inputs.rainWet = digitalRead(PIN_RAIN_DO) == LOW;
+        Serial.printf("raw rain=%d do=%d\n", inputs.rainRaw, inputs.rainWet ? 1 : 0);
+    }
     core->onReading(buildClimateReading(inputs, config), sampledUs);
 }
 
@@ -297,7 +389,7 @@ void serviceSensors(uint32_t nowMs) {
             sampleClimate(sampledUs);
         }
     }
-    if (role == Role::Field && ina219Ok && nowMs - lastPowerMs >= POWER_SAMPLE_INTERVAL_MS) {
+    if (ina219Ok && nowMs - lastPowerMs >= POWER_SAMPLE_INTERVAL_MS) {
         lastPowerMs = nowMs;
         double voltage = ina219.getBusVoltage_V() + ina219.getShuntVoltage_mV() / 1000.0;
         core->onPowerSample(ina219.getCurrent_mA(), voltage);
@@ -342,22 +434,28 @@ void setup() {
     esp_task_wdt_add(nullptr);
 
     role = parseRole(NODE_ROLE);
-    mode = parseMode(MODE);
+    Mode buildMode = parseMode(MODE);
+    bool buildTls = false;
     if (role == Role::Invalid) haltOnBadBuild("NODE_ROLE");
-    if (mode == Mode::Invalid) haltOnBadBuild("MODE");
-    if (!parseTls(MQTT_TLS, tlsEnabled)) haltOnBadBuild("MQTT_TLS");
+    if (buildMode == Mode::Invalid) haltOnBadBuild("MODE");
+    if (!parseTls(MQTT_TLS, buildTls)) haltOnBadBuild("MQTT_TLS");
+    runtime = loadRuntimeConfig(buildMode, buildTls);
+    mode = runtime.mode;
+    tlsEnabled = runtime.tls;
 
     Identity identity;
     identity.role = role;
     identity.mode = mode;
     identity.tls = tlsEnabled;
     identity.boot = nextBootCount();
+    strcpy(identity.cfg, runtime.cfg);
     static NodeCore instance(host, identity, config);
     core = &instance;
     core->begin();
+    core->setStimulus(runtime.stimulus);
     if (role == Role::Climate) pinMode(PIN_RELAY, INPUT);
 
-    Serial.printf("node %s role %s mode %s tls %s boot %lu mac %s\n", core->deviceId(), NODE_ROLE, MODE, MQTT_TLS, static_cast<unsigned long>(identity.boot), WiFi.macAddress().c_str());
+    Serial.printf("node %s role %s mode %s tls %s boot %lu mac %s cfg %s\n", core->deviceId(), NODE_ROLE, modeName(mode), tlsEnabled ? "on" : "off", static_cast<unsigned long>(identity.boot), WiFi.macAddress().c_str(), runtime.cfg[0] != '\0' ? runtime.cfg : "build");
     if (secrets::WIFI_PASSWORD[0] == '\0') Serial.println("error: secrets are empty, the node stays offline");
 
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
@@ -369,6 +467,7 @@ void setup() {
     }
 
     commandTopicFor(commandTopic, sizeof(commandTopic), core->deviceId());
+    configTopicFor(configTopic, sizeof(configTopic), core->deviceId());
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(false);
@@ -391,6 +490,7 @@ void loop() {
     tickPump();
     serviceWifi(nowMs);
     serviceMqtt(nowMs);
+    serviceConfig();
     drainCommands();
     tickPump();
     serviceSensors(nowMs);

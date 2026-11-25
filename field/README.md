@@ -6,6 +6,7 @@ Scripts for the hub laptop: Ubuntu 24.04 amd64, the Fog stack (`infra/compose/hu
 |---|---|
 | `prepare-hub.sh` | Prepares the laptop. Idempotent, `--dry-run` |
 | `switch-mode.sh` | Applies a mode to the hub stack through `infra/compose/switch-placement.sh` |
+| `node-config.sh` | Publishes the retained run-time configuration of a node: mode, TLS, stimulus |
 | `fault.sh` | Injects a WAN, hub or node fault and always restores it |
 | `wan-counter.sh` | Counts bytes between hub and Cloud, and tunnel bytes separately |
 | `templates/` | hostapd, dnsmasq, systemd-networkd, NetworkManager, logind, Docker drop-in |
@@ -64,7 +65,16 @@ Calls `switch-placement.sh <mode> --vm hub --net-profile clear --set DEVICE_FILT
 
 `DEVICE_FILTER=n1` limits only the decision service. N2 has no soil sensor and sends no `soil_moisture`, so it never gets a rule decision, and it gets no anomaly score either. The gateway does not take the variable, so N2 readings, power and heartbeats still flow.
 
-`MODE` is a firmware build flag. A mode change is not finished until both nodes are reflashed, so the script prints the `pio` commands. `--tls` only selects the printed environment.
+The hub stack is the same for both TLS states: 1883 and 8883 stay open with the same users and ACL. The node mode comes from `node-config.sh`. The printed `pio` commands are for the fixed builds of the flash path, and `--tls` only selects the printed environment.
+
+## node-config.sh
+
+```
+field/node-config.sh <n1|n2> --arch <edge|fog|cloud> --tls <on|off> [--stimulus EPOCH:PERIOD_S:DRY_S:DRY_PCT:WET_PCT] [--run-id ID] [--dry-run]
+field/node-config.sh <n1|n2> --clear [--dry-run]
+```
+
+Publishes a retained QoS 1 message on `field/config/<device>` to 127.0.0.1:1883 as user `hub`, password `FIELD_STATUS_MQTT_PASSWORD` from `infra/compose/hub/.env`, passed in a temporary configuration file and never on the command line. `cfg` is the first 12 hex digits of the SHA-256 of device, run id and settings, so every run gets a new one and the node restarts into a fresh boot. Standard output has `device=<n> cfg=<id>` and `payload=<json>`. `--clear` removes the retained message. Exit codes: 0 published, 1 publish failed or no password, 2 arguments.
 
 ## fault.sh
 

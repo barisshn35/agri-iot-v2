@@ -23,10 +23,10 @@ Only the hub connects to the cloud (NSX DNAT 8883, TLS).
 
 | Node | Role | Hardware |
 |---|---|---|
-| N1 | `field` | Soil moisture GPIO34 (10 cm), GPIO35 (30 cm), DS18B20 GPIO4, YF-S201 GPIO27, relay GPIO26 to 5 V pump, INA219 on I2C GPIO21/22 at 0x40 |
-| N2 | `climate` | BME280 at 0x76 or 0x77, BH1750 at 0x23, rain AO GPIO34 and DO GPIO25 |
+| N1 | `field` | Soil moisture GPIO34 (10 cm), GPIO35 (30 cm), DS18B20 GPIO4, YF-S401 GPIO27, D4184 MOSFET GPIO26 to 5 V pump, INA219 on I2C GPIO21/22 at 0x40 |
+| N2 | `climate` | BME280 at 0x76 or 0x77, BH1750 at 0x23, optional INA219 at 0x40. Optional rain sensor AO GPIO34 and DO GPIO25, not fitted in the testbed, `rain` is then not sent |
 
-Build flags: `NODE_ROLE=field|climate`, `MODE=edge|fog|cloud`, `MQTT_TLS=off|on`. `t_actuator` is the moment the flow starts.
+Build flags: `NODE_ROLE=field|climate`, `MODE=edge|fog|cloud`, `MQTT_TLS=off|on`, `RUNTIME_CONFIG=on|off`. With the run-time images `field` and `climate`, mode, TLS and the stimulus come from the retained hub topic `field/config/<device>` and survive a reboot in NVS; `firmware/README.md` has the details. `t_actuator` is the moment the flow starts.
 
 | MODE | Behaviour |
 |---|---|
@@ -105,13 +105,14 @@ Fill the passwords and `UPSTREAM_MQTT_HOST` with the public NSX address, not 10.
 
 ### Before a campaign
 
-- Reflash both nodes for the first run. The orchestrator asks again whenever mode or TLS changes, because `MODE` and `MQTT_TLS` are build flags.
+- Flash `field` on N1 and `climate` on N2 once, and again only when the firmware changes. The orchestrator then sets mode, TLS and the stimulus before every run with `field/node-config.sh` and checks the heartbeats; a node that does not report the published `cfg`, `arch` and `tls` makes the run `invalid`. `--config-channel flash` keeps the old path with the fixed builds and a reflash prompt whenever mode or TLS changes.
 - On Monitoring: create the orchestrator SSH key, install it on the hub with `prepare-hub.sh --ssh-pubkey-file` and on Cloud. Keep the password of the hub `monitor` user in `~/.agri-exp/hub-monitor.pass`. The hub holds no SSH key for Cloud or Monitoring.
 - Check the time: `chronyc sources` on the hub must show 10.20.0.10, which needs the tunnel up first.
 - Allow `sudo -n` for `field/fault.sh`, `field/wan-counter.sh` and `pkill` for that user on the hub.
 
 ## Limits
 
-- Results exist only per pump action. Real soil moves slowly, so a 15 min run can hold few or no latency samples unless the operator wets or dries the probe. A run without results stays `ok` with a warning.
+- Results exist only per pump action. Real soil moves slowly, so the runs use the stimulus: a 140 s square wave on the value fed to the rule, 6 full cycles in the 900 s F1 window, with the probe still recorded. In F2 the fault starts 15 s into a dry half, so the pump is open when it begins. A run without results stays `ok` with a warning.
+- `.link_lost` is expected only for the hub fault in `fog` and `cloud`. In `edge` the pump stays on the node by design, and the WAN and N2 faults leave the link to the hub up; analysis marks these cells `n/a`, not missing. `detection_s` is expected in every run.
 - Real nftables, hostapd, WireGuard, Mosquitto per-listener settings and Docker were not exercised by the tests.
 - Latency is `t_actuator - t_sensor`, both from the N1 clock, so it does not depend on the clock of the hub or Cloud. `t_decision` is on the clock of the deciding machine.
