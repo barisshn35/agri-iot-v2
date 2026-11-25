@@ -39,7 +39,7 @@ SYS = "$SYS/broker/uptime"
 def universe():
     topics = {SYS, "agri/other", "other/topic", "raw/agri"} | RESULTS
     for key in KEYS:
-        topics |= agri(AGRI_KINDS, KEYS) | {f"raw/agri/{kind}/{key}" for kind in RAW_KINDS}
+        topics |= agri(AGRI_KINDS, KEYS) | {f"raw/agri/{kind}/{key}" for kind in RAW_KINDS} | {f"field/config/{key}"}
         for edge in EDGES:
             topics |= raw_edge(edge, RAW_KINDS, key)
     return sorted(topics)
@@ -83,7 +83,7 @@ EXPECTED = {
         agri(["sensors", "actuator", "power"], ("n1", "n2")) | agri(["status"], HUB_STATUS),
     ),
     ("cloud", "exporter"): ({SYS}, set()),
-    ("hub", "device"): ({"raw/agri/cmd/n1"}, {f"raw/agri/{kind}/n1" for kind in UPLINK}),
+    ("hub", "device"): ({"raw/agri/cmd/n1", "field/config/n1"}, {f"raw/agri/{kind}/n1" for kind in UPLINK}),
     ("hub", "gateway"): (
         {f"raw/agri/{kind}/{key}" for kind in UPLINK for key in KEYS} | agri(["cmd"]),
         {f"raw/agri/cmd/{key}" for key in KEYS} | agri(UPLINK),
@@ -91,7 +91,7 @@ EXPECTED = {
     ("hub", "decision"): (DECISION_READ, DECISION_WRITE | {"agri/results/fog"}),
     ("hub", "monitor"): (MONITOR_READ, set()),
     ("hub", "exporter"): ({SYS}, set()),
-    ("hub", "hub"): (set(), {"agri/status/hub", "agri/status/fieldfog"}),
+    ("hub", "hub"): (set(), {"agri/status/hub", "agri/status/fieldfog", "field/config/n1", "field/config/n2"}),
     ("hub", "nodewatch"): ({f"raw/agri/status/{key}" for key in KEYS}, {"agri/status/nodewatch"}),
 }
 

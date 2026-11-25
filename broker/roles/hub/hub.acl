@@ -1,2 +1,4 @@
 topic write agri/status/hub
 topic write agri/status/fieldfog
+topic write field/config/n1
+topic write field/config/n2
