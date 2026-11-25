@@ -5,11 +5,12 @@ import { fmtDateTime, fmtDuration, fmtFixed, fmtInt, fmtNum } from "../lib/forma
 import { actionLabel, archLabel, wanLabel } from "../lib/labels";
 import { Mono, StatusBadge } from "./ui";
 
-export interface Heartbeat { node: string; ts: number; wan_state: string; queue_len: number; stale: boolean; lost: boolean; uptime_s: number | null; buffer_len: number | null; wifi_rssi: number | null }
+export interface Heartbeat { node: string; ts: number; wan_state: string; queue_len: number; stale: boolean; lost: boolean; uptime_s: number | null; buffer_len: number | null; wifi_rssi: number | null; cfg?: string | null }
 export interface Reading {
   ts: number; arch: string; soil_moisture: number | null; temp_c: number | null; humidity: number | null;
   soil_moisture_30: number | null; soil_temp_c: number | null; pressure_hpa: number | null; lux: number | null; rain: number | null;
   sensor_faults?: string | null;
+  stimulus?: boolean | null; probe_moisture?: number | null;
 }
 export interface FieldDevice {
   heartbeat: Heartbeat | null;
@@ -89,6 +90,12 @@ function LinkRow({ device }: { device: FieldDevice }) {
         <div><dt className="text-xs text-ink-2">{t("field.buffer_label")}</dt>
           <dd className="num font-bold text-ink">{show(hb?.buffer_len, (v) => fmtInt(locale, v))}</dd></div>
       </dl>
+      <dl className="grid grid-cols-3 gap-2">
+        <div><dt className="text-xs text-ink-2">{t("fieldboard.stimulus")}</dt>
+          <dd data-testid="stimulus">{device.reading?.stimulus ? <StatusBadge status="warning" label={t("fieldboard.stimulus_on")} /> : <span className="num font-bold text-muted">{DASH}</span>}</dd></div>
+        <div className="col-span-2"><dt className="text-xs text-ink-2">{t("fieldboard.config")}</dt>
+          <dd data-testid="config" className="font-bold">{hb?.cfg ? <Mono>{hb.cfg}</Mono> : <span className="text-muted">{DASH}</span>}</dd></div>
+      </dl>
       {faults.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs font-bold text-warning">{t("field.failed_sensors")}</span>
@@ -161,6 +168,7 @@ export function FieldBoard({ data }: { data: FieldNodes }) {
           <DeviceHeader name="n1" role={t("transit.esp32_field")} device={n1} live={data.live} now={data.ts} staleAfter={data.stale_after} />
           <dl className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-3">
             <Tile label={t("fieldboard.soil10")} value={show(r1?.soil_moisture, pct)} />
+            {r1?.stimulus && <Tile label={t("fieldboard.probe10")} value={show(r1?.probe_moisture, pct)} />}
             <Tile label={t("field.soil30")} value={show(r1?.soil_moisture_30, pct)} />
             <Tile label={t("field.soil_temp")} sensor="DS18B20" value={show(r1?.soil_temp_c, celsius)} />
             <Tile label={t("field.pump")} value={pump} tone={n1.valve?.action === "open" ? "good" : "neutral"} />

@@ -28,7 +28,7 @@ FIELD_DEVICES = ("n1", "n2")
 FIELD_POWER_DEVICE = "n1"
 
 SENSOR_FIELDS = ("device_id", "arch", "ts", "soil_moisture", "temp_c", "humidity", "source",
-                 "soil_moisture_30", "soil_temp_c", "pressure_hpa", "lux", "rain", "sensor_faults")
+                 "soil_moisture_30", "soil_temp_c", "pressure_hpa", "lux", "rain", "sensor_faults", "stimulus", "probe_moisture")
 _ID_COLUMNS = {("sensor_readings", "device_id"), ("power_readings", "device_id"), ("node_status", "node")}
 
 
@@ -96,8 +96,8 @@ def node_status(db: Database, now: float, stale_after: int) -> list[dict[str, An
     latest_events = _latest_events(db)
     out = []
     for node in _distinct_ids(db, "node_status", "node", MAX_NODES):
-        r = db.query("SELECT node, ts, wan_state, queue_len, uptime_s, buffer_len, wifi_rssi FROM node_status "
-                     "WHERE node = ? ORDER BY ts DESC LIMIT 1", (node,))[0]
+        r = db.query("SELECT node, ts, wan_state, queue_len, uptime_s, buffer_len, wifi_rssi, cfg FROM node_status "
+                     "WHERE node = ? ORDER BY event IS NOT NULL, ts DESC LIMIT 1", (node,))[0]
         out.append({**dict(r), "stale": now - r["ts"] > stale_after,
                     "lost": latest_events.get(node) == "node_lost"})
     return out
@@ -310,7 +310,7 @@ def field_nodes(db: Database, now: float, stale_after: int) -> dict[str, Any]:
             valve_row = row
         devices[device] = {
             "heartbeat": heartbeat,
-            "reading": dict(reading) if reading else None,
+            "reading": {**dict(reading), "stimulus": None if reading["stimulus"] is None else bool(reading["stimulus"])} if reading else None,
             "age_s": round(now - reading["ts"], 1) if reading else None,
             "stale": now - reading["ts"] > stale_after if reading else None,
             "valve": valve_row,

@@ -618,7 +618,11 @@
     "decision": "Decision time",
     "hub_role": "field broker, gateway and nodewatch",
     "wan": "WAN",
-    "hub_not_provisioned": "Hub not provisioned"
+    "hub_not_provisioned": "Hub not provisioned",
+    "stimulus": "Stimulus",
+    "stimulus_on": "stimulus",
+    "config": "Config",
+    "probe10": "Probe 10 cm (real)"
   },
   "topology3d": {
     "camera": "Camera",

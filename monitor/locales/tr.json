@@ -618,7 +618,11 @@
     "decision": "Karar süresi",
     "hub_role": "saha broker'ı, ağ geçidi ve nodewatch",
     "wan": "WAN durumu",
-    "hub_not_provisioned": "Hub kurulmadı"
+    "hub_not_provisioned": "Hub kurulmadı",
+    "stimulus": "Uyarım",
+    "stimulus_on": "uyarım",
+    "config": "Yapılandırma",
+    "probe10": "Prob 10 cm (gerçek)"
   },
   "topology3d": {
     "camera": "Kamera",

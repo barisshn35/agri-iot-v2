@@ -57,3 +57,42 @@ describe("Field line", () => {
     expect(line.textContent).toContain("Nodewatch down");
   });
 });
+
+function renderDevices(n1: FieldDevice, n2: FieldDevice): HTMLElement {
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const value = { ...data({ state: "up", tunnel: true, broker: true, nodewatch: true }), devices: { n1, n2 } };
+  act(() => root.render(<I18nProvider><FieldBoard data={value} /></I18nProvider>));
+  return host;
+}
+
+const beat = { node: "n1", ts: 990, wan_state: "up", queue_len: 0, stale: false, lost: false, uptime_s: 40, buffer_len: 0, wifi_rssi: -55 };
+const reading = { ts: 995, arch: "fog", soil_moisture: 20, temp_c: null, humidity: null, soil_moisture_30: 39, soil_temp_c: 21, pressure_hpa: null, lux: null, rain: null };
+
+describe("Node cards", () => {
+  it("show the stimulus badge, the real probe and the config id", () => {
+    const page = renderDevices(
+      { ...empty, heartbeat: { ...beat, cfg: "3f9a1c0e7b2d" }, reading: { ...reading, stimulus: true, probe_moisture: 41.5 }, last_seen: 995 },
+      { ...empty, heartbeat: { ...beat, node: "n2", cfg: "0123456789ab" }, last_seen: 990 },
+    );
+    const n1 = page.querySelector("section[aria-label='n1']") as HTMLElement;
+    const n2 = page.querySelector("section[aria-label='n2']") as HTMLElement;
+    expect(n1.querySelector("[data-testid='stimulus']")?.textContent).toBe("stimulus");
+    expect(n1.querySelector("[data-testid='config']")?.textContent).toBe("3f9a1c0e7b2d");
+    expect(n1.textContent).toContain("Probe 10 cm (real)");
+    expect(n1.textContent).toContain("41.5 %");
+    expect(n2.querySelector("[data-testid='stimulus']")?.textContent).toBe("—");
+    expect(n2.querySelector("[data-testid='config']")?.textContent).toBe("0123456789ab");
+  });
+
+  it("show a dash without stimulus or config id", () => {
+    const page = renderDevices({ ...empty, heartbeat: beat, reading, last_seen: 995 }, empty);
+    for (const name of ["n1", "n2"]) {
+      const card = page.querySelector(`section[aria-label='${name}']`) as HTMLElement;
+      expect(card.querySelector("[data-testid='stimulus']")?.textContent).toBe("—");
+      expect(card.querySelector("[data-testid='config']")?.textContent).toBe("—");
+    }
+    expect(page.textContent).not.toContain("Probe 10 cm (real)");
+  });
+});
