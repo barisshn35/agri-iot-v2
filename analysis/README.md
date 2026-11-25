@@ -45,7 +45,7 @@ rq3_cost_security/  same
 | | `compute_traffic`, `compute_traffic_conditions`, `compute_traffic_runs` | RQ3b: inference time, decision service CPU and memory, traffic. The first is the main table, per architecture at the reference condition |
 | | `inference_runs`, `inference` | Inference time |
 | | `anomaly_validity_runs`, `anomaly_validity` | Validity check of the setup, not a result: precision, recall, F1, flag rate, chance baseline |
-| | `field_f1_runs`, `field_f1`, `field_sensors` | Field F1 and sensor values |
+| | `field_f1_runs`, `field_f1`, `field_f1_wifi`, `field_sensors` | Field F1, weak against normal Wi-Fi, and sensor values |
 
 `panel_summary.json` follows `docs/monitoring.md` and `monitor/app/panel_summary.schema.json`. Charts with values get figures. A chart without values is still present, so the panel can say so, and it has no figure.
 
@@ -157,7 +157,8 @@ M7 writes this format. The same rules hold as for virtual runs: CSV with `,`, LF
 | `run_id`, `status`, `error`, `gaps`, `warnings` | As in `experiments/README.md` |
 | `matrix.name` | `field-f1` or `field-f2`. This selects the analysis |
 | `window` | `start`, `end`, `seconds` |
-| `condition` F1 | `arch`, `tls` (boolean), `rep` |
+| `condition` F1 | `arch`, `tls` (boolean), `rep`, `wifi` (`normal` or `weak`, `normal` when absent) |
+| `wifi_link` F1 | Downlink RSSI from the node heartbeats in `window.<node>.rssi_dbm`, uplink from `iw station dump` in `stations.start.<node>` and `stations.end.<node>`, `link_lost` events in the window, `method`, `block`. Missing parts give empty values |
 | `condition` F2 | `arch`, `fault` (`wan`, `hub`, `node`), `fault_s`, `rep` |
 | `expected_readings` F2 | Device id to the count of readings the device should have delivered in the window, such as `{"n1": 96, "n2": 48}`. Without it the data loss is empty and a warning appears |
 
@@ -178,7 +179,12 @@ M7 writes this format. The same rules hold as for virtual runs: CSV with `,`, LF
 | Metric | Definition |
 |---|---|
 | `n1_mwh_per_h` | Trapezoid over `power_mw`, skipping intervals longer than `max_gap_factor` (5) times the median sample interval, scaled to the covered time |
-| `tls_extra_*` | On a TLS row, the mean minus the mean of the same architecture without TLS |
+| `tls_extra_*` | On a TLS row with normal Wi-Fi, the mean minus the mean of the same architecture without TLS and with normal Wi-Fi. Weak rows have none |
+| `n1_downlink_rssi_dbm`, `n1_uplink_rssi_dbm` | Hub to node: mean `wifi_rssi` of the N1 heartbeats in the window. Node to hub: mean of `signal avg` (else `signal`) of N1 in the station list at the window start and end. The same for N2 in `field_f1_runs` |
+| `n1_link_lost` | `link_lost` status events of N1 with `ts` in the window: each one is a lost connection, so this counts the reconnects |
+| `field_f1_wifi` | Per architecture, TLS off, weak against normal Wi-Fi for N1 mWh/h, mean power, latency p50 and p95, Wi-Fi MB/h, both RSSI directions and `n1_link_lost`: bootstrap means with intervals, `weak_minus_normal`, exact permutation p at run level as in RQ1, Cliff's delta |
+| `rssi_not_lowered` | Warning per weak run and direction when its RSSI is less than 6 dB below the median of the normal TLS-off runs of the same architecture. `downlink_lowered` and `uplink_lowered` in `field_f1_runs`. `rssi_unknown` when there is nothing to compare |
+| `weak_block` | Note when weak runs ran as one block after the normal runs (`physical`): the Wi-Fi effect is then not separated from an order or time effect |
 | `field_exit_mb_per_h` | `wan_tx_bytes` per hour |
 | `decisions_during_fault` | `n1` confirmations with `ts` inside the fault, safety events apart |
 | `pump_open_s`, `pump_open_at_end_runs` | From the last action before the fault, closed if none |

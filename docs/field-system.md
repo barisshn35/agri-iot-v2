@@ -97,7 +97,7 @@ The last line must show `via 10.20.0.5`. Then regenerate targets if the inventor
 ### Hub
 
 ```
-sudo field/prepare-hub.sh --wifi-if <wifi> --uplink-if <uplink> --psk-file <file> --n1-mac <mac> --n2-mac <mac> --ssh-pubkey-file <key>
+sudo field/prepare-hub.sh --wifi-if <wifi> --uplink-if <uplink> --psk-file <file> --n1-mac <mac> --n2-mac <mac> --ssh-pubkey-file <key> --orchestrator-user <user>
 cp infra/compose/hub/.env.example infra/compose/hub/.env
 ```
 

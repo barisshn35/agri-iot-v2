@@ -556,7 +556,10 @@ It runs **on the Monitoring VM**, from a checkout, with `cp env-field.example.ym
 
 | Key of `env-field.yml` | Default | Meaning |
 |---|---|---|
-| `wifi_if` | required | Wi-Fi interface for the byte counters |
+| `wifi_if` | required | Wi-Fi interface for the byte counters, the transmit power and the station list |
+| `weak_method` | `txpower` | How `f1_weak` weakens Wi-Fi: `txpower` lowers the hub power, the weak runs sit between the normal runs; `physical` leaves the power alone, the weak runs come last as one block between two operator prompts. `--list` reads it too |
+| `weak_txpower_mbm` | 500 | Hub transmit power of a weak run in mBm, 100 to 3000 in steps of 100 |
+| `weak_rssi_dbm` | `[-85, -72]` | Target band of the N1 RSSI at the end of the warmup of a weak run. Outside it the run gets the warning `rssi_out_of_band` and still counts. Calibrate it in the pilot |
 | `panel_internal_url` | empty, check skipped | Asked with `curl` on Monitoring |
 | `paths.repo_dir` | `~/agri-iot-v2` | Checkout on Cloud |
 | `paths.monitoring_state_dir` | `~/agri-iot-v2/experiments/state` | Where the panel reads `current.json` |
@@ -566,16 +569,16 @@ It runs **on the Monitoring VM**, from a checkout, with `cp env-field.example.ym
 
 | Matrix | Runs | Conditions | Estimated |
 |---|---|---|---|
-| `field-f1.yml` | 18 | architecture × TLS | 7 h 18 min |
+| `field-f1.yml` | 27 | `f1`: architecture × TLS, 18 runs; `f1_weak`: architecture, TLS off, weak Wi-Fi, 9 runs | 10 h 57 min |
 | `field-f2.yml` | 36 | 9 at 2 min, wan × architecture at 10 min | 12 h 12 min |
 
-F2 runs with TLS off. The specification does not name a level, and this is a choice to review. Run id: `<experiment>-<arch>-tls<0|1>[-<fault>-o<fault_s>]-k<rep>`. The estimate includes 420 s per run for setup; the 30 s for the node configuration fall inside it, so the numbers above did not change.
+F2 runs with TLS off. The specification does not name a level, and this is a choice to review. Run id: `<experiment>-<arch>-tls<0|1>[-<fault>-o<fault_s>][-w<wifi>]-k<rep>`, `-wweak` only for weak runs. The factor `wifi` is `normal` or `weak`, `normal` when absent, and a weak run takes no fault. The normal runs keep the ids, seeds and order they had before `f1_weak`: they are shuffled alone, as before, and the weak runs are put into each round at seeded places (`txpower`) or after all of them (`physical`). A resumed campaign runs its pending runs in the order of the current method. The estimate includes 420 s per run for setup; the 30 s for the node configuration fall inside it, so the numbers above did not change.
 
-Operator prompts with `--config-channel mqtt`: none in F1, and two per F2 `node` run (cut N2, restore N2), 18 in all, plus the start question unless `--yes`. Day plan:
+Operator prompts with `--config-channel mqtt`: none in F1 with `weak_method: txpower`, two with `physical` (move N1 before the weak block, move it back after it; the state file remembers the position across restarts), and two per F2 `node` run (cut N2, restore N2), 18 in all, plus the start question unless `--yes`. Day plan:
 
 | Day | Command | Runs | Estimated | Operator |
 |---|---|---|---|---|
-| 1 | `python run.py matrices/field-f1.yml --yes` | 18 | 7 h 18 min | No |
+| 1 | `python run.py matrices/field-f1.yml --yes` | 27 | 10 h 57 min | No with `txpower`. With `physical`: `--limit 18` unattended, then the 9 weak runs at the desk, 3 h 39 min |
 | 2 | `python run.py matrices/field-f2.yml --yes --operator-last --limit 27` | 27 (wan and hub) | 9 h 27 min | No |
 | 3 | `python run.py matrices/field-f2.yml --yes --operator-last` | the 9 `node` runs left | 2 h 45 min | Yes |
 
@@ -588,13 +591,17 @@ Day 2 started at 22:00 without `--limit` reaches the `node` runs at about 07:30.
 | Phase | Action |
 |---|---|
 | `firmware` | Flash channel only: when mode or TLS differs from the last flash, the operator gets the `pio` commands and presses Enter. The state file remembers the last flash |
-| `reset`, `services` | `field/switch-mode.sh` on the hub and `switch-placement.sh --vm cloud` on Cloud, with `DEVICE_FILTER=n1` for both decision services |
+| `reset`, `services` | `field/switch-mode.sh` on the hub and `switch-placement.sh --vm cloud` on Cloud, with `DEVICE_FILTER=n1` for both decision services. Weak run with `txpower`: `sudo -n iw dev <wifi_if> set txpower fixed <weak_txpower_mbm>`, then `iw dev <wifi_if> info` must show that value in dBm, or the run ends `invalid` with the gap `wifi_txpower` before the capture |
 | `capture` | Starts the capture. Mqtt channel: `field/node-config.sh` for N1 with the stimulus and for N2 without it, then 30 s for the restart. The stimulus epoch is the planned window start in F1, and 15 s before the planned fault in F2 |
 | `warmup` | Asks the panel before it ends, see `docs/monitoring.md`. Mqtt channel: the last heartbeat of each node must carry the published `cfg`, the run `arch` and `tls`, or the run ends `invalid` before the window. Then it waits for the planned window start |
-| `measure` | F1: `wan-counter.sh start`, Wi-Fi counters, `measure_s`. F2: waits `outage_at_s`; no counters |
+| `measure` | F1: `wan-counter.sh start`, Wi-Fi counters, `sudo -n iw dev <wifi_if> station dump` at the start and end of the window, `measure_s`. A weak `txpower` run reads `iw dev <wifi_if> info` again at the end; another value, for example after a hostapd restart, makes it `invalid`. F2: waits `outage_at_s`; no counters |
 | `outage`, `recovery` | F2: `sudo -n field/fault.sh <fault> <s>`. For `node` the operator cuts N2 at the prompt and restores it at the next one. Then `recovery_s` |
 
-Status: `invalid` when the firmware reports another mode or TLS, a heartbeat in the window carries another `cfg`, `arch` or `tls`, an N1 reading in the window has no stimulus, the panel holds a connection or cannot be asked. `incomplete` with a gap: `broker` (hub always, Cloud only in `cloud`), `node_missing`, `config_heartbeat`, `wan_counter`, `wifi_counters`, `clock_offset`, `fault_times`. Exit 4 from `fault.sh` stops the campaign. `firmware_check` covers N1 mode and TLS from `agri/power/n1`, and N2 mode from `agri/sensors/n2`. N2 TLS cannot be seen.
+`teardown` puts the transmit power back with `set txpower auto` and checks `iw dev <wifi_if> info`; so do a stop, an error and Ctrl-C, and the start of a campaign that has weak `txpower` runs. When the power does not leave the weak value the campaign stops, because the next normal run would be weak too. `warmup` also keeps the N1 heartbeat RSSI of every F1 run, and checks the band of a weak run.
+
+`meta.json` key `wifi_link`: `wifi`, `method`, `block`, `position_prompt`, `txpower` (`requested_mbm`, `set_exit`, `start_dbm`, `end_dbm`, `ok`, `detail`, `restored`, `restored_dbm`), `band_dbm`, `warmup_rssi_dbm`, `warmup_heartbeats`, `stations` (`start` and `end`, per node `signal_dbm`, `signal_avg_dbm`, `tx_retries`, `tx_failed`, `tx_packets`, `rx_packets`; the MAC comes from the `dhcp-host` lines of `/etc/dnsmasq.d/agri-field.conf`), `window` (per node mean `rssi_dbm` of the heartbeats, `heartbeats`, `link_lost` events in the window). `index.csv` has a `wifi` column.
+
+Status: `invalid` when the transmit power of a weak run is refused or not shown by `iw dev <wifi_if> info` at the start or end of the window (`wifi_txpower`), when the firmware reports another mode or TLS, a heartbeat in the window carries another `cfg`, `arch` or `tls`, an N1 reading in the window has no stimulus, the panel holds a connection or cannot be asked. `incomplete` with a gap: `broker` (hub always, Cloud only in `cloud`), `node_missing`, `config_heartbeat`, `wan_counter`, `wifi_counters`, `station_dump` (N1 missing from the station list, or the command failed; N2 missing is a warning), `clock_offset`, `fault_times`. Exit 4 from `fault.sh` stops the campaign. `firmware_check` covers N1 mode and TLS from `agri/power/n1`, and N2 mode from `agri/sensors/n2`. N2 TLS cannot be seen.
 
 ### Field run data layout
 
