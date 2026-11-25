@@ -395,7 +395,21 @@ def assign_defects(plan: list[dict[str, Any]], options: Options) -> dict[str, st
 
 
 def f1_conditions() -> list[dict[str, Any]]:
-    return [{"experiment": "field-f1", "arch": arch, "tls": tls, "rep": rep} for arch in ARCHS for tls in (False, True) for rep in range(3)]
+    normal = [{"experiment": "field-f1", "arch": arch, "tls": tls, "rep": rep, "wifi": "normal"} for arch in ARCHS for tls in (False, True) for rep in range(3)]
+    weak = [{"experiment": "field-f1", "arch": arch, "tls": False, "rep": rep, "wifi": "weak"} for arch in ARCHS for rep in range(3)]
+    return normal + weak
+
+
+def f1_wifi_link(condition: dict[str, Any], rng: np.random.Generator) -> dict[str, Any]:
+    weak = condition["wifi"] == "weak"
+    downlink = (-78.0 if weak else -55.0) + float(rng.normal(0, 0.5))
+    uplink = -52.0 + float(rng.normal(0, 0.5))
+    stations = {moment: {node: {"signal_dbm": round(uplink - 1, 1), "signal_avg_dbm": round(uplink, 1), "tx_retries": float(retries), "tx_failed": 0.0, "tx_packets": float(retries * 10)}
+                         for node in ("n1", "n2")} for moment, retries in (("start", 100), ("end", 400 if weak else 150))}
+    return {"wifi": condition["wifi"], "method": "txpower", "block": False, "position_prompt": None,
+            "txpower": {"requested_mbm": 500, "set_exit": 0, "start_dbm": 5.0, "end_dbm": 5.0, "ok": True, "detail": "", "restored": True, "restored_dbm": 22.0} if weak else None,
+            "band_dbm": [-85.0, -72.0] if weak else None, "warmup_rssi_dbm": round(downlink, 2), "warmup_heartbeats": 4, "stations": stations,
+            "window": {"n1": {"rssi_dbm": round(downlink, 2), "heartbeats": 30, "link_lost": 2 if weak else 0}, "n2": {"rssi_dbm": round(downlink - 3, 2), "heartbeats": 30, "link_lost": 0}}}
 
 
 def f2_conditions() -> list[dict[str, Any]]:
@@ -403,6 +417,8 @@ def f2_conditions() -> list[dict[str, Any]]:
 
 
 def field_identifier(condition: dict[str, Any]) -> str:
+    if condition["experiment"] == "field-f1" and condition.get("wifi") == "weak":
+        return f"f1_weak-{condition['arch']}-tls0-wweak-k{condition['rep']}"
     if condition["experiment"] == "field-f1":
         return f"f1-{condition['arch']}-tls{int(condition['tls'])}-k{condition['rep']}"
     return f"f2-{condition['fault']}-{condition['arch']}-f{int(condition['fault_s'])}-k{condition['rep']}"
@@ -443,13 +459,14 @@ def write_f1_run(root: Path, condition: dict[str, Any], index: int, status: str,
     run_dir = root / run_id
     run_dir.mkdir(parents=True)
     arch, tls = condition["arch"], condition["tls"]
-    mean_power = {"edge": 480.0, "fog": 560.0, "cloud": 575.0}[arch] + (45.0 if tls else 0.0)
+    weak = condition["wifi"] == "weak"
+    mean_power = {"edge": 480.0, "fog": 560.0, "cloud": 575.0}[arch] + (45.0 if tls else 0.0) + (30.0 if weak else 0.0)
     rows = []
     for number, moment in enumerate(np.arange(start, start + window_s, 1.0)):
         power = float(rng.normal(mean_power, 8.0))
         rows.append([run_id, f"{run_id}.p.{number}", "n1", ms(moment), arch, "true" if tls else "false", round(power / 5.0, 2), 5.0, round(power, 2), ms(moment + 0.02)])
     write_csv(run_dir / "power.csv", POWER_COLUMNS, rows)
-    mean = {"edge": 8.0, "fog": 45.0, "cloud": 180.0}[arch] + (12.0 if tls else 0.0)
+    mean = ({"edge": 8.0, "fog": 45.0, "cloud": 180.0}[arch] + (12.0 if tls else 0.0)) * (1.5 if weak else 1.0)
     moments = np.sort(rng.uniform(start, start + window_s, 12))
     results = []
     for number, moment in enumerate(moments):
@@ -460,7 +477,9 @@ def write_f1_run(root: Path, condition: dict[str, Any], index: int, status: str,
     wan = int(4_000_000 * factor)
     write_csv(run_dir / "traffic.csv", TRAFFIC_COLUMNS, [[run_id, ms(start), ms(start + window_s), wan, int(wan * 0.3), int(wan / 300), 900000, 1500000, 400000]])
     write_csv(run_dir / "readings.csv", FIELD_READING_COLUMNS, field_readings(run_id, start, start + window_s, rng, {}))
-    write_json(run_dir / "meta.json", field_meta(run_id, "field-f1", condition, status, start, window_s))
+    meta = field_meta(run_id, "field-f1", condition, status, start, window_s)
+    meta["wifi_link"] = f1_wifi_link(condition, rng_for(options.seed, run_id, "wifi"))
+    write_json(run_dir / "meta.json", meta)
 
 
 def write_f2_run(root: Path, condition: dict[str, Any], index: int, status: str, options: Options) -> None:
@@ -513,7 +532,7 @@ def generate(out: Path, options: Options | None = None) -> None:
     write_json(matrix_dir / "state.json", {"format": 1, "matrix": MATRIX, "matrix_sha": "0" * 64, "seed": options.seed, "plan": [run_identifier(condition) for condition in plan], "runs": {}})
     f1_dir, f2_dir = out / "field-f1", out / "field-f2"
     for index, condition in enumerate(f1_conditions()):
-        status = "invalid" if options.field_excluded and condition["rep"] == 2 and condition["arch"] == "edge" and not condition["tls"] else "ok"
+        status = "invalid" if options.field_excluded and condition["rep"] == 2 and condition["arch"] == "edge" and not condition["tls"] and condition["wifi"] == "normal" else "ok"
         write_f1_run(f1_dir, condition, index, status, options)
     for index, condition in enumerate(f2_conditions()):
         status = "incomplete" if options.field_excluded and condition["rep"] == 2 and condition["arch"] == "edge" and condition["fault"] == "hub" else "ok"

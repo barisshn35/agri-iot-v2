@@ -128,7 +128,7 @@ def test_real_output_through_the_panel_loader(out_dir, comparison):
         assert all(item["source_available"] and item["has_data"] for item in result["charts"]), rq
         assert result["manifest"]["file"] == "manifest.json"
         fields = {field["key"]: field for field in result["manifest"]["fields"]}
-        assert fields["runs_included"]["value"] == 162
+        assert fields["runs_included"]["value"] == 171
         assert comparison.source_csv_path(out_dir, ".", rq, result["charts"][0]["source_csv"]).is_file()
 
 
@@ -346,16 +346,49 @@ def test_traffic_comes_from_router_wan_b(out_dir):
 
 
 def test_field_f1_table(out_dir):
-    f1 = table(out_dir, "rq3_cost_security", "field_f1").set_index(["arch", "tls"])
-    assert f1.loc[("edge", False), "n_runs"] == 2
-    assert f1.loc[("cloud", True), "n1_mwh_per_h"] == pytest.approx(620, rel=0.02)
-    assert f1.loc[("cloud", True), "tls_extra_mwh_per_h"] == pytest.approx(45, rel=0.2)
-    assert pd.isna(f1.loc[("cloud", False), "tls_extra_mwh_per_h"])
-    assert f1.loc[("cloud", True), "field_exit_mb_per_h"] == pytest.approx(4 * 1.3 * 4, rel=1e-6)
-    assert f1.loc[("cloud", True), "mgmt_mb_per_h"] == pytest.approx(0.9 * 4, rel=1e-6)
-    assert f1.loc[("cloud", True), "field_exit_mb_per_h"] != f1.loc[("cloud", True), "field_exit_mb_per_h"] + f1.loc[("cloud", True), "mgmt_mb_per_h"]
+    f1 = table(out_dir, "rq3_cost_security", "field_f1").set_index(["arch", "tls", "wifi"])
+    assert f1.loc[("edge", False, "normal"), "n_runs"] == 2
+    assert f1.loc[("cloud", True, "normal"), "n1_mwh_per_h"] == pytest.approx(620, rel=0.02)
+    assert f1.loc[("cloud", True, "normal"), "tls_extra_mwh_per_h"] == pytest.approx(45, rel=0.2)
+    assert pd.isna(f1.loc[("cloud", False, "normal"), "tls_extra_mwh_per_h"])
+    assert f1.loc[("cloud", True, "normal"), "field_exit_mb_per_h"] == pytest.approx(4 * 1.3 * 4, rel=1e-6)
+    assert f1.loc[("cloud", True, "normal"), "mgmt_mb_per_h"] == pytest.approx(0.9 * 4, rel=1e-6)
+    assert f1.loc[("cloud", True, "normal"), "field_exit_mb_per_h"] != f1.loc[("cloud", True, "normal"), "field_exit_mb_per_h"] + f1.loc[("cloud", True, "normal"), "mgmt_mb_per_h"]
     rows = chart(out_dir, "rq3_cost_security", "rq3_field_f1_table")["rows"]
-    assert len(rows) == 6 and {row["tls"] for row in rows} == {True, False}
+    assert len(rows) == 9 and {row["tls"] for row in rows} == {True, False} and {row["wifi"] for row in rows} == {"normal", "weak"}
+
+
+def test_field_f1_tls_extra_uses_only_normal_wifi(out_dir):
+    f1 = table(out_dir, "rq3_cost_security", "field_f1").set_index(["arch", "tls", "wifi"])
+    for arch in ("edge", "fog", "cloud"):
+        assert f1.loc[(arch, False, "weak"), "n1_mwh_per_h"] == pytest.approx(f1.loc[(arch, False, "normal"), "n1_mwh_per_h"] + 30, rel=0.01)
+        assert pd.isna(f1.loc[(arch, False, "weak"), "tls_extra_mwh_per_h"])
+        expected = f1.loc[(arch, True, "normal"), "n1_mwh_per_h"] - f1.loc[(arch, False, "normal"), "n1_mwh_per_h"]
+        assert f1.loc[(arch, True, "normal"), "tls_extra_mwh_per_h"] == pytest.approx(expected, rel=1e-6)
+
+
+def test_field_f1_weak_against_normal_wifi(out_dir):
+    wifi = table(out_dir, "rq3_cost_security", "field_f1_wifi").set_index(["arch", "metric"])
+    assert set(wifi.index.get_level_values("arch")) == {"edge", "fog", "cloud"}
+    assert wifi.loc[("edge", "n1_downlink_rssi_dbm"), "weak_minus_normal"] == pytest.approx(-23, abs=1.5)
+    assert abs(wifi.loc[("edge", "n1_uplink_rssi_dbm"), "weak_minus_normal"]) < 2
+    assert wifi.loc[("fog", "n1_mwh_per_h"), "weak_minus_normal"] == pytest.approx(30, rel=0.05)
+    assert wifi.loc[("cloud", "latency_p50_ms"), "weak_minus_normal"] > 0
+    assert wifi.loc[("fog", "n1_link_lost"), "weak"] == 2 and wifi.loc[("fog", "n1_link_lost"), "normal"] == 0
+    assert (wifi.loc[("edge", "n1_mwh_per_h"), "n_normal"], wifi.loc[("edge", "n1_mwh_per_h"), "n_weak"]) == (2, 3)
+    assert wifi.loc[("edge", "n1_mwh_per_h"), "p_method"] == "exact(10)" and wifi.loc[("fog", "n1_mwh_per_h"), "p_method"] == "exact(20)"
+    assert wifi.loc[("fog", "n1_mwh_per_h"), "p_exact"] == pytest.approx(0.1) and wifi.loc[("fog", "n1_mwh_per_h"), "effect"] == "large"
+
+
+def test_field_f1_rssi_not_lowered_is_judged_per_direction(out_dir):
+    report = pd.read_csv(out_dir / "load_report.csv")
+    flagged = report[report["code"] == "rssi_not_lowered"]
+    assert len(flagged) == 9 and flagged["detail"].str.startswith("uplink:").all()
+    runs = table(out_dir, "rq3_cost_security", "field_f1_runs")
+    weak = runs[runs["wifi"] == "weak"]
+    assert weak["downlink_lowered"].astype(bool).all() and not weak["uplink_lowered"].astype(bool).any()
+    assert runs[runs["wifi"] == "normal"]["downlink_lowered"].isna().all()
+    assert set(weak["method"]) == {"txpower"} and not weak["block"].astype(bool).any()
 
 
 def test_field_f2_table(out_dir):

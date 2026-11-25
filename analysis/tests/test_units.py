@@ -340,3 +340,39 @@ def test_stimulus_runs_summarise_the_real_probe():
     plain = frame.drop(columns=["stimulus", "probe_moisture"])
     dataset = SimpleNamespace(included=lambda name: [run] if name == "f1" else [], read=lambda *_: plain)
     assert field.sensor_summary(dataset).set_index(["device_id", "field"]).loc[("n1", "soil_moisture"), "mean"] == pytest.approx(40.0)
+
+
+def test_link_values_read_both_directions_and_tolerate_missing_parts():
+    meta = {"wifi_link": {"method": "physical", "block": True, "window": {"n1": {"rssi_dbm": -80.0, "link_lost": 3}},
+                          "stations": {"start": {"n1": {"signal_avg_dbm": -70.0, "tx_retries": 10.0}}, "end": {"n1": {"signal_dbm": -74.0, "tx_retries": 25.0}, "n2": None}}}}
+    values = field.link_values(SimpleNamespace(meta=meta))
+    assert values["method"] == "physical" and values["block"] is True
+    assert values["n1_downlink_rssi_dbm"] == -80.0 and values["n1_uplink_rssi_dbm"] == pytest.approx(-72.0)
+    assert values["n1_link_lost"] == 3 and values["n1_tx_retries"] == 15.0
+    assert math.isnan(values["n2_uplink_rssi_dbm"]) and math.isnan(values["n2_downlink_rssi_dbm"]) and math.isnan(values["n1_tx_failed"])
+    empty = field.link_values(SimpleNamespace(meta={}))
+    assert empty["method"] == "" and empty["block"] is False and math.isnan(empty["n1_uplink_rssi_dbm"])
+
+
+def _wifi_runs(rows):
+    columns = field.F1_RUN_COLUMNS[:-2]
+    return pd.DataFrame([{**dict.fromkeys(columns, np.nan), **row} for row in rows], columns=columns)
+
+
+def test_rssi_not_lowered_checks_each_direction_against_the_normal_median():
+    runs = _wifi_runs([
+        {"run_id": "n0", "arch": "fog", "tls": False, "wifi": "normal", "block": False, "n1_downlink_rssi_dbm": -50.0, "n1_uplink_rssi_dbm": -50.0},
+        {"run_id": "n1", "arch": "fog", "tls": False, "wifi": "normal", "block": False, "n1_downlink_rssi_dbm": -54.0, "n1_uplink_rssi_dbm": -52.0},
+        {"run_id": "t1", "arch": "fog", "tls": True, "wifi": "normal", "block": False, "n1_downlink_rssi_dbm": -90.0, "n1_uplink_rssi_dbm": -90.0},
+        {"run_id": "w0", "arch": "fog", "tls": False, "wifi": "weak", "block": True, "n1_downlink_rssi_dbm": -60.0, "n1_uplink_rssi_dbm": -56.0},
+        {"run_id": "w1", "arch": "fog", "tls": False, "wifi": "weak", "block": True, "n1_downlink_rssi_dbm": -57.0, "n1_uplink_rssi_dbm": np.nan},
+    ])
+    dataset = _FieldDataset({})
+    by_id = {run_id: SimpleNamespace(run_id=run_id) for run_id in runs["run_id"]}
+    field._mark_lowered(dataset, runs, by_id)
+    field._note_block(dataset, runs, by_id)
+    flags = runs.set_index("run_id")
+    assert flags.loc["w0", "downlink_lowered"] is True and flags.loc["w0", "uplink_lowered"] is False
+    assert flags.loc["w1", "downlink_lowered"] is False and pd.isna(flags.loc["w1", "uplink_lowered"])
+    assert pd.isna(flags.loc["n0", "downlink_lowered"])
+    assert dataset.issues == [("w1", "warning", "rssi_not_lowered"), ("w0", "warning", "rssi_not_lowered"), ("w1", "warning", "rssi_unknown"), ("w0", "info", "weak_block")]

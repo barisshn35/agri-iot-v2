@@ -13,6 +13,7 @@ from .config import ARCHS, FAULTS, FIELD_MATRICES, PROFILES, RUN_STATUSES, norma
 
 META_FILE = "meta.json"
 ISSUE_COLUMNS = ["severity", "matrix", "run_id", "status", "code", "detail"]
+WIFI_LEVELS = ("normal", "weak")
 SEVERITY_ORDER = {"excluded": 0, "error": 1, "warning": 2, "info": 3}
 CLOCK_LIMIT_MS = 1.0
 TEXT_COLUMNS = {"run_id", "msg_id", "device_id", "arch", "profile", "broker", "phase", "iface", "series", "vm", "service",
@@ -58,6 +59,7 @@ class Run:
     max_clock_ms: float = math.nan
     profile_check: str = ""
     dropped: float = math.nan
+    wifi: str = "normal"
 
 
 @dataclass
@@ -189,6 +191,7 @@ def _fill_condition(run: Run) -> str:
         run.kind = "f1"
         tls = condition.get("tls")
         run.tls = tls if isinstance(tls, bool) else None
+        run.wifi = str(condition.get("wifi") or "normal")
     elif field_kind == "f2":
         run.kind = "f2"
         run.fault = str(condition.get("fault", ""))
@@ -212,6 +215,8 @@ def _condition_problem(run: Run) -> str:
     if not math.isfinite(run.window_start) or not math.isfinite(run.window_end) or not run.window_s > 0:
         return "no measurement window"
     if run.kind == "f1":
+        if run.wifi not in WIFI_LEVELS:
+            return f"unknown wifi {run.wifi!r}"
         return "" if run.tls is not None else "condition.tls is not a boolean"
     if run.kind == "f2":
         if run.fault not in FAULTS:

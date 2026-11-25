@@ -23,16 +23,21 @@ from .field_collect import (
     expected_readings,
     fault_row,
     firmware_check,
+    link_summary,
+    parse_dhcp_hosts,
     parse_fault_stdout,
+    parse_station_dump,
+    parse_txpower,
     parse_wan_row,
     parse_wifi,
     read_field_messages,
+    stations_by_node,
     traffic_row,
     write_f1_files,
     write_f2_files,
 )
 from .field_env import CLOUD, HUB, MONITORING, FieldEnv
-from .field_matrix import FIELD_DEVICES, FIELD_PROFILE, FieldCondition, FieldMatrix
+from .field_matrix import FIELD_DEVICES, FIELD_PROFILE, WEAK_PHYSICAL, WEAK_TXPOWER, FieldCondition, FieldMatrix
 from .orchestrator import PANEL_CHECK_ATTEMPTS, PANEL_CHECK_WAIT_S, CampaignAbort, CampaignReport, Clock, RunFailed
 from .remote import TIMEOUT_RC, CommandError, Executor, RemoteCmd, Result, SshExecutor
 from .state import FAILED, INCOMPLETE, INTERRUPTED, INVALID, OK, RUNNING, StateFile
@@ -71,6 +76,10 @@ STIMULUS_WET_PCT = 60
 FAULT_INTO_DRY_S = 15
 CONFIG_SETTLE_S = 30.0
 STIMULUS_SLIP_WARN_S = 5.0
+DHCP_CONF = "/etc/dnsmasq.d/agri-field.conf"
+TXPOWER_TOLERANCE_DBM = 0.01
+POSITION_WEAK = "weak"
+POSITION_NORMAL = "normal"
 CONFIG_LINE = re.compile(r"^device=(n[12]) cfg=([0-9a-f]{12})$", re.M)
 Operator = Callable[[str], Any]
 
@@ -133,6 +142,21 @@ class FieldCommands:
     def wifi_counters(self) -> RemoteCmd:
         base = f"/sys/class/net/{self.env.wifi_if}/statistics"
         return RemoteCmd(HUB, ("cat", f"{base}/tx_bytes", f"{base}/rx_bytes"), "Wi-Fi counters", timeout_s=30, check=False)
+
+    def txpower_fixed(self, mbm: int) -> RemoteCmd:
+        return RemoteCmd(HUB, ("iw", "dev", self.env.wifi_if, "set", "txpower", "fixed", str(mbm)), f"Wi-Fi transmit power {mbm} mBm", sudo=True, timeout_s=30, check=False)
+
+    def txpower_auto(self) -> RemoteCmd:
+        return RemoteCmd(HUB, ("iw", "dev", self.env.wifi_if, "set", "txpower", "auto"), "Wi-Fi transmit power auto", sudo=True, timeout_s=30, check=False)
+
+    def wifi_info(self) -> RemoteCmd:
+        return RemoteCmd(HUB, ("iw", "dev", self.env.wifi_if, "info"), "Wi-Fi interface info", timeout_s=30, check=False)
+
+    def station_dump(self) -> RemoteCmd:
+        return RemoteCmd(HUB, ("iw", "dev", self.env.wifi_if, "station", "dump"), "Wi-Fi station list", sudo=True, timeout_s=30, check=False)
+
+    def node_macs(self) -> RemoteCmd:
+        return RemoteCmd(HUB, ("cat", DHCP_CONF), "node MAC addresses", timeout_s=30, check=False)
 
     def chrony(self, vm: str) -> RemoteCmd:
         return RemoteCmd(vm, ("chronyc", "-c", "tracking"), "clock offset", timeout_s=30, check=False)
@@ -200,6 +224,12 @@ class FieldOrchestrator:
         self._wan_state: str | None = None
         self._flashed = self._stored_firmware()
         self.state_failures = 0
+        self.weak_method = env.weak_method
+        self._uses_txpower = matrix.has_weak() and env.weak_method == WEAK_TXPOWER
+        self._txpower_dirty = False
+        self._macs: dict[str, str] | None = None
+        self._rssi_samples: list[tuple[str, float, float]] = []
+        self._n1_weak = bool(self.state and self.state.data.get("n1_position") == POSITION_WEAK)
 
     def _stored_firmware(self) -> tuple[str, bool] | None:
         stored = self.state.data.get("firmware") if self.state else None
@@ -287,6 +317,10 @@ class FieldOrchestrator:
         consecutive = 0
         self._remaining = [conditions[run_id] for run_id in run_ids]
         try:
+            if run_ids and self._uses_txpower and not self.dry and not self._restore_txpower():
+                report.aborted = f"the Wi-Fi transmit power of {self.env.wifi_if} is not on auto before the campaign, check 'iw dev {self.env.wifi_if} info' on the hub"
+                self.out(f"campaign stopped: {report.aborted}")
+                return report
             for number, run_id in enumerate(run_ids, 1):
                 self.out(f"=== [{number}/{len(run_ids)}] {run_id}")
                 self._remaining = self._remaining[1:]
@@ -295,11 +329,13 @@ class FieldOrchestrator:
                 except KeyboardInterrupt:
                     report.statuses[run_id] = INTERRUPTED
                     report.interrupted = run_id
+                    self._note_position()
                     return report
                 except CampaignAbort as error:
                     report.statuses[run_id] = FAILED
                     report.aborted = str(error)
                     self.out(f"campaign stopped: {error}")
+                    self._note_position()
                     return report
                 report.statuses[run_id] = status
                 consecutive = consecutive + 1 if status == FAILED else 0
@@ -307,9 +343,11 @@ class FieldOrchestrator:
                     report.aborted = f"{consecutive} runs failed in a row"
                     self.out(f"campaign stopped: {report.aborted}")
                     self.reset_testbed()
+                    self._note_position()
                     return report
             if run_ids and not self.dry:
                 self.reset_testbed()
+                self.leave_weak_position()
             return report
         finally:
             self.publish_idle()
@@ -398,7 +436,125 @@ class FieldOrchestrator:
             "expected_readings": None,
             "clock_offset": {"start": {}, "end": {}, "max_abs_offset_ms": None},
             "versions": {},
+            "wifi_link": {
+                "wifi": condition.wifi,
+                "method": self.weak_method if self.matrix.has_weak() else None,
+                "block": condition.weak and self.weak_method == WEAK_PHYSICAL,
+                "position_prompt": None,
+                "txpower": None,
+                "band_dbm": list(self.env.weak_rssi_dbm) if condition.weak else None,
+                "warmup_rssi_dbm": None,
+                "warmup_heartbeats": None,
+                "stations": {"start": None, "end": None},
+                "window": None,
+            },
         }
+
+    def _place_n1(self, condition: FieldCondition, meta: dict[str, Any]) -> None:
+        if self.weak_method != WEAK_PHYSICAL or condition.has_fault or condition.weak == self._n1_weak:
+            return
+        if condition.weak:
+            self._say("Move N1 to the weak Wi-Fi position, then press Enter. It stays there for the whole weak block")
+            meta["wifi_link"]["position_prompt"] = "to_weak"
+        else:
+            self._say("Move N1 back to its normal position, then press Enter")
+            meta["wifi_link"]["position_prompt"] = "to_normal"
+        self._set_position(condition.weak)
+
+    def _set_position(self, weak: bool) -> None:
+        self._n1_weak = weak
+        if self.state:
+            self.state.data["n1_position"] = POSITION_WEAK if weak else POSITION_NORMAL
+            self.state.save()
+
+    def leave_weak_position(self) -> None:
+        if not self._n1_weak:
+            return
+        self._say("The weak block is over. Move N1 back to its normal position, then press Enter")
+        self._set_position(False)
+
+    def _note_position(self) -> None:
+        if self._n1_weak:
+            self.out("note: N1 is still in the weak Wi-Fi position; the next normal run asks to move it back")
+
+    def _apply_txpower(self, meta: dict[str, Any]) -> None:
+        mbm = self.env.weak_txpower_mbm
+        record: dict[str, Any] = {"requested_mbm": mbm, "set_exit": None, "start_dbm": None, "end_dbm": None, "ok": None, "detail": "", "restored": None, "restored_dbm": None}
+        meta["wifi_link"]["txpower"] = record
+        self._txpower_dirty = True
+        result = self.executor.run(self.commands.txpower_fixed(mbm))
+        record["set_exit"] = result.rc
+        if not self.dry and result.rc != 0:
+            detail = f"iw dev {self.env.wifi_if} set txpower fixed {mbm} failed, exit {result.rc}: {(result.stderr or result.stdout).strip()[:200]}"
+            record.update(ok=False, detail=detail)
+            self._gap(meta, "wifi_txpower", detail)
+            raise RunInvalid(f"wifi_txpower: {detail}")
+        if not self._check_txpower(meta, "start"):
+            raise RunInvalid(f"wifi_txpower: {record['detail']}")
+
+    def _check_txpower(self, meta: dict[str, Any], moment: str) -> bool:
+        record = meta["wifi_link"]["txpower"]
+        result = self.executor.run(self.commands.wifi_info())
+        if self.dry:
+            return True
+        value = parse_txpower(result.stdout) if result.rc == 0 else None
+        record[f"{moment}_dbm"] = value
+        wanted = self.env.weak_txpower_mbm / 100
+        if value is not None and abs(value - wanted) < TXPOWER_TOLERANCE_DBM:
+            record["ok"] = record["ok"] is not False
+            return True
+        shown = "no txpower line" if value is None else f"txpower {value:.2f} dBm"
+        detail = f"iw dev {self.env.wifi_if} info at the {moment} shows {shown}, wanted {wanted:.2f} dBm" + (f", exit {result.rc}" if result.rc else "")
+        record.update(ok=False, detail=detail)
+        self._gap(meta, "wifi_txpower", detail)
+        return False
+
+    def _restore_txpower(self, meta: dict[str, Any] | None = None) -> bool:
+        result = self._soft(self.commands.txpower_auto())
+        info = self._soft(self.commands.wifi_info())
+        if self.dry:
+            self._txpower_dirty = False
+            return True
+        value = parse_txpower(info.stdout) if info.rc == 0 else None
+        restored = result.rc == 0 and value is not None and abs(value - self.env.weak_txpower_mbm / 100) >= TXPOWER_TOLERANCE_DBM
+        if meta is not None and meta["wifi_link"]["txpower"] is not None:
+            meta["wifi_link"]["txpower"].update(restored=restored, restored_dbm=value)
+        self._txpower_dirty = not restored
+        return restored
+
+    def _check_warmup_rssi(self, condition: FieldCondition, meta: dict[str, Any], since: float) -> None:
+        if self.dry:
+            return
+        record = meta["wifi_link"]
+        values = [rssi for node, rx_ts, rssi in self._rssi_samples if node == NODES[0] and rx_ts >= since]
+        mean = sum(values) / len(values) if values else None
+        record["warmup_rssi_dbm"] = None if mean is None else round(mean, 2)
+        record["warmup_heartbeats"] = len(values)
+        if not condition.weak:
+            return
+        low, high = self.env.weak_rssi_dbm
+        if mean is None:
+            meta["warnings"].append("rssi_out_of_band: no N1 heartbeat with wifi_rssi in the warmup")
+        elif not low <= mean <= high:
+            meta["warnings"].append(f"rssi_out_of_band: N1 mean RSSI {mean:.1f} dBm in the warmup, target band [{low:.0f}, {high:.0f}] dBm")
+
+    def _read_stations(self, meta: dict[str, Any], moment: str) -> None:
+        if self._macs is None:
+            answer = self.executor.run(self.commands.node_macs())
+            self._macs = parse_dhcp_hosts(answer.stdout) if answer.rc == 0 else {}
+        result = self.executor.run(self.commands.station_dump())
+        if self.dry:
+            return
+        named = stations_by_node(parse_station_dump(result.stdout) if result.rc == 0 else {}, self._macs)
+        meta["wifi_link"]["stations"][moment] = named
+        if result.rc != 0:
+            self._gap(meta, "station_dump", f"iw station dump at the {moment} failed, exit {result.rc}: {result.stderr.strip()[:200]}")
+            return
+        hint = "" if self._macs else f", {DHCP_CONF} has no dhcp-host lines"
+        if named[NODES[0]] is None:
+            self._gap(meta, "station_dump", f"n1 not in the station list at the {moment}{hint}")
+        if named[NODES[1]] is None:
+            meta["warnings"].append(f"n2 not in the station list at the {moment}{hint}")
 
     def _phase(self, condition: FieldCondition, meta: dict[str, Any], phase: str, duration_s: float | None = None) -> None:
         moment = self.clock.now()
@@ -431,6 +587,8 @@ class FieldOrchestrator:
         timing = condition.timing
         self._wan_state = "up"
 
+        if self._txpower_dirty:
+            raise CampaignAbort(f"the Wi-Fi transmit power of {self.env.wifi_if} is not back on auto, run 'sudo iw dev {self.env.wifi_if} set txpower auto' on the hub")
         self._phase(condition, meta, "versions")
         meta["versions"] = self._read_versions()
         meta["clock_offset"]["start"] = self._read_clocks()
@@ -440,6 +598,7 @@ class FieldOrchestrator:
             self._firmware_gate(condition, meta)
         else:
             meta["firmware"] = {"arch": condition.arch, "tls": condition.tls, "reflash_asked": False, "channel": "mqtt"}
+        self._place_n1(condition, meta)
 
         self._phase(condition, meta, "reset")
         self.executor.run(self.commands.hub_reset(condition.arch))
@@ -450,25 +609,37 @@ class FieldOrchestrator:
         self.executor.run(self.commands.cloud_up(condition.arch, {**settings, "DEVICE_FILTER": "n1"}))
         self.executor.run(self.commands.hub_up(condition.arch, condition.tls, settings))
         meta["versions"]["images"] = {vm: self.executor.run(self.commands.images(vm)).stdout.splitlines() for vm in (HUB, CLOUD)}
+        if condition.weak and self.weak_method == WEAK_TXPOWER:
+            self._apply_txpower(meta)
 
         self._phase(condition, meta, "capture")
         self.capture.start(run_dir, FIELD_TOPICS)
         self._capture_active = True
+        counted = not condition.has_fault
+        self._rssi_samples = []
+        if counted:
+            self.capture.set_listener(self._on_live_message)
         window_plan = self._configure_nodes(condition, meta)
 
         self._phase(condition, meta, "warmup", timing.warmup_s)
+        warmup_started = self.clock.now()
         self._warmup_with_panel_check(meta, timing.warmup_s)
+        if counted:
+            self._check_warmup_rssi(condition, meta, warmup_started)
+            if window_plan is None:
+                self.capture.set_listener(None)
         if window_plan is not None:
             self._verify_config(condition, meta)
             self._align_window(meta, window_plan)
 
         self._phase(condition, meta, "measure", timing.outage_at_s if condition.has_fault else timing.measure_s)
-        counted = not condition.has_fault
         if counted:
             self.executor.run(self.commands.wan_start(condition.run_id))
             self._counter_run = condition.run_id
         window_start = self.clock.now()
         wifi_start = self._read_wifi("start", meta) if counted else None
+        if counted:
+            self._read_stations(meta, "start")
         if condition.has_fault:
             self.clock.sleep(timing.outage_at_s)
             self._wan_state = "down" if condition.fault == "wan" else "up"
@@ -482,6 +653,9 @@ class FieldOrchestrator:
         meta["window"] = {"start": window_start, "end": window_end, "seconds": round(window_end - window_start, 3)}
         if counted:
             wifi_end = self._read_wifi("end", meta)
+            self._read_stations(meta, "end")
+            if meta["wifi_link"]["txpower"] is not None:
+                self._check_txpower(meta, "end")
             self._write_traffic(condition, run_dir, meta, wifi_start, wifi_end)
 
         self._phase(condition, meta, "drain", timing.drain_s)
@@ -493,6 +667,8 @@ class FieldOrchestrator:
 
         self._phase(condition, meta, "teardown")
         self._stop_stacks()
+        if self._txpower_dirty and not self._restore_txpower(meta):
+            raise CampaignAbort(f"the Wi-Fi transmit power of {self.env.wifi_if} did not go back to auto, run 'sudo iw dev {self.env.wifi_if} set txpower auto' on the hub")
         self.clock.sleep(timing.cooldown_s)
 
         self._phase(condition, meta, "collect")
@@ -532,6 +708,8 @@ class FieldOrchestrator:
             return
         if isinstance(message, dict) and "event" not in message:
             self._heartbeats[parts[2]] = {"cfg": message.get("cfg"), "arch": message.get("arch"), "tls": message.get("tls"), "rx_ts": rx_ts}
+            if isinstance(message.get("wifi_rssi"), (int, float)) and not isinstance(message.get("wifi_rssi"), bool):
+                self._rssi_samples.append((parts[2], rx_ts, float(message["wifi_rssi"])))
 
     def _verify_config(self, condition: FieldCondition, meta: dict[str, Any]) -> None:
         self.capture.set_listener(None)
@@ -728,6 +906,8 @@ class FieldOrchestrator:
                 self.out(f"  warning: capture did not stop cleanly: {error}")
             self._capture_active = False
         self._stop_stacks()
+        if self._uses_txpower and not self._restore_txpower(self._current_meta):
+            self.out(f"  warning: the Wi-Fi transmit power is not back on auto, run 'sudo iw dev {self.env.wifi_if} set txpower auto' on the hub")
 
     def _read_versions(self) -> dict[str, Any]:
         if self._versions is None:
@@ -753,6 +933,7 @@ class FieldOrchestrator:
             meta["expected_readings"] = expected_readings(messages, condition.arch, meta["window"]["start"], meta["window"]["end"])
         else:
             write_f1_files(run_dir, messages)
+            meta["wifi_link"]["window"] = link_summary(messages, meta["window"]["start"], meta["window"]["end"])
         if meta["firmware_check"]["status"] == "missing":
             self._gap(meta, "node_missing", meta["firmware_check"]["detail"])
         if meta["messages"]["results"]["rows"] == 0:
@@ -802,6 +983,9 @@ class FieldOrchestrator:
         config = meta.get("config_check")
         if config and config["status"] == "fail":
             reasons.append("configuration not as planned: " + config["detail"])
+        txpower = meta["wifi_link"]["txpower"]
+        if txpower is not None and txpower["ok"] is False:
+            reasons.append(f"wifi_txpower: {txpower['detail']}")
         panel = meta["panel_check"]
         if panel["status"] == "connected":
             reasons.append(f"panel holds a broker connection during the run: {panel['brokers']}")
@@ -838,6 +1022,7 @@ class FieldOrchestrator:
                 "results": (messages.get("results") or {}).get("rows", ""),
                 "gaps": len(meta["gaps"]),
                 "warnings": len(meta["warnings"]),
+                "wifi": condition.wifi,
             }
         )
         for warning in meta["warnings"]:

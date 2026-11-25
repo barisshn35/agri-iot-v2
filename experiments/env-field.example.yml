@@ -1,6 +1,9 @@
 inventory: ../infra/inventory.yml
 data_dir: data
 wifi_if: wlp2s0
+weak_method: txpower
+weak_txpower_mbm: 500
+weak_rssi_dbm: [-85, -72]
 panel_internal_url: http://127.0.0.1:8081/api/internal/broker-state
 ssh:
   user: agri

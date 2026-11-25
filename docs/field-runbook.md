@@ -67,11 +67,11 @@ Once, before the first campaign. Each step ends with a check; stop at the first 
 | 5 | WireGuard keys and peer 10.30.0.2, `wg0.conf` with an IP `Endpoint` | Hub, access VM | `sudo wg show` has a recent handshake |
 | 6 | `forward-hub.sh --mgmt-if ens160` | Access VM | Eight `route allow` rules to 10.30.0.2 |
 | 7 | Monitoring static route | Monitoring | `ip route get 10.30.0.2` shows `via 10.20.0.5` |
-| 8 | `sudo field/prepare-hub.sh --wifi-if <wifi> --uplink-if <ethernet> --psk-file <file> --ssh-pubkey-file <key>`, first with `--dry-run` | Hub | Ends with all ten steps, no error |
+| 8 | `sudo field/prepare-hub.sh --wifi-if <wifi> --uplink-if <ethernet> --psk-file <file> --ssh-pubkey-file <key> --orchestrator-user <ssh user of the orchestrator>`, first with `--dry-run` | Hub | Ends with all eleven steps, no error; `/etc/sudoers.d/agri-field-iw` allows only `iw dev <wifi> set txpower fixed *`, `set txpower auto` and `station dump` |
 | 9 | Flash both nodes once with the run-time images, `pio run -e field` on N1 and `pio run -e climate` on N2, the CA filled in `secrets.h`. Read the MAC lines on the serial port, run `prepare-hub.sh` again with `--n1-mac` and `--n2-mac` | Admin, hub | `/etc/dnsmasq.d/agri-field.conf` has both `dhcp-host` lines |
 | 10 | Calibration: copy `firmware/include/calibration.h.example` to `calibration.h`, read the `raw soil10=… soil30=…` lines with the probes in dry soil and in water, enter the values, flash `field` on N1 again | Admin | Soil percentages near 0 in dry soil and near 100 in water |
 | 11 | `infra/compose/hub/.env` from the example, `UPSTREAM_MQTT_HOST` the public NSX address | Hub | `field/switch-mode.sh fog --dry-run` shows no missing variable |
-| 12 | Orchestrator on Monitoring: `env-field.yml`, SSH key on hub and Cloud, `~/.agri-exp/hub-monitor.pass`, `sudo -n` on the hub for `fault.sh`, `wan-counter.sh`, `pkill` | Monitoring | `python run.py matrices/field-f1.yml --dry-run` prints 18 runs |
+| 12 | Orchestrator on Monitoring: `env-field.yml` with `weak_method`, SSH key on hub and Cloud, `~/.agri-exp/hub-monitor.pass`, `sudo -n` on the hub for `fault.sh`, `wan-counter.sh`, `pkill`; the `iw` rule comes from step 8 | Monitoring | `python run.py matrices/field-f1.yml --dry-run` prints 27 runs; as the orchestrator user on the hub, `sudo -n iw dev <wifi> station dump` lists both nodes |
 
 ## First pilot checklist
 
@@ -86,11 +86,30 @@ Things the tests do not prove. Do them once on the real hardware, in this order,
 | Node TLS | `field/node-config.sh n1 --arch fog --tls on`, watch the serial port; then `--tls off` | The node restarts, connects on 8883, then on 1883; the heartbeat carries the new `cfg` and `tls` |
 | Stored configuration | Power N1 off and on with the hub stack stopped | The boot line shows the last `cfg`, not `build` |
 | hostapd | `systemctl status hostapd`, `iw dev <wifi> info` | Active, `type AP`, the chosen channel, `width: 20 MHz` |
+| Transmit power | `sudo -n iw dev <wifi> set txpower fixed 500; echo $?; iw dev <wifi> info`, then `sudo -n iw dev <wifi> set txpower auto; iw dev <wifi> info` | Exit 0, `txpower 5.00 dBm`, then the old value again. A non-zero exit or another value means the card or driver ignores the setting: use `weak_method: physical` |
 | Leases | `cat /var/lib/misc/dnsmasq.leases` after both nodes join | N1 .10, N2 .11 |
 | No route out of the field network | From a laptop on `agri-field`: `ping -c 3 1.1.1.1` and `ping -c 3 <Ethernet gateway>` | Both fail |
 | WireGuard | `sudo wg show`, `chronyc sources` | Handshake under 2 min, 10.20.0.10 selected with `*` |
 | nftables | `sudo field/fault.sh wan 30s` during a fog run, then `sudo nft list tables` | `agri_fault` present during the fault and gone after, the tunnel and SSH stay up |
 | WAN counter | `sudo field/wan-counter.sh start pilot` and `stop pilot` in cloud mode | `cloud_tx_bytes` above 0, `mgmt_bytes` above 0 |
+
+## Weak Wi-Fi: choosing the method in the pilot
+
+F1 has 9 weak Wi-Fi runs, `f1_weak`, TLS off. `env-field.yml` picks how the signal is weakened:
+
+- `weak_method: txpower`, the default. The orchestrator lowers the transmit power of the hub to `weak_txpower_mbm` (500 mBm, 5 dBm) before the capture and puts it back on `auto` at teardown, also after an error or Ctrl-C. The weak runs sit between the normal runs. No operator.
+- `weak_method: physical`. The hub power stays as it is. The weak runs come after all normal runs as one block: one prompt to move N1 to the weak position before the block, one to move it back after it.
+
+A lower hub power weakens only the hub to node direction. The node heartbeat `wifi_rssi` measures that direction (downlink). `iw station dump` on the hub measures the other one (uplink, node to hub), and the orchestrator reads it at the start and end of every F1 window. Choose the method once, before the campaign:
+
+1. Set `weak_method: txpower`. Run one normal and one weak run into a separate data folder, so that the campaign state stays clean:
+   `python run.py matrices/field-f1.yml --data data-pilot --yes --only f1-fog-tls0-k00 f1_weak-fog-tls0-wweak-k00`
+2. If the weak run ends `invalid` with `wifi_txpower`, the driver refused or ignored the power. Go to step 4.
+3. Compare the two `meta.json` files under `wifi_link`: downlink `window.n1.rssi_dbm`, uplink `stations.start.n1.signal_avg_dbm` and `stations.end.n1.signal_avg_dbm`. If both directions are at least 6 dB lower in the weak run, keep `txpower` and set `weak_rssi_dbm` around the measured N1 downlink. If the downlink fell and the uplink did not, go to step 4.
+4. Set `weak_method: physical`. Find a position for N1, or an attenuator on its antenna, that lowers both directions by at least 6 dB. Mark it so that it can be repeated: tape on the desk, distance in cm, a photo, the attenuator value. Write it in the lab notebook. Run the weak pilot run again and check both directions as in step 3; set `weak_rssi_dbm` from it.
+5. Keep the method for the whole campaign. Each `meta.json` records `wifi_link.method` and `wifi_link.block`; the analysis notes a block, because the weak block then also differs from the normal runs in time.
+
+`rssi_out_of_band` in the warnings means the N1 mean RSSI at the end of the warmup was outside `weak_rssi_dbm`; the run still counts. The analysis adds `rssi_not_lowered` for a weak run that is less than 6 dB below the normal median of its architecture, once per direction.
 
 ## Campaign order
 
@@ -103,13 +122,15 @@ python run.py matrices/field-f2.yml --yes --operator-last --limit 27
 python run.py matrices/field-f2.yml --yes --operator-last
 ```
 
-The orchestrator sets mode, TLS and the stimulus on the nodes before every run, so there is no reflash prompt. `--yes` skips the question before the start. The only prompts left are the two in every N2 power run, 18 in F2. `--operator-last` puts these 9 runs after the others:
+The orchestrator sets mode, TLS and the stimulus on the nodes before every run, so there is no reflash prompt. `--yes` skips the question before the start. The only prompts left are the two in every N2 power run, 18 in F2, and with `weak_method: physical` the two around the weak block of F1. `--operator-last` puts the 9 N2 power runs after the others:
 
 | Day | Command | Runs | Estimated | Operator |
 |---|---|---|---|---|
-| 1 | F1 | 18 | 7 h 18 min | No |
+| 1 | F1 | 27, 9 of them weak Wi-Fi | 10 h 57 min | No with `txpower`, all of F1 unattended |
 | 2 | F2 with `--limit 27` | 27, wan and hub | 9 h 27 min | No |
 | 3 | F2 again | the 9 N2 power runs | 2 h 45 min | At the desk |
+
+With `weak_method: physical` the weak block starts after the 18 normal runs, about 7 h 18 min after the start. Run day 1 as `--limit 18` unattended, then F1 again at the desk for the block, 3 h 39 min with a prompt at its start and end.
 
 A run whose nodes do not report the published configuration ends `invalid` before its window; run the command again with `--retry-failed`. `--config-channel flash` is the old path with a reflash prompt whenever mode or TLS changes.
 

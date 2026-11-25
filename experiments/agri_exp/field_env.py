@@ -9,13 +9,17 @@ import yaml
 
 from agri_infra import inventory as inventory_module
 
+from .field_matrix import WEAK_METHODS, WEAK_TXPOWER
 from .envconfig import CLOUD_BROKER_PORT, EXPERIMENTS_DIR, Broker, EnvError, _broker_section, _section
 
 HUB = "hub"
 CLOUD = "cloud"
 MONITORING = "monitoring"
 DEFAULT_ENV_NAME = "env-field.yml"
-TOP_KEYS = {"inventory", "data_dir", "wifi_if", "panel_internal_url", "ssh", "paths", "brokers"}
+TOP_KEYS = {"inventory", "data_dir", "wifi_if", "panel_internal_url", "ssh", "paths", "brokers", "weak_method", "weak_txpower_mbm", "weak_rssi_dbm"}
+DEFAULT_WEAK_TXPOWER_MBM = 500
+DEFAULT_WEAK_RSSI_DBM = (-85.0, -72.0)
+MAX_TXPOWER_MBM = 3000
 SSH_KEYS = {"user", "identity_file", "connect_timeout_s", "options"}
 PATH_KEYS = {"repo_dir", "hub_repo_dir", "monitoring_state_dir"}
 RE_IFACE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
@@ -35,6 +39,9 @@ class FieldEnv:
     wifi_if: str
     panel_internal_url: str
     hub_repo_dir: str
+    weak_method: str = WEAK_TXPOWER
+    weak_txpower_mbm: int = DEFAULT_WEAK_TXPOWER_MBM
+    weak_rssi_dbm: tuple[float, float] = DEFAULT_WEAK_RSSI_DBM
 
     def host_of(self, vm: str) -> str:
         if vm not in self.hosts:
@@ -47,6 +54,20 @@ class FieldEnv:
             if broker.user and not broker.password():
                 missing.append(f"{broker.name}: no password in {broker.password_file or 'password_file'}")
         return missing
+
+
+def _weak_settings(data: dict) -> tuple[str, int, tuple[float, float]]:
+    method = str(data.get("weak_method", WEAK_TXPOWER))
+    if method not in WEAK_METHODS:
+        raise EnvError(f"weak_method must be one of {list(WEAK_METHODS)}, got {method!r}")
+    mbm = data.get("weak_txpower_mbm", DEFAULT_WEAK_TXPOWER_MBM)
+    if isinstance(mbm, bool) or not isinstance(mbm, int) or not 0 < mbm <= MAX_TXPOWER_MBM or mbm % 100:
+        raise EnvError(f"weak_txpower_mbm must be a whole dBm in mBm, 100 to {MAX_TXPOWER_MBM} in steps of 100, got {mbm!r}")
+    band = data.get("weak_rssi_dbm", list(DEFAULT_WEAK_RSSI_DBM))
+    if (not isinstance(band, list) or len(band) != 2 or any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in band)
+            or not -127 <= band[0] < band[1] <= 0):
+        raise EnvError(f"weak_rssi_dbm must be [low, high] in dBm, -127 <= low < high <= 0, got {band!r}")
+    return method, mbm, (float(band[0]), float(band[1]))
 
 
 def build_field_env(data: Any, base_dir: Path = EXPERIMENTS_DIR) -> FieldEnv:
@@ -74,6 +95,7 @@ def build_field_env(data: Any, base_dir: Path = EXPERIMENTS_DIR) -> FieldEnv:
     wifi_if = str(data.get("wifi_if") or "")
     if not RE_IFACE.fullmatch(wifi_if):
         raise EnvError("wifi_if is required, the Wi-Fi interface of the hub")
+    weak_method, weak_txpower_mbm, weak_rssi_dbm = _weak_settings(data)
     hub_broker = _broker_section(brokers_raw, HUB)
     cloud_broker = _broker_section(brokers_raw, CLOUD)
     return FieldEnv(
@@ -100,6 +122,9 @@ def build_field_env(data: Any, base_dir: Path = EXPERIMENTS_DIR) -> FieldEnv:
         wifi_if=wifi_if,
         panel_internal_url=str(data.get("panel_internal_url") or ""),
         hub_repo_dir=str(paths.get("hub_repo_dir") or paths.get("repo_dir", "~/agri-iot-v2")),
+        weak_method=weak_method,
+        weak_txpower_mbm=weak_txpower_mbm,
+        weak_rssi_dbm=weak_rssi_dbm,
     )
 
 

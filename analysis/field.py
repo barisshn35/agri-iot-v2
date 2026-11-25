@@ -22,7 +22,17 @@ LINK_LOST_ARCHES = ("fog", "cloud")
 LINK_LOST_FAULTS = ("hub",)
 NOT_APPLICABLE = "n/a"
 ENERGY_NODE = "n1"
-F1_MEANS = ("n1_mwh_per_h", "n1_mean_power_mw", "latency_p50_ms", "latency_p95_ms", "field_exit_mb_per_h", "wan_rx_mb_per_h", "mgmt_mb_per_h", "wifi_mb_per_h", "wan_messages_per_h")
+F1_MEANS = ("n1_mwh_per_h", "n1_mean_power_mw", "latency_p50_ms", "latency_p95_ms", "field_exit_mb_per_h", "wan_rx_mb_per_h", "mgmt_mb_per_h", "wifi_mb_per_h", "wan_messages_per_h",
+            "n1_downlink_rssi_dbm", "n1_uplink_rssi_dbm", "n1_link_lost")
+WIFI_NORMAL = "normal"
+WIFI_WEAK = "weak"
+WIFI_COMPARED = ("n1_mwh_per_h", "n1_mean_power_mw", "latency_p50_ms", "latency_p95_ms", "wifi_mb_per_h", "n1_downlink_rssi_dbm", "n1_uplink_rssi_dbm", "n1_link_lost")
+RSSI_DIRECTIONS = (("downlink", "n1_downlink_rssi_dbm"), ("uplink", "n1_uplink_rssi_dbm"))
+RSSI_LOWERED_DB = 6.0
+F1_RUN_COLUMNS = ["run_id", "arch", "tls", "wifi", "rep", "stimulus", "method", "block", "power_samples", "covered_s", "gap_s", "n1_mwh_per_h", "n1_mean_power_mw", "n_results", "latency_p50_ms",
+                  "latency_p95_ms", "field_exit_mb_per_h", "wan_rx_mb_per_h", "mgmt_mb_per_h", "wifi_mb_per_h", "wan_messages_per_h", "n1_downlink_rssi_dbm", "n2_downlink_rssi_dbm",
+                  "n1_uplink_rssi_dbm", "n2_uplink_rssi_dbm", "n1_link_lost", "n2_link_lost", "n1_tx_retries", "n1_tx_failed", "downlink_lowered", "uplink_lowered"]
+WIFI_COLUMNS = ["arch", "metric", "n_normal", "n_weak", "normal", "normal_lo", "normal_hi", "weak", "weak_lo", "weak_hi", "weak_minus_normal", "p_exact", "p_method", "cliffs_delta", "effect"]
 F2_MEANS = ("decisions_during_fault", "safety_events", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s")
 
 
@@ -98,6 +108,45 @@ def sensor_summary(ds: Dataset) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["matrix", "device_id", "field", "n", "mean", "min", "max", "faults"])
 
 
+def _section(meta: Any, name: str) -> dict[str, Any]:
+    value = meta.get(name) if isinstance(meta, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _number(value: Any) -> float:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else np.nan
+
+
+def _uplink(stations: dict[str, Any], node: str) -> float:
+    values = []
+    for moment in ("start", "end"):
+        station = _section(_section(stations, moment), node)
+        value = _number(station.get("signal_avg_dbm", station.get("signal_dbm")))
+        if np.isfinite(value):
+            values.append(value)
+    return float(np.mean(values)) if values else np.nan
+
+
+def _station_delta(stations: dict[str, Any], node: str, key: str) -> float:
+    start = _number(_section(_section(stations, "start"), node).get(key))
+    end = _number(_section(_section(stations, "end"), node).get(key))
+    return end - start if np.isfinite(start) and np.isfinite(end) else np.nan
+
+
+def link_values(run: Run) -> dict[str, Any]:
+    link = _section(run.meta, "wifi_link")
+    window = _section(link, "window")
+    stations = _section(link, "stations")
+    values: dict[str, Any] = {"method": link.get("method") or "", "block": bool(link.get("block"))}
+    for node in ("n1", "n2"):
+        values[f"{node}_downlink_rssi_dbm"] = _number(_section(window, node).get("rssi_dbm"))
+        values[f"{node}_uplink_rssi_dbm"] = _uplink(stations, node)
+        values[f"{node}_link_lost"] = _number(_section(window, node).get("link_lost"))
+    values["n1_tx_retries"] = _station_delta(stations, "n1", "tx_retries")
+    values["n1_tx_failed"] = _station_delta(stations, "n1", "tx_failed")
+    return values
+
+
 def _f1_row(ds: Dataset, run: Run, params: Params) -> dict[str, Any] | None:
     power = ds.read(run, "power.csv", GROUP_F1)
     traffic = ds.read(run, "traffic.csv", GROUP_F1)
@@ -120,40 +169,92 @@ def _f1_row(ds: Dataset, run: Run, params: Params) -> dict[str, Any] | None:
     hours = run.window_s / 3600.0
     megabytes = lambda column: float(pd.to_numeric(row[column], errors="coerce")) / 1e6 / hours  # noqa: E731
     wifi = (float(pd.to_numeric(row["wifi_tx_bytes"], errors="coerce")) + float(pd.to_numeric(row["wifi_rx_bytes"], errors="coerce"))) / 1e6 / hours
-    return {"run_id": run.run_id, "arch": run.arch, "tls": run.tls, "rep": run.rep, "stimulus": stimulus_run(run), "power_samples": energy["n"], "covered_s": energy["covered_s"], "gap_s": energy["gap_s"],
+    return {"run_id": run.run_id, "arch": run.arch, "tls": run.tls, "wifi": run.wifi, "rep": run.rep, "stimulus": stimulus_run(run), **link_values(run),
+            "power_samples": energy["n"], "covered_s": energy["covered_s"], "gap_s": energy["gap_s"],
             "n1_mwh_per_h": energy["energy_mwh"] / energy["covered_s"] * 3600 if energy["covered_s"] > 0 else np.nan, "n1_mean_power_mw": energy["mean_power_mw"],
             "n_results": latency.size, "latency_p50_ms": p50, "latency_p95_ms": p95, "field_exit_mb_per_h": megabytes("wan_tx_bytes"), "wan_rx_mb_per_h": megabytes("wan_rx_bytes"),
             "mgmt_mb_per_h": megabytes("mgmt_bytes"), "wifi_mb_per_h": wifi, "wan_messages_per_h": float(pd.to_numeric(row["wan_messages"], errors="coerce")) / hours}
 
 
+def _mark_lowered(ds: Dataset, runs: pd.DataFrame, by_id: dict[str, Run]) -> None:
+    for direction, column in RSSI_DIRECTIONS:
+        flags = pd.Series(np.nan, index=runs.index, dtype=object)
+        for index, row in runs[runs["wifi"] == WIFI_WEAK].iterrows():
+            normal = runs[(runs["arch"] == row["arch"]) & (runs["wifi"] == WIFI_NORMAL) & (~runs["tls"].astype(bool))][column]
+            normal = stats.clean(pd.to_numeric(normal, errors="coerce"))
+            value = row[column]
+            if not normal.size or not np.isfinite(value):
+                ds.issue(by_id.get(row["run_id"]), "warning", "rssi_unknown", f"{direction}: no RSSI to compare with the normal runs of {row['arch']}")
+                continue
+            median = float(np.median(normal))
+            flags[index] = bool(value <= median - RSSI_LOWERED_DB)
+            if not flags[index]:
+                ds.issue(by_id.get(row["run_id"]), "warning", "rssi_not_lowered",
+                         f"{direction}: weak {value:.1f} dBm, normal median of {row['arch']} {median:.1f} dBm, less than {RSSI_LOWERED_DB:.0f} dB lower")
+        runs[f"{direction}_lowered"] = flags
+
+
+def _note_block(ds: Dataset, runs: pd.DataFrame, by_id: dict[str, Run]) -> None:
+    block = runs[(runs["wifi"] == WIFI_WEAK) & runs["block"].astype(bool)]
+    if not block.empty:
+        ds.issue(by_id.get(block["run_id"].iloc[0]), "info", "weak_block",
+                 f"{len(block)} weak runs ran as one block after the normal runs (physical method): the Wi-Fi effect is not separated from an order or time effect")
+
+
 def f1_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
-    rows = [row for row in (_f1_row(ds, run, params) for run in ds.included("f1")) if row is not None]
-    columns = ["run_id", "arch", "tls", "rep", "stimulus", "power_samples", "covered_s", "gap_s", "n1_mwh_per_h", "n1_mean_power_mw", "n_results", "latency_p50_ms", "latency_p95_ms",
-               "field_exit_mb_per_h", "wan_rx_mb_per_h", "mgmt_mb_per_h", "wifi_mb_per_h", "wan_messages_per_h"]
-    runs = sort_frame(pd.DataFrame(rows, columns=columns), ["arch", "tls", "rep"])
+    included = ds.included("f1")
+    rows = [row for row in (_f1_row(ds, run, params) for run in included) if row is not None]
+    runs = sort_frame(pd.DataFrame(rows, columns=F1_RUN_COLUMNS[:-2]), ["arch", "tls", "wifi", "rep"])
+    by_id = {run.run_id: run for run in included}
+    _mark_lowered(ds, runs, by_id)
+    _note_block(ds, runs, by_id)
     aggregated = []
-    for (arch, tls), part in runs.groupby(["arch", "tls"], sort=False):
-        row: dict[str, Any] = {"arch": arch, "tls": bool(tls), "n_runs": len(part)}
+    for (arch, tls, wifi), part in runs.groupby(["arch", "tls", "wifi"], sort=False):
+        row: dict[str, Any] = {"arch": arch, "tls": bool(tls), "wifi": wifi, "n_runs": len(part)}
         for column in F1_MEANS:
-            mean, low, high = stats.bootstrap_mean_ci(part[column], seed=params.seed, key=("f1", column, arch, tls), ci=params.ci, n_boot=params.n_boot)
+            mean, low, high = stats.bootstrap_mean_ci(part[column], seed=params.seed, key=("f1", column, arch, tls) if wifi == WIFI_NORMAL else ("f1", column, arch, tls, wifi),
+                                                     ci=params.ci, n_boot=params.n_boot)
             row.update({column: mean, f"{column}_lo": low, f"{column}_hi": high})
         aggregated.append(row)
-    summary_columns = ["arch", "tls", "n_runs"] + [f"{name}{suffix}" for name in F1_MEANS for suffix in ("", "_lo", "_hi")]
-    table = sort_frame(pd.DataFrame(aggregated, columns=summary_columns), ["arch", "tls"])
+    summary_columns = ["arch", "tls", "wifi", "n_runs"] + [f"{name}{suffix}" for name in F1_MEANS for suffix in ("", "_lo", "_hi")]
+    table = sort_frame(pd.DataFrame(aggregated, columns=summary_columns), ["arch", "tls", "wifi"])
     extras = {"tls_extra_latency_ms": "latency_p50_ms", "tls_extra_field_exit_mb_per_h": "field_exit_mb_per_h", "tls_extra_mwh_per_h": "n1_mwh_per_h"}
     for extra, column in extras.items():
         values = []
         for _, row in table.iterrows():
-            plain = table[(table["arch"] == row["arch"]) & (~table["tls"].astype(bool))]
-            values.append(row[column] - plain[column].iloc[0] if row["tls"] and not plain.empty else np.nan)
+            plain = table[(table["arch"] == row["arch"]) & (~table["tls"].astype(bool)) & (table["wifi"] == WIFI_NORMAL)]
+            values.append(row[column] - plain[column].iloc[0] if row["tls"] and row["wifi"] == WIFI_NORMAL and not plain.empty else np.nan)
         table[extra] = pd.Series(values, index=table.index, dtype=float)
     return runs, table
+
+
+def f1_wifi_table(runs: pd.DataFrame, params: Params) -> pd.DataFrame:
+    rows = []
+    plain = runs[~runs["tls"].astype(bool)]
+    for arch in [arch for arch in ("edge", "fog", "cloud") if arch in set(plain["arch"])]:
+        part = plain[plain["arch"] == arch]
+        normal, weak = part[part["wifi"] == WIFI_NORMAL], part[part["wifi"] == WIFI_WEAK]
+        if weak.empty:
+            continue
+        for metric in WIFI_COMPARED:
+            row: dict[str, Any] = {"arch": arch, "metric": metric, "n_normal": int(stats.clean(pd.to_numeric(normal[metric], errors="coerce")).size),
+                                   "n_weak": int(stats.clean(pd.to_numeric(weak[metric], errors="coerce")).size)}
+            for name, group in ((WIFI_NORMAL, normal), (WIFI_WEAK, weak)):
+                mean, low, high = stats.bootstrap_mean_ci(group[metric], seed=params.seed, key=("f1_wifi", metric, arch, name), ci=params.ci, n_boot=params.n_boot)
+                row.update({name: mean, f"{name}_lo": low, f"{name}_hi": high})
+            row["weak_minus_normal"] = row[WIFI_WEAK] - row[WIFI_NORMAL]
+            test = stats.kruskal_permutation({WIFI_NORMAL: normal[metric], WIFI_WEAK: weak[metric]}, seed=params.seed, key=("f1_wifi", metric, arch),
+                                             exact_limit=params.perm_exact_limit, monte_carlo=params.perm_monte_carlo)
+            delta = stats.cliffs_delta(weak[metric], normal[metric])
+            row.update({"p_exact": test["p"], "p_method": test["method"], "cliffs_delta": delta, "effect": stats.cliffs_label(delta)})
+            rows.append(row)
+    return pd.DataFrame(rows, columns=WIFI_COLUMNS)
 
 
 def f1_chart(table: pd.DataFrame) -> dict[str, Any]:
     return panel.table_chart(
         "rq3_field_f1_table", panel.text("Field F1: node energy, TLS cost and data leaving the field", "Saha F1: düğüm enerjisi, TLS maliyeti ve sahadan çıkan veri"), "field_f1.csv", table,
-        (("arch", "Architecture", "Mimari"), ("tls", "TLS", "TLS"), ("n_runs", "Runs", "Koşu"), ("n1_mwh_per_h", "N1 mWh/h", "N1 mWh/saat"), ("latency_p50_ms", "p50 ms", "p50 ms"), ("latency_p95_ms", "p95 ms", "p95 ms"),
+        (("arch", "Architecture", "Mimari"), ("tls", "TLS", "TLS"), ("wifi", "Wi-Fi", "Wi-Fi"), ("n_runs", "Runs", "Koşu"), ("n1_mwh_per_h", "N1 mWh/h", "N1 mWh/saat"), ("latency_p50_ms", "p50 ms", "p50 ms"), ("latency_p95_ms", "p95 ms", "p95 ms"),
          ("field_exit_mb_per_h", "Leaving field MB/h", "Sahadan çıkan MB/saat"), ("wifi_mb_per_h", "Wi-Fi MB/h", "Wi-Fi MB/saat"), ("tls_extra_latency_ms", "TLS extra ms", "TLS ek ms"),
          ("tls_extra_field_exit_mb_per_h", "TLS extra MB/h", "TLS ek MB/saat"), ("tls_extra_mwh_per_h", "TLS extra mWh/h", "TLS ek mWh/saat")),
         note=panel.text("Physical system, never merged with virtual results. Leaving the field counts only Cloud:8883 traffic.", "Fiziksel sistem; sanal sonuçlarla birleştirilmez. Sahadan çıkan veri yalnızca Cloud:8883 trafiğidir."))

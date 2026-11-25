@@ -9,7 +9,7 @@ ROOT="${FIELD_ROOT:-}"
 usage() {
   cat >&2 <<'USAGE'
 usage: prepare-hub.sh --wifi-if IF --uplink-if IF [--psk-file FILE] [--channel 1-13] [--n1-mac MAC] [--n2-mac MAC]
-                      [--ssh-pubkey-file FILE] [--admin-user NAME] [--inventory FILE] [--skip-base] [--force] [--dry-run]
+                      [--ssh-pubkey-file FILE] [--admin-user NAME] [--orchestrator-user NAME] [--inventory FILE] [--skip-base] [--force] [--dry-run]
 USAGE
 }
 
@@ -21,6 +21,9 @@ N1_MAC=""
 N2_MAC=""
 SSH_PUBKEY_FILE=""
 ADMIN_USER=""
+ORCHESTRATOR_USER=""
+IW_BIN="/usr/sbin/iw"
+SUDOERS_FILE="/etc/sudoers.d/agri-field-iw"
 INVENTORY_ARGS=()
 SKIP_BASE=0
 FORCE=0
@@ -35,6 +38,7 @@ while [ $# -gt 0 ]; do
     --n2-mac) N2_MAC="${2:?--n2-mac needs a value}"; shift 2 ;;
     --ssh-pubkey-file) SSH_PUBKEY_FILE="${2:?--ssh-pubkey-file needs a value}"; shift 2 ;;
     --admin-user) ADMIN_USER="${2:?--admin-user needs a value}"; shift 2 ;;
+    --orchestrator-user) ORCHESTRATOR_USER="${2:?--orchestrator-user needs a value}"; shift 2 ;;
     --inventory) INVENTORY_ARGS=(--inventory "${2:?--inventory needs a value}"); shift 2 ;;
     --skip-base) SKIP_BASE=1; shift ;;
     --force) FORCE=1; shift ;;
@@ -47,6 +51,7 @@ done
 [[ "$UPLINK_IF" =~ $RE_IFACE ]] || { echo "error: --uplink-if is required" >&2; usage; exit 2; }
 [ "$WIFI_IF" != "$UPLINK_IF" ] || { echo "error: the Wi-Fi and uplink interfaces must differ" >&2; exit 2; }
 [[ "$CHANNEL" =~ ^([1-9]|1[0-3])$ ]] || { echo "error: --channel must be 1 to 13" >&2; exit 2; }
+[ -z "$ORCHESTRATOR_USER" ] || [[ "$ORCHESTRATOR_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "error: bad --orchestrator-user name" >&2; exit 2; }
 for mac in "$N1_MAC" "$N2_MAC"; do
   [ -z "$mac" ] || [[ "$mac" =~ ^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$ ]] || { echo "error: bad MAC address" >&2; exit 2; }
 done
@@ -129,7 +134,7 @@ install_if_changed() {
   return 0
 }
 
-step "1/10 Base template: Docker, node_exporter, SSH keys"
+step "1/11 Base template: Docker, node_exporter, SSH keys"
 if [ "$SKIP_BASE" -eq 1 ]; then
   info "skipped"
 else
@@ -141,9 +146,9 @@ else
   bash "$INFRA_DIR/template/prepare.sh" "${BASE_ARGS[@]}" | sed 's/^/    /'
 fi
 
-step "2/10 Hub packages"
+step "2/11 Hub packages"
 MISSING=()
-for package in hostapd dnsmasq nftables mosquitto-clients wireguard-tools; do
+for package in hostapd dnsmasq nftables mosquitto-clients wireguard-tools iw; do
   dpkg -s "$package" >/dev/null 2>&1 || MISSING+=("$package")
 done
 DNSMASQ_WRITTEN=0
@@ -161,13 +166,13 @@ else
   run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${MISSING[@]}"
 fi
 
-step "3/10 Sleep and lid close disabled"
+step "3/11 Sleep and lid close disabled"
 if install_if_changed "$TEMPLATES/logind-agri.conf" /etc/systemd/logind.conf.d/agri-hub.conf 0644; then
   run systemctl restart systemd-logind
 fi
 run systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
 
-step "4/10 NetworkManager leaves $WIFI_IF alone"
+step "4/11 NetworkManager leaves $WIFI_IF alone"
 render "$TEMPLATES/nm-unmanaged.conf.tmpl" > "$WORK/nm.conf"
 if install_if_changed "$WORK/nm.conf" /etc/NetworkManager/conf.d/agri-field.conf 0644; then
   if command -v nmcli >/dev/null 2>&1; then
@@ -175,14 +180,14 @@ if install_if_changed "$WORK/nm.conf" /etc/NetworkManager/conf.d/agri-field.conf
   fi
 fi
 
-step "5/10 Static address $HUB_IP/$PREFIX on $WIFI_IF"
+step "5/11 Static address $HUB_IP/$PREFIX on $WIFI_IF"
 render "$TEMPLATES/10-agri-field.network.tmpl" > "$WORK/field.network"
 if install_if_changed "$WORK/field.network" /etc/systemd/network/10-agri-field.network 0644; then
   run systemctl restart systemd-networkd
 fi
 run systemctl enable --now systemd-networkd
 
-step "6/10 Access point agri-field, WPA2, 2.4 GHz, channel $CHANNEL, country TR"
+step "6/11 Access point agri-field, WPA2, 2.4 GHz, channel $CHANNEL, country TR"
 render "$TEMPLATES/hostapd.conf.tmpl" > "$WORK/hostapd.conf"
 HOSTAPD_READY=1
 if [ -n "$PSK" ]; then
@@ -202,7 +207,7 @@ install_if_changed "$WORK/default-hostapd" /etc/default/hostapd 0644 || true
 run systemctl unmask hostapd
 run systemctl enable hostapd
 
-step "7/10 DHCP: fixed leases, no gateway, no DNS"
+step "7/11 DHCP: fixed leases, no gateway, no DNS"
 [ -n "$N1_MAC" ] || info "no --n1-mac yet, N1 gets a lease from the range until it is given"
 [ -n "$N2_MAC" ] || info "no --n2-mac yet, N2 gets a lease from the range until it is given"
 if install_if_changed "$WORK/dnsmasq.conf" /etc/dnsmasq.d/agri-field.conf 0644 || [ "$DNSMASQ_WRITTEN" -eq 1 ]; then
@@ -210,7 +215,7 @@ if install_if_changed "$WORK/dnsmasq.conf" /etc/dnsmasq.d/agri-field.conf 0644 |
 fi
 run systemctl enable dnsmasq
 
-step "8/10 chrony: client of Monitoring, server for the field network"
+step "8/11 chrony: client of Monitoring, server for the field network"
 if [ "$SKIP_BASE" -eq 1 ]; then
   info "skipped"
 else
@@ -219,7 +224,7 @@ else
   bash "$INFRA_DIR/chrony/setup.sh" "${CHRONY_ARGS[@]}" | sed 's/^/    /'
 fi
 
-step "9/10 Firewall: ufw and DOCKER-USER"
+step "9/11 Firewall: ufw and DOCKER-USER"
 FIREWALL_ARGS=(hub --wifi-if "$WIFI_IF" --uplink-if "$UPLINK_IF" "${INVENTORY_ARGS[@]+"${INVENTORY_ARGS[@]}"}")
 [ "$DRY_RUN" -eq 0 ] || FIREWALL_ARGS+=(--dry-run)
 bash "$INFRA_DIR/firewall-role.sh" "${FIREWALL_ARGS[@]}" | sed 's/^/    /'
@@ -229,7 +234,7 @@ else
   run ufw --force enable
 fi
 
-step "10/10 Docker starts after the addresses it publishes on"
+step "10/11 Docker starts after the addresses it publishes on"
 if install_if_changed "$TEMPLATES/docker-after-hub-network.conf" /etc/systemd/system/docker.service.d/agri-hub.conf 0644; then
   run systemctl daemon-reload
 fi
@@ -237,6 +242,17 @@ if [ -f "$ROOT/etc/wireguard/wg0.conf" ]; then
   run systemctl enable --now wg-quick@wg0
 else
   info "MANUAL: /etc/wireguard/wg0.conf not found. Follow docs/field-system.md, section Manual steps"
+fi
+
+step "11/11 sudo for the orchestrator: Wi-Fi transmit power and station list only"
+if [ -z "$ORCHESTRATOR_USER" ]; then
+  info "no --orchestrator-user, $SUDOERS_FILE not written"
+else
+  printf '%s ALL=(root) NOPASSWD: %s dev %s set txpower fixed *, %s dev %s set txpower auto, %s dev %s station dump\n' \
+    "$ORCHESTRATOR_USER" "$IW_BIN" "$WIFI_IF" "$IW_BIN" "$WIFI_IF" "$IW_BIN" "$WIFI_IF" > "$WORK/sudoers-iw"
+  sed 's/^/    rule: /' "$WORK/sudoers-iw"
+  run visudo -c -q -f "$WORK/sudoers-iw"
+  install_if_changed "$WORK/sudoers-iw" "$SUDOERS_FILE" 0440 || true
 fi
 
 step "done"

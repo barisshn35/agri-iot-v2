@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from conftest import FIELD, REPO, needs_bash, posix
+from conftest import FIELD, LOGGER, REPO, needs_bash, posix
 
 TEMPLATES = FIELD / "templates"
 ARGS = ("--wifi-if", "wlan0", "--uplink-if", "eth0")
@@ -261,3 +261,49 @@ def test_hub_time_comes_from_monitoring_and_serves_the_field_network(lab):
     assert "allow 192.168.50.0/24" in result.out
     assert "local stratum 10 orphan" in result.out
     assert "pool ntp.ubuntu.com" not in result.out
+
+
+SUDO_RULE = ("agri ALL=(root) NOPASSWD: /usr/sbin/iw dev wlan0 set txpower fixed *, /usr/sbin/iw dev wlan0 set txpower auto, "
+             "/usr/sbin/iw dev wlan0 station dump")
+
+
+@needs_bash
+def test_orchestrator_sudo_rule_covers_only_the_wifi_power_and_station_list(lab):
+    lab.tool("visudo", LOGGER)
+    result = apply(lab, "--psk-file", psk_file(lab), "--orchestrator-user", "agri")
+    assert result.rc == 0, result.err
+    assert written(lab, "etc/sudoers.d/agri-field-iw").splitlines() == [SUDO_RULE]
+    checks = [event for event in lab.events() if event.startswith("visudo")]
+    assert len(checks) == 1 and checks[0].startswith("visudo -c -q -f ")
+    again = apply(lab, "--psk-file", psk_file(lab), "--orchestrator-user", "agri")
+    assert "unchanged: /etc/sudoers.d/agri-field-iw" in again.out
+
+
+@needs_bash
+def test_a_refused_sudo_rule_is_not_installed(lab):
+    lab.tool("visudo", "#!/usr/bin/env bash\nexit 1\n")
+    result = apply(lab, "--psk-file", psk_file(lab), "--orchestrator-user", "agri")
+    assert result.rc != 0
+    assert not (lab.tmp / "root" / "etc/sudoers.d/agri-field-iw").exists()
+
+
+@needs_bash
+def test_no_orchestrator_user_writes_no_sudo_rule(lab):
+    result = apply(lab, "--psk-file", psk_file(lab))
+    assert result.rc == 0, result.err
+    assert "no --orchestrator-user" in result.out
+    assert not (lab.tmp / "root" / "etc/sudoers.d").exists()
+
+
+@needs_bash
+def test_dry_run_shows_the_sudo_rule(lab):
+    result = lab.run("prepare-hub.sh", *ARGS, "--skip-base", "--dry-run", "--orchestrator-user", "agri")
+    assert result.rc == 0, result.err
+    assert f"rule: {SUDO_RULE}" in result.out
+    assert "[dry-run] visudo -c -q -f" in result.out
+    assert "11/11 sudo for the orchestrator" in result.out
+
+
+@needs_bash
+def test_bad_orchestrator_user_is_refused(lab):
+    assert lab.run("prepare-hub.sh", *ARGS, "--dry-run", "--orchestrator-user", "Agri;rm").rc == 2
