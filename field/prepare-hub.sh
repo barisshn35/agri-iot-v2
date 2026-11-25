@@ -57,6 +57,26 @@ HUB_IP="$HUB_FIELD_IP"
 PREFIX="${HUB_FIELD_CIDR#*/}"
 NET_BASE="${HUB_IP%.*}"
 
+netplan_names_wifi() {
+  awk -v want="$WIFI_IF" '
+    { first = match($0, /[^ ]/) - 1 }
+    first < 0 || index($1, sprintf("%c", 35)) == 1 { next }
+    $1 == "wifis:" { inside = 1; base = first; next }
+    inside && first <= base { inside = 0 }
+    inside && ($1 == want ":" || $1 == "\"" want "\":") { found = 1 }
+    END { exit found ? 0 : 1 }
+  ' "$1"
+}
+
+for netplan_file in "$ROOT"/etc/netplan/*.yaml "$ROOT"/etc/netplan/*.yml; do
+  [ -f "$netplan_file" ] || continue
+  if netplan_names_wifi "$netplan_file"; then
+    echo "error: ${netplan_file#"$ROOT"} configures $WIFI_IF under wifis:, so netplan would start wpa_supplicant on the access point interface" >&2
+    echo "error: remove $WIFI_IF from wifis: in that file, run 'sudo netplan apply', then run prepare-hub.sh again" >&2
+    exit 1
+  fi
+done
+
 HOSTAPD_CONF="$ROOT/etc/hostapd/hostapd.conf"
 if [ "$DRY_RUN" -eq 0 ]; then
   require_root
@@ -92,6 +112,12 @@ render() {
     -e "s|@RANGE_START@|$NET_BASE.100|g" -e "s|@RANGE_END@|$NET_BASE.150|g" "$1"
 }
 
+render_dnsmasq() {
+  render "$TEMPLATES/dnsmasq.conf.tmpl"
+  [ -z "$N1_MAC" ] || printf 'dhcp-host=%s,%s.10,n1\n' "$N1_MAC" "$NET_BASE"
+  [ -z "$N2_MAC" ] || printf 'dhcp-host=%s,%s.11,n2\n' "$N2_MAC" "$NET_BASE"
+}
+
 install_if_changed() {
   local source_file="$1" target="$ROOT$2" mode="$3"
   if [ -f "$target" ] && cmp -s "$source_file" "$target"; then
@@ -120,9 +146,17 @@ MISSING=()
 for package in hostapd dnsmasq nftables mosquitto-clients wireguard-tools; do
   dpkg -s "$package" >/dev/null 2>&1 || MISSING+=("$package")
 done
+DNSMASQ_WRITTEN=0
+render_dnsmasq > "$WORK/dnsmasq.conf"
 if [ "${#MISSING[@]}" -eq 0 ]; then
   info "all present"
 else
+  case " ${MISSING[*]} " in
+    *" dnsmasq "*)
+      info "dnsmasq configuration first, so the package starts with port=0 and leaves port 53 to systemd-resolved"
+      if install_if_changed "$WORK/dnsmasq.conf" /etc/dnsmasq.d/agri-field.conf 0644; then DNSMASQ_WRITTEN=1; fi
+      ;;
+  esac
   run apt-get update -q
   run env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${MISSING[@]}"
 fi
@@ -169,18 +203,9 @@ run systemctl unmask hostapd
 run systemctl enable hostapd
 
 step "7/10 DHCP: fixed leases, no gateway, no DNS"
-render "$TEMPLATES/dnsmasq.conf.tmpl" > "$WORK/dnsmasq.conf"
-if [ -n "$N1_MAC" ]; then
-  printf 'dhcp-host=%s,%s.10,n1\n' "$N1_MAC" "$NET_BASE" >> "$WORK/dnsmasq.conf"
-else
-  info "no --n1-mac yet, N1 gets a lease from the range until it is given"
-fi
-if [ -n "$N2_MAC" ]; then
-  printf 'dhcp-host=%s,%s.11,n2\n' "$N2_MAC" "$NET_BASE" >> "$WORK/dnsmasq.conf"
-else
-  info "no --n2-mac yet, N2 gets a lease from the range until it is given"
-fi
-if install_if_changed "$WORK/dnsmasq.conf" /etc/dnsmasq.d/agri-field.conf 0644; then
+[ -n "$N1_MAC" ] || info "no --n1-mac yet, N1 gets a lease from the range until it is given"
+[ -n "$N2_MAC" ] || info "no --n2-mac yet, N2 gets a lease from the range until it is given"
+if install_if_changed "$WORK/dnsmasq.conf" /etc/dnsmasq.d/agri-field.conf 0644 || [ "$DNSMASQ_WRITTEN" -eq 1 ]; then
   run systemctl restart dnsmasq
 fi
 run systemctl enable dnsmasq

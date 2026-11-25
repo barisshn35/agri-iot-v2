@@ -36,14 +36,16 @@ sudo field/prepare-hub.sh --wifi-if wlp2s0 --uplink-if enp3s0 --psk-file /root/a
 | Step | Action |
 |---|---|
 | 1 | `infra/template/prepare.sh`: Docker, node_exporter, UTC, key-only SSH |
-| 2 | hostapd, dnsmasq, nftables, mosquitto-clients, wireguard-tools |
+| 2 | hostapd, dnsmasq, nftables, mosquitto-clients, wireguard-tools. When dnsmasq is missing, its configuration is written first, so the package starts with `port=0` |
 | 3 | Lid and sleep actions ignored, sleep targets masked |
 | 4, 5 | NetworkManager leaves the Wi-Fi interface alone, 192.168.50.1/24 by systemd-networkd |
-| 6 | `agri-field`, WPA2, 2.4 GHz, channel 6 unless given, country TR. File mode 0600 |
+| 6 | `agri-field`, WPA2, 2.4 GHz, channel 6 unless given, country TR. 802.11n at 20 MHz only (empty `ht_capab`), management frame protection off (`ieee80211w=0`). File mode 0600 |
 | 7 | DHCP on Wi-Fi only, fixed leases when the MAC is given. The firmware prints the MAC on the serial port, so the first run can omit them |
 | 8 | `infra/chrony/setup.sh server --allow 192.168.50.0/24 --upstream "server 10.20.0.10 iburst"`. The hub takes its time from Monitoring through the tunnel and serves the nodes. Its `local stratum 10 orphan` keeps serving them when the tunnel is down |
 | 9 | `infra/firewall-role.sh hub`, then `ufw --force enable` |
 | 10 | Docker drop-in; `wg-quick@wg0` if `/etc/wireguard/wg0.conf` exists, otherwise it names the manual step |
+
+Before step 1 the script stops when a file under `/etc/netplan` lists the Wi-Fi interface under `wifis:`, because netplan would then start `wpa_supplicant` on it. `docs/field-runbook.md` has the order of the whole setup.
 
 The Wi-Fi password comes from `--psk-file`, one line, 8 to 63 characters from a safe set so it can pass through the template. It is never printed. A later run without the file keeps the installed password. Unchanged files are not rewritten and their services are not restarted. `--skip-base` skips steps 1 and 8.
 
