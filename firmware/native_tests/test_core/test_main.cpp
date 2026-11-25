@@ -17,6 +17,7 @@
 #include "payload.h"
 #include "pump.h"
 #include "rule.h"
+#include "runtime_config.h"
 #include "types.h"
 
 using namespace agri;
@@ -428,6 +429,7 @@ void test_ds18b20_fault_values_are_rejected_and_the_field_is_omitted() {
 
 void test_climate_reading_omits_what_it_cannot_measure() {
     NodeConfig config = defaultNodeConfig();
+    config.rainSensor = true;
     ClimateInputs inputs;
     inputs.bmeOk = false;
     inputs.tempC = NAN;
@@ -462,10 +464,34 @@ void test_climate_reading_omits_what_it_cannot_measure() {
     TEST_ASSERT_FALSE(reading.has(Field::Soil30));
 }
 
+void test_climate_reading_without_a_rain_sensor_has_no_rain() {
+    NodeConfig config = defaultNodeConfig();
+    TEST_ASSERT_FALSE(config.rainSensor);
+    ClimateInputs inputs;
+    inputs.bmeOk = true;
+    inputs.tempC = 18.0;
+    inputs.humidity = 60.0;
+    inputs.pressureHpa = 1010.0;
+    inputs.luxOk = true;
+    inputs.lux = 100.0;
+    inputs.rainRaw = 0;
+    inputs.rainWet = true;
+    Reading reading = buildClimateReading(inputs, config);
+    TEST_ASSERT_TRUE(reading.publishable());
+    TEST_ASSERT_FALSE(reading.has(Field::Rain));
+    TEST_ASSERT_FALSE(reading.hasFault(Field::Rain));
+    TEST_ASSERT_TRUE(reading.has(Field::Temp));
+    TEST_ASSERT_TRUE(reading.has(Field::Lux));
+    char out[PAYLOAD_CAPACITY];
+    TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n2", Mode::Fog, 1760000000009ULL, reading, "n2.3.1760000000.42"));
+    TEST_ASSERT_NULL(strstr(out, "rain"));
+    TEST_ASSERT_NULL(strstr(out, "sensor_faults"));
+}
+
 void test_flow_conversion() {
     NodeConfig config = defaultNodeConfig();
-    TEST_ASSERT_EQUAL_DOUBLE(450.0, config.pulsesPerLitre);
-    TEST_ASSERT_EQUAL_DOUBLE(1.0, litresFromPulses(450, config.pulsesPerLitre));
+    TEST_ASSERT_EQUAL_DOUBLE(5880.0, config.pulsesPerLitre);
+    TEST_ASSERT_EQUAL_DOUBLE(1.0, litresFromPulses(5880, config.pulsesPerLitre));
     TEST_ASSERT_EQUAL_DOUBLE(2.0, litresFromPulses(900, 450.0));
     TEST_ASSERT_EQUAL_DOUBLE(1.0, litresFromPulses(500, 500.0));
     TEST_ASSERT_EQUAL_DOUBLE(1.0, litresPerMinute(450, 60 * SECOND_US, 450.0));
@@ -501,9 +527,12 @@ void test_encoders_match_the_golden_payloads() {
     climate.set(Field::Humidity, 62.5);
     climate.set(Field::Pressure, 1013.2);
     climate.set(Field::Lux, 12000.0);
-    climate.set(Field::Rain, 5.5);
     TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n2", Mode::Edge, 1760000000009ULL, climate, "n2.3.1760000000.42"));
     TEST_ASSERT_EQUAL_STRING(golden("sensor_climate").c_str(), out);
+
+    climate.set(Field::Rain, 5.5);
+    TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n2", Mode::Edge, 1760000000009ULL, climate, "n2.3.1760000000.42"));
+    TEST_ASSERT_EQUAL_STRING(golden("sensor_climate_rain").c_str(), out);
 
     TEST_ASSERT_GREATER_THAN(0, encodeActuator(out, sizeof(out), "n1", Mode::Cloud, 1760000001500ULL, Action::Open, 12.25, "n1.7.1760000000.1"));
     TEST_ASSERT_EQUAL_STRING(golden("actuator_open").c_str(), out);
@@ -522,6 +551,7 @@ void test_golden_payloads_conform_to_the_schema_files() {
     assertConforms("sensor", golden("sensor_field"));
     assertConforms("sensor", golden("sensor_field_fault"));
     assertConforms("sensor", golden("sensor_climate"));
+    assertConforms("sensor", golden("sensor_climate_rain"));
     assertConforms("actuator", golden("actuator_open"));
     assertConforms("actuator", golden("actuator_safety_close"));
     assertConforms("power", golden("power"));
@@ -1002,7 +1032,7 @@ void test_pump_closes_when_no_flow_starts() {
     TEST_ASSERT_NOT_NULL(strstr(textField(closing, "msg_id").c_str(), ".no_flow"));
 }
 
-void test_climate_node_has_no_pump_behaviour() {
+void test_climate_node_has_no_pump_and_reports_power() {
     const Mode modes[] = {Mode::Edge, Mode::Fog, Mode::Cloud};
     for (int i = 0; i < 3; ++i) {
         FakeHost host;
@@ -1026,7 +1056,8 @@ void test_climate_node_has_no_pump_behaviour() {
         core.onReading(buildClimateReading(inputs, config), host.nowUs);
         TEST_ASSERT_EQUAL(0, host.relayCalls);
         TEST_ASSERT_EQUAL(0, host.count(MessageKind::Actuator));
-        TEST_ASSERT_EQUAL(0, host.count(MessageKind::Power));
+        TEST_ASSERT_EQUAL(1, host.count(MessageKind::Power));
+        TEST_ASSERT_EQUAL_STRING("n2", textField(host.last(MessageKind::Power), "device_id").c_str());
         TEST_ASSERT_EQUAL(1, host.count(MessageKind::Sensor));
         TEST_ASSERT_EQUAL_STRING("n2", textField(host.last(MessageKind::Sensor), "device_id").c_str());
     }
@@ -1080,6 +1111,283 @@ void test_message_ids_of_one_boot_are_unique() {
     TEST_ASSERT_EQUAL(60, static_cast<int>(ids.size()));
 }
 
+namespace {
+
+const uint64_t STIMULUS_EPOCH_S = EPOCH_BASE_MS / 1000ULL + 10ULL;
+
+std::string configJson(const char* cfg, const char* arch, bool tls, bool stimulus) {
+    std::string text = std::string("{\"cfg\":\"") + cfg + "\",\"arch\":\"" + arch + "\",\"tls\":" + (tls ? "true" : "false") + ",\"stimulus\":";
+    if (stimulus) {
+        text += "{\"on\":true,\"epoch\":" + std::to_string(STIMULUS_EPOCH_S) + ",\"period_s\":140,\"dry_s\":70,\"dry_pct\":20,\"wet_pct\":60}}";
+    } else {
+        text += "{\"on\":false}}";
+    }
+    return text;
+}
+
+RuntimeConfig parsedConfig(const std::string& json) {
+    RuntimeConfig config;
+    TEST_ASSERT_TRUE_MESSAGE(parseRuntimeConfig(json.c_str(), json.size(), config), json.c_str());
+    return config;
+}
+
+StimulusConfig labStimulus() {
+    return parsedConfig(configJson("0123456789ab", "edge", false, true)).stimulus;
+}
+
+}
+
+void test_runtime_config_is_parsed_and_checked() {
+    RuntimeConfig config = parsedConfig(configJson("3f9a1c0e7b2d", "cloud", true, true));
+    TEST_ASSERT_EQUAL_STRING("3f9a1c0e7b2d", config.cfg);
+    TEST_ASSERT_TRUE(config.mode == Mode::Cloud);
+    TEST_ASSERT_TRUE(config.tls);
+    TEST_ASSERT_TRUE(config.stimulus.on);
+    TEST_ASSERT_EQUAL_UINT32(140, config.stimulus.periodS);
+    TEST_ASSERT_EQUAL_UINT32(70, config.stimulus.dryS);
+    TEST_ASSERT_EQUAL_DOUBLE(20.0, config.stimulus.dryPct);
+    TEST_ASSERT_EQUAL_DOUBLE(60.0, config.stimulus.wetPct);
+    RuntimeConfig off = parsedConfig(configJson("3f9a1c0e7b2d", "fog", false, false));
+    TEST_ASSERT_FALSE(off.stimulus.on);
+    const char* bad[] = {
+        "",
+        "[]",
+        "{\"cfg\":\"3F9A1C0E7B2D\",\"arch\":\"fog\",\"tls\":false,\"stimulus\":{\"on\":false}}",
+        "{\"cfg\":\"3f9a1c0e7b\",\"arch\":\"fog\",\"tls\":false,\"stimulus\":{\"on\":false}}",
+        "{\"cfg\":\"3f9a1c0e7b2d\",\"arch\":\"hub\",\"tls\":false,\"stimulus\":{\"on\":false}}",
+        "{\"cfg\":\"3f9a1c0e7b2d\",\"arch\":\"fog\",\"tls\":\"off\",\"stimulus\":{\"on\":false}}",
+        "{\"cfg\":\"3f9a1c0e7b2d\",\"arch\":\"fog\",\"tls\":false}",
+        "{\"cfg\":\"3f9a1c0e7b2d\",\"arch\":\"fog\",\"tls\":false,\"stimulus\":{\"on\":false},\"extra\":1}",
+        "{\"cfg\":\"3f9a1c0e7b2d\",\"arch\":\"fog\",\"tls\":false,\"stimulus\":{\"on\":false,\"period_s\":140}}",
+        "{\"cfg\":\"3f9a1c0e7b2d\",\"arch\":\"fog\",\"tls\":false,\"stimulus\":{\"on\":true,\"epoch\":1760000010,\"period_s\":140,\"dry_s\":140,\"dry_pct\":20,\"wet_pct\":60}}",
+        "{\"cfg\":\"3f9a1c0e7b2d\",\"arch\":\"fog\",\"tls\":false,\"stimulus\":{\"on\":true,\"epoch\":1760000010,\"period_s\":10,\"dry_s\":5,\"dry_pct\":20,\"wet_pct\":60}}",
+        "{\"cfg\":\"3f9a1c0e7b2d\",\"arch\":\"fog\",\"tls\":false,\"stimulus\":{\"on\":true,\"epoch\":1760000010,\"period_s\":140,\"dry_s\":70,\"dry_pct\":60,\"wet_pct\":20}}",
+        "{\"cfg\":\"3f9a1c0e7b2d\",\"arch\":\"fog\",\"tls\":false,\"stimulus\":{\"on\":true,\"epoch\":1760000010,\"period_s\":140,\"dry_s\":70,\"dry_pct\":20,\"wet_pct\":120}}",
+        "{\"cfg\":\"3f9a1c0e7b2d\",\"arch\":\"fog\",\"tls\":false,\"stimulus\":{\"on\":true,\"epoch\":12,\"period_s\":140,\"dry_s\":70,\"dry_pct\":20,\"wet_pct\":60}}",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        RuntimeConfig rejected = buildDefaultRuntimeConfig(Mode::Fog, false);
+        TEST_ASSERT_FALSE_MESSAGE(parseRuntimeConfig(bad[i], strlen(bad[i]), rejected), bad[i]);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("", rejected.cfg, bad[i]);
+    }
+    char topic[64];
+    TEST_ASSERT_GREATER_THAN(0, configTopicFor(topic, sizeof(topic), "n1"));
+    TEST_ASSERT_EQUAL_STRING("field/config/n1", topic);
+}
+
+void test_a_new_cfg_restarts_the_node_and_the_same_cfg_keeps_it() {
+    RuntimeConfig current = parsedConfig(configJson("aaaaaaaaaaaa", "fog", false, true));
+    TEST_ASSERT_TRUE(compareRuntimeConfig(current, parsedConfig(configJson("aaaaaaaaaaaa", "fog", false, true)), true) == ConfigAction::Keep);
+    TEST_ASSERT_TRUE(compareRuntimeConfig(current, parsedConfig(configJson("bbbbbbbbbbbb", "fog", false, true)), true) == ConfigAction::Restart);
+    TEST_ASSERT_TRUE(compareRuntimeConfig(current, parsedConfig(configJson("bbbbbbbbbbbb", "edge", false, false)), false) == ConfigAction::Restart);
+    TEST_ASSERT_TRUE_MESSAGE(compareRuntimeConfig(current, parsedConfig(configJson("bbbbbbbbbbbb", "fog", true, true)), false) == ConfigAction::Ignore, "TLS without a CA is refused");
+    RuntimeConfig build = buildDefaultRuntimeConfig(Mode::Fog, false);
+    TEST_ASSERT_TRUE_MESSAGE(compareRuntimeConfig(build, parsedConfig(configJson("aaaaaaaaaaaa", "fog", false, false)), true) == ConfigAction::Restart, "the first configuration replaces the build flags");
+}
+
+void test_tls_change_is_read_in_both_directions() {
+    RuntimeConfig onTls = parsedConfig(configJson("aaaaaaaaaaaa", "cloud", true, false));
+    RuntimeConfig offTls = parsedConfig(configJson("bbbbbbbbbbbb", "cloud", false, false));
+    TEST_ASSERT_TRUE_MESSAGE(compareRuntimeConfig(onTls, offTls, true) == ConfigAction::Restart, "stored tls=on, hub asks for tls=off");
+    TEST_ASSERT_TRUE_MESSAGE(compareRuntimeConfig(offTls, onTls, true) == ConfigAction::Restart, "stored tls=off, hub asks for tls=on");
+    std::string stored = configJson("bbbbbbbbbbbb", "cloud", false, false);
+    RuntimeConfig after = selectRuntimeConfig(stored.c_str(), stored.size(), Mode::Fog, true);
+    TEST_ASSERT_FALSE_MESSAGE(after.tls, "the node starts on the plain listener after the restart");
+    stored = configJson("aaaaaaaaaaaa", "cloud", true, false);
+    after = selectRuntimeConfig(stored.c_str(), stored.size(), Mode::Fog, false);
+    TEST_ASSERT_TRUE_MESSAGE(after.tls, "the node starts on the TLS listener after the restart");
+}
+
+void test_stored_configuration_falls_back_to_the_build_flags() {
+    std::string stored = configJson("0123456789ab", "edge", true, true);
+    RuntimeConfig valid = selectRuntimeConfig(stored.c_str(), stored.size(), Mode::Fog, false);
+    TEST_ASSERT_EQUAL_STRING("0123456789ab", valid.cfg);
+    TEST_ASSERT_TRUE(valid.mode == Mode::Edge);
+    TEST_ASSERT_TRUE(valid.tls);
+    TEST_ASSERT_TRUE(valid.stimulus.on);
+    const char* broken = "{\"cfg\":\"0123";
+    RuntimeConfig fallback = selectRuntimeConfig(broken, strlen(broken), Mode::Fog, false);
+    TEST_ASSERT_EQUAL_STRING("", fallback.cfg);
+    TEST_ASSERT_TRUE(fallback.mode == Mode::Fog);
+    TEST_ASSERT_FALSE(fallback.tls);
+    TEST_ASSERT_FALSE(fallback.stimulus.on);
+    RuntimeConfig empty = selectRuntimeConfig("", 0, Mode::Cloud, true);
+    TEST_ASSERT_TRUE(empty.mode == Mode::Cloud);
+    TEST_ASSERT_TRUE(empty.tls);
+}
+
+void test_stimulus_phase_follows_the_epoch() {
+    StimulusConfig stimulus = labStimulus();
+    uint64_t epochMs = STIMULUS_EPOCH_S * 1000ULL;
+    double moisture = 0.0;
+    TEST_ASSERT_TRUE(stimulusMoisture(stimulus, epochMs, moisture));
+    TEST_ASSERT_EQUAL_DOUBLE(20.0, moisture);
+    TEST_ASSERT_TRUE(stimulusMoisture(stimulus, epochMs + 69999ULL, moisture));
+    TEST_ASSERT_EQUAL_DOUBLE(20.0, moisture);
+    TEST_ASSERT_TRUE(stimulusMoisture(stimulus, epochMs + 70000ULL, moisture));
+    TEST_ASSERT_EQUAL_DOUBLE(60.0, moisture);
+    TEST_ASSERT_TRUE(stimulusMoisture(stimulus, epochMs + 140000ULL, moisture));
+    TEST_ASSERT_EQUAL_DOUBLE(20.0, moisture);
+    TEST_ASSERT_TRUE_MESSAGE(stimulusMoisture(stimulus, epochMs - 1000ULL, moisture), "before the epoch the wave continues backwards");
+    TEST_ASSERT_EQUAL_DOUBLE(60.0, moisture);
+    TEST_ASSERT_TRUE(stimulusMoisture(stimulus, epochMs - 71000ULL, moisture));
+    TEST_ASSERT_EQUAL_DOUBLE(20.0, moisture);
+    TEST_ASSERT_FALSE_MESSAGE(stimulusMoisture(stimulus, 0, moisture), "no stimulus while the clock is unset");
+    StimulusConfig off = stimulus;
+    off.on = false;
+    TEST_ASSERT_FALSE(stimulusMoisture(off, epochMs, moisture));
+}
+
+void test_edge_stimulus_gives_six_full_cycles_in_the_f1_window() {
+    FakeHost host;
+    NodeCore core(host, identity(Role::Field, Mode::Edge), defaultNodeConfig());
+    core.begin();
+    core.setStimulus(labStimulus());
+    uint32_t pulses = 0;
+    uint64_t firstUs = 0;
+    bool wasOn = false;
+    for (uint64_t second = 10; second < 910; ++second) {
+        host.nowUs = second * SECOND_US;
+        if (host.relay && !wasOn) {
+            pulses = 0;
+            firstUs = host.nowUs + SECOND_US / 2;
+        }
+        wasOn = host.relay;
+        if (host.relay && host.nowUs > firstUs) pulses += 10;
+        core.tick(pulses, host.relay ? firstUs : 0);
+        if (second % 5 == 0) core.onReading(fieldReading(40.0), host.nowUs);
+    }
+    int opens = 0;
+    int closes = 0;
+    for (size_t i = 0; i < host.emitted.size(); ++i) {
+        if (host.emitted[i].kind != MessageKind::Actuator) continue;
+        std::string action = textField(host.emitted[i].json, "action");
+        TEST_ASSERT_FALSE_MESSAGE(hasKey(host.emitted[i].json, "msg_id") && textField(host.emitted[i].json, "msg_id").find(".no_flow") != std::string::npos, "the real pump confirms the flow");
+        if (action == "open") ++opens;
+        if (action == "close") ++closes;
+    }
+    TEST_ASSERT_EQUAL_MESSAGE(7, opens, "dry halves start at 0, 140, ..., 840 s of the window");
+    TEST_ASSERT_EQUAL_MESSAGE(6, closes, "six full cycles of 140 s in 900 s");
+}
+
+void test_stimulus_readings_carry_the_real_probe() {
+    FakeHost host;
+    NodeCore core(host, identity(Role::Field, Mode::Fog), defaultNodeConfig());
+    core.begin();
+    core.setStimulus(labStimulus());
+    host.nowUs = 15 * SECOND_US;
+    FieldInputs inputs;
+    inputs.rawSoil10 = 2300;
+    inputs.rawSoil30 = 2500;
+    inputs.soilTempC = 20.0;
+    core.onReading(buildFieldReading(inputs, defaultNodeConfig()), host.nowUs);
+    std::string reading = host.last(MessageKind::Sensor);
+    TEST_ASSERT_EQUAL_DOUBLE(20.0, numberField(reading, "soil_moisture"));
+    TEST_ASSERT_TRUE(hasKey(reading, "stimulus"));
+    TEST_ASSERT_DOUBLE_WITHIN(0.01, 50.0, numberField(reading, "probe_moisture"));
+    TEST_ASSERT_EQUAL_DOUBLE(2300.0, numberField(reading, "probe_raw"));
+    TEST_ASSERT_EQUAL_DOUBLE(2500.0, numberField(reading, "probe_raw_30"));
+    TEST_ASSERT_DOUBLE_WITHIN(0.01, 38.89, numberField(reading, "soil_moisture_30"));
+    host.nowUs = 90 * SECOND_US;
+    core.onReading(buildFieldReading(inputs, defaultNodeConfig()), host.nowUs);
+    TEST_ASSERT_EQUAL_DOUBLE(60.0, numberField(host.last(MessageKind::Sensor), "soil_moisture"));
+    FakeHost plainHost;
+    NodeCore plain(plainHost, identity(Role::Field, Mode::Fog), defaultNodeConfig());
+    plain.begin();
+    plain.onReading(buildFieldReading(inputs, defaultNodeConfig()), plainHost.nowUs);
+    std::string real = plainHost.last(MessageKind::Sensor);
+    TEST_ASSERT_DOUBLE_WITHIN(0.01, 50.0, numberField(real, "soil_moisture"));
+    TEST_ASSERT_FALSE(hasKey(real, "stimulus"));
+    TEST_ASSERT_FALSE(hasKey(real, "probe_raw"));
+}
+
+void test_stimulus_waits_for_the_clock_and_skips_the_climate_node() {
+    FakeHost host;
+    host.clockSet = false;
+    NodeCore core(host, identity(Role::Field, Mode::Edge), defaultNodeConfig());
+    core.begin();
+    core.setStimulus(labStimulus());
+    TEST_ASSERT_FALSE(core.stimulusActive());
+    host.clockSet = true;
+    TEST_ASSERT_TRUE(core.stimulusActive());
+    FakeHost climateHost;
+    NodeCore climate(climateHost, identity(Role::Climate, Mode::Fog), defaultNodeConfig());
+    climate.begin();
+    climate.setStimulus(labStimulus());
+    TEST_ASSERT_FALSE(climate.stimulusActive());
+    ClimateInputs inputs = {true, 18.4, 62.5, 1013.2, true, 12000.0, 0, false};
+    climate.onReading(buildClimateReading(inputs, defaultNodeConfig()), climateHost.nowUs);
+    TEST_ASSERT_FALSE(hasKey(climateHost.last(MessageKind::Sensor), "stimulus"));
+}
+
+void test_heartbeat_carries_arch_tls_and_the_config_id() {
+    FakeHost host;
+    Identity id = identity(Role::Field, Mode::Cloud);
+    id.tls = true;
+    strcpy(id.cfg, "3f9a1c0e7b2d");
+    NodeCore core(host, id, defaultNodeConfig());
+    core.begin();
+    char out[PAYLOAD_CAPACITY];
+    TEST_ASSERT_GREATER_THAN(0, core.buildHeartbeat(out, sizeof(out), 0, -50));
+    assertConforms("status", out);
+    TEST_ASSERT_EQUAL_STRING("cloud", textField(out, "arch").c_str());
+    TEST_ASSERT_NOT_NULL(strstr(out, "\"tls\":true"));
+    TEST_ASSERT_EQUAL_STRING("3f9a1c0e7b2d", textField(out, "cfg").c_str());
+    FakeHost buildHost;
+    NodeCore build(buildHost, identity(Role::Climate, Mode::Fog), defaultNodeConfig());
+    build.begin();
+    TEST_ASSERT_GREATER_THAN(0, build.buildHeartbeat(out, sizeof(out), 0, -50));
+    assertConforms("status", out);
+    TEST_ASSERT_FALSE_MESSAGE(hasKey(out, "cfg"), "a node on its build flags has no config id");
+    TEST_ASSERT_EQUAL_STRING("fog", textField(out, "arch").c_str());
+    TEST_ASSERT_GREATER_THAN(0, encodeNodeStatus(out, sizeof(out), "n2", 1760000010000ULL, 3, 125.0, -61, Mode::Fog, false, "3f9a1c0e7b2d"));
+    TEST_ASSERT_EQUAL_STRING(golden("status_node").c_str(), out);
+}
+
+void test_stimulus_sensor_payload_matches_the_golden_file() {
+    Reading reading;
+    reading.set(Field::Soil, 20.0);
+    reading.set(Field::Soil30, 41.0);
+    reading.set(Field::SoilTemp, 21.5);
+    reading.stimulus = true;
+    reading.probePresent = true;
+    reading.probeMoisture = 38.25;
+    reading.rawPresent = true;
+    reading.raw10 = 2511;
+    reading.raw30 = 2462;
+    char out[PAYLOAD_CAPACITY];
+    TEST_ASSERT_GREATER_THAN(0, encodeSensor(out, sizeof(out), "n1", Mode::Fog, 1760000000123ULL, reading, "n1.7.1760000000.1"));
+    TEST_ASSERT_EQUAL_STRING(golden("sensor_field_stimulus").c_str(), out);
+    assertConforms("sensor", golden("sensor_field_stimulus"));
+    assertConforms("status", golden("status_node"));
+}
+
+void test_link_loss_is_reported_in_every_mode() {
+    const Mode modes[] = {Mode::Edge, Mode::Fog, Mode::Cloud};
+    for (size_t i = 0; i < 3; ++i) {
+        FakeHost host;
+        NodeCore core(host, identity(Role::Field, modes[i]), defaultNodeConfig());
+        core.begin();
+        host.nowUs = 30 * SECOND_US;
+        core.onLinkChanged(true);
+        TEST_ASSERT_EQUAL(0, host.count(MessageKind::Status));
+        core.onLinkChanged(false);
+        TEST_ASSERT_EQUAL(1, host.count(MessageKind::Status));
+        std::string event = host.last(MessageKind::Status);
+        TEST_ASSERT_EQUAL_STRING("link_lost", textField(event, "event").c_str());
+        TEST_ASSERT_EQUAL_STRING("hub", textField(event, "target").c_str());
+        TEST_ASSERT_EQUAL_STRING("n1", textField(event, "node").c_str());
+        TEST_ASSERT_DOUBLE_WITHIN(0.0005, (EPOCH_BASE_MS + 30000) / 1000.0, numberField(event, "ts"));
+    }
+    FakeHost unset;
+    unset.clockSet = false;
+    NodeCore core(unset, identity(Role::Climate, Mode::Fog), defaultNodeConfig());
+    core.begin();
+    core.onLinkChanged(false);
+    TEST_ASSERT_EQUAL(0, unset.count(MessageKind::Status));
+    TEST_ASSERT_EQUAL(1, static_cast<int>(core.withheldMessages()));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_shared_rule_vectors_give_the_decision_service_results);
@@ -1095,6 +1403,7 @@ int main(int, char**) {
     RUN_TEST(test_reading_without_soil_runs_no_edge_rule);
     RUN_TEST(test_ds18b20_fault_values_are_rejected_and_the_field_is_omitted);
     RUN_TEST(test_climate_reading_omits_what_it_cannot_measure);
+    RUN_TEST(test_climate_reading_without_a_rain_sensor_has_no_rain);
     RUN_TEST(test_flow_conversion);
     RUN_TEST(test_bme280_identity);
     RUN_TEST(test_encoders_match_the_golden_payloads);
@@ -1123,9 +1432,20 @@ int main(int, char**) {
     RUN_TEST(test_pump_stops_at_the_maximum_run_time_and_is_locked_out);
     RUN_TEST(test_edge_rule_recovers_after_a_maximum_run_stop);
     RUN_TEST(test_pump_closes_when_no_flow_starts);
-    RUN_TEST(test_climate_node_has_no_pump_behaviour);
+    RUN_TEST(test_climate_node_has_no_pump_and_reports_power);
     RUN_TEST(test_power_is_averaged_and_carries_the_tls_flag);
     RUN_TEST(test_heartbeat_conforms_to_the_status_schema);
     RUN_TEST(test_message_ids_of_one_boot_are_unique);
+    RUN_TEST(test_runtime_config_is_parsed_and_checked);
+    RUN_TEST(test_a_new_cfg_restarts_the_node_and_the_same_cfg_keeps_it);
+    RUN_TEST(test_tls_change_is_read_in_both_directions);
+    RUN_TEST(test_stored_configuration_falls_back_to_the_build_flags);
+    RUN_TEST(test_stimulus_phase_follows_the_epoch);
+    RUN_TEST(test_edge_stimulus_gives_six_full_cycles_in_the_f1_window);
+    RUN_TEST(test_stimulus_readings_carry_the_real_probe);
+    RUN_TEST(test_stimulus_waits_for_the_clock_and_skips_the_climate_node);
+    RUN_TEST(test_heartbeat_carries_arch_tls_and_the_config_id);
+    RUN_TEST(test_stimulus_sensor_payload_matches_the_golden_file);
+    RUN_TEST(test_link_loss_is_reported_in_every_mode);
     return UNITY_END();
 }
