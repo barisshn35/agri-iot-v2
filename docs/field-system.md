@@ -11,7 +11,7 @@ Ubuntu 24.04 amd64 laptop running the same images as Fog (`infra/compose/hub`).
 | Access point | `agri-field`, WPA2, 2.4 GHz, fixed channel, country TR |
 | Field network | 192.168.50.0/24: hub .1, N1 .10, N2 .11 as fixed leases |
 | Internet from field | None, no NAT |
-| Uplink | Ethernet or USB tethering |
+| Uplink | Ethernet |
 | Time | chrony client of Monitoring over the tunnel, and server for the nodes, `allow 192.168.50.0/24`. `local stratum 10 orphan` keeps serving the nodes when the tunnel is down |
 | Broker | `192.168.50.1:1883` user and password, `192.168.50.1:8883` TLS, `10.30.0.2:1883` monitor listener |
 | Firewall | 1883, 8883, 123 only from the field network; SSH from the uplink, and from Monitoring on `wg0`; monitoring ports only from Monitoring on `wg0` |
