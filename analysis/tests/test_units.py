@@ -252,3 +252,91 @@ def test_suppressed_p99_is_null_in_the_chart():
     assert points["p99"]["y"] is None and "low" not in points["p99"]
     assert points["p95"]["y"] == 50
     assert chart["series"][0]["label"]["en"] == "Fog (n=29)"
+
+
+class _FieldDataset:
+    def __init__(self, files):
+        self.files = files
+        self.issues = []
+
+    def read(self, run, name, group, required=True):
+        return self.files.get(name)
+
+    def issue(self, run, severity, code, detail):
+        self.issues.append((run.run_id, severity, code))
+
+
+def _f2_files(fault, arch, actuator_ids, events):
+    return {
+        "fault.csv": pd.DataFrame({"start_ts": [100.0], "end_ts": [220.0]}),
+        "actuator.csv": pd.DataFrame({"device_id": ["n1"] * len(actuator_ids), "ts": [90.0 + 10 * index for index in range(len(actuator_ids))],
+                                      "msg_id": actuator_ids, "action": ["close" if name.endswith(".link_lost") else "open" for name in actuator_ids]}),
+        "events.csv": pd.DataFrame({"ts": [ts for ts, _ in events], "event": [name for _, name in events]}),
+        "readings.csv": pd.DataFrame({"ts": [100.0], "device_id": ["n1"], "msg_id": ["m"]}),
+    }
+
+
+def _f2_run(fault, arch, stimulus=True):
+    meta = {"expected_readings": {"n1": 1}, "config": {"channel": "mqtt", "stimulus": {"on": True, "epoch": 1}} if stimulus else {"channel": "flash"}}
+    return SimpleNamespace(run_id=f"{fault}-{arch}", matrix="field-f2", fault=fault, fault_s=120, arch=arch, rep=0, meta=meta, window_start=0.0, window_end=400.0)
+
+
+@pytest.mark.parametrize("fault,arch", [("hub", "edge"), ("wan", "edge"), ("wan", "fog"), ("wan", "cloud"), ("node", "edge"), ("node", "fog"), ("node", "cloud")])
+def test_absent_link_lost_is_not_applicable_and_not_missing(fault, arch):
+    down = field.FAULT_EVENTS[fault][0]
+    dataset = _FieldDataset(_f2_files(fault, arch, ["n1.7.95.1"], [(101.0, down), (230.0, field.FAULT_EVENTS[fault][1])]))
+    row = field._f2_row(dataset, _f2_run(fault, arch))
+    assert row["link_lost_close"] == field.NOT_APPLICABLE
+    assert row["detection_s"] == pytest.approx(1.0)
+    assert row["stimulus"] is True
+    assert dataset.issues == []
+
+
+@pytest.mark.parametrize("arch", ["fog", "cloud"])
+def test_hub_fault_in_fog_and_cloud_expects_a_link_lost_close(arch):
+    closed = _FieldDataset(_f2_files("hub", arch, ["n1.7.95.1", "n1.7.101.2.link_lost"], [(100.5, "link_lost"), (230.0, "link_back")]))
+    row = field._f2_row(closed, _f2_run("hub", arch))
+    assert row["link_lost_close"] == "yes"
+    assert row["safety_events"] == 1
+    assert closed.issues == []
+    missing = _FieldDataset(_f2_files("hub", arch, ["n1.7.95.1"], [(100.5, "link_lost"), (230.0, "link_back")]))
+    row = field._f2_row(missing, _f2_run("hub", arch))
+    assert row["link_lost_close"] == "missing"
+    assert missing.issues == [(f"hub-{arch}", "warning", "no_link_lost")]
+
+
+@pytest.mark.parametrize("fault,arch", [("hub", "edge"), ("wan", "cloud"), ("node", "fog")])
+def test_detection_is_expected_in_every_run(fault, arch):
+    dataset = _FieldDataset(_f2_files(fault, arch, ["n1.7.95.1"], [(230.0, field.FAULT_EVENTS[fault][1])]))
+    row = field._f2_row(dataset, _f2_run(fault, arch))
+    assert math.isnan(row["detection_s"])
+    assert ("no_detection" in [code for _, _, code in dataset.issues])
+
+
+def test_f2_summary_marks_link_lost_not_applicable_per_cell():
+    rows = []
+    for fault, arch, value in [("hub", "edge", "n/a"), ("hub", "fog", "yes"), ("hub", "fog", "missing"), ("wan", "cloud", "n/a")]:
+        rows.append({"run_id": f"{fault}-{arch}-{len(rows)}", "fault": fault, "fault_s": 120, "arch": arch, "rep": len(rows), "stimulus": True, "start_ts": 0.0, "end_ts": 1.0, "decisions_during_fault": 0,
+                     "safety_events": 0, "link_lost_close": value, "pump_state_at_end": "closed", "pump_open_s": 0.0, "lost_readings": 0.0, "loss_pct": 0.0, "detection_s": 1.0, "recovery_s": 1.0})
+    original = field._f2_row
+    try:
+        field._f2_row = lambda ds, run: run
+        dataset = SimpleNamespace(included=lambda name: rows if name == "f2" else [])
+        _, table = field.f2_tables(dataset, Params())
+    finally:
+        field._f2_row = original
+    cells = table.set_index(["fault", "arch"])["link_lost_close"].to_dict()
+    assert cells == {("hub", "edge"): "n/a", ("hub", "fog"): "1/2", ("wan", "cloud"): "n/a"}
+
+
+def test_stimulus_runs_summarise_the_real_probe():
+    frame = pd.DataFrame({"run_id": ["r"] * 3, "device_id": ["n1", "n1", "n2"], "ts": [10.0, 11.0, 12.0], "soil_moisture": [20.0, 60.0, None], "stimulus": ["true", "true", None],
+                          "probe_moisture": [41.0, 43.0, None], "temp_c": [None, None, 20.0]})
+    run = SimpleNamespace(matrix="field-f1", window_start=0.0, window_end=100.0)
+    dataset = SimpleNamespace(included=lambda name: [run] if name == "f1" else [], read=lambda *_: frame)
+    table = field.sensor_summary(dataset).set_index(["device_id", "field"])
+    assert table.loc[("n1", "soil_moisture"), "mean"] == pytest.approx(42.0)
+    assert table.loc[("n1", "soil_moisture"), "n"] == 2
+    plain = frame.drop(columns=["stimulus", "probe_moisture"])
+    dataset = SimpleNamespace(included=lambda name: [run] if name == "f1" else [], read=lambda *_: plain)
+    assert field.sensor_summary(dataset).set_index(["device_id", "field"]).loc[("n1", "soil_moisture"), "mean"] == pytest.approx(40.0)

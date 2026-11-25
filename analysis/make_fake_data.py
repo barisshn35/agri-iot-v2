@@ -36,7 +36,7 @@ ROUTER_COLUMNS = ["run_id", "phase", "ts", "iface", "tx_bytes", "rx_bytes"]
 RESOURCE_COLUMNS = ["run_id", "series", "vm", "service", "ts", "value"]
 SERVICE_METRIC_COLUMNS = ["run_id", "phase", "ts", "job", "vm", "metric", "labels", "value"]
 INDEX_COLUMNS = ["run_id", "experiment", "rep", "seed", "arch", "profile", "devices", "interval_s", "outage_s", "store_forward", "status", "window_start", "window_end", "results", "gaps", "warnings"]
-FIELD_READING_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c", "humidity", "pressure_hpa", "lux", "rain", "sensor_faults", "rx_ts"]
+FIELD_READING_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "soil_moisture", "soil_moisture_30", "soil_temp_c", "temp_c", "humidity", "pressure_hpa", "lux", "rain", "sensor_faults", "stimulus", "probe_moisture", "probe_raw", "probe_raw_30", "rx_ts"]
 POWER_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "arch", "tls", "current_ma", "voltage_v", "power_mw", "rx_ts"]
 TRAFFIC_COLUMNS = ["run_id", "ts_start", "ts_end", "wan_tx_bytes", "wan_rx_bytes", "wan_messages", "mgmt_bytes", "wifi_tx_bytes", "wifi_rx_bytes"]
 FAULT_COLUMNS = ["run_id", "fault", "target", "requested_s", "start_ts", "end_ts", "exit_code"]
@@ -426,7 +426,7 @@ def field_readings(run_id: str, start: float, end: float, rng: np.random.Generat
             if seq % FIELD_FAULT_EVERY == FIELD_FAULT_EVERY - 1:
                 faults = FIELD_FAULT_FIELD[device]
                 values[FIELD_VALUE_COLUMNS.index(faults)] = ""
-            rows.append([run_id, f"{run_id}.{device}.{seq}", device, ms(moment), *values, faults, ms(moment + 0.02)])
+            rows.append([run_id, f"{run_id}.{device}.{seq}", device, ms(moment), *values, faults, "", "", "", "", ms(moment + 0.02)])
     return rows
 
 
