@@ -9,6 +9,7 @@
 *.p12
 certs/
 secrets.h
+calibration.h
 passwd
 wg*.conf
 *.db
