@@ -78,9 +78,11 @@ def test_access_point_settings(lab):
     result = apply(lab, "--psk-file", psk_file(lab), "--channel", "11")
     assert result.rc == 0, result.err
     conf = written(lab, "etc/hostapd/hostapd.conf")
-    for line in ("interface=wlan0", "ssid=agri-field", "hw_mode=g", "channel=11", "country_code=TR", "wpa=2", "wpa_key_mgmt=WPA-PSK", "rsn_pairwise=CCMP", f"wpa_passphrase={PSK}"):
+    for line in ("interface=wlan0", "ssid=agri-field", "hw_mode=g", "channel=11", "country_code=TR", "ieee80211n=1", "ht_capab=", "wpa=2", "wpa_key_mgmt=WPA-PSK", "rsn_pairwise=CCMP", "ieee80211w=0", f"wpa_passphrase={PSK}"):
         assert line in conf.splitlines()
     assert "@" not in conf
+    assert "HT40" not in conf
+    assert not [line for line in conf.splitlines() if line.startswith(("ieee80211ac", "ieee80211ax", "vht_", "he_"))]
 
 
 @needs_bash
@@ -101,6 +103,64 @@ def test_dhcp_gives_fixed_leases_and_no_gateway(lab):
     assert "dhcp-option=option:router" in conf
     assert "dhcp-option=option:dns-server" in conf
     assert "dhcp-option=option:ntp-server,192.168.50.1" in conf
+
+
+@needs_bash
+def test_dnsmasq_configuration_is_written_before_the_package_is_installed(lab):
+    lab.tool("dpkg", '#!/usr/bin/env bash\n[ "${2:-}" != dnsmasq ]\n')
+    lab.tool("apt-get", '#!/usr/bin/env bash\nif [ -f "$FAKE_DIR/root/etc/dnsmasq.d/agri-field.conf" ]; then state=present; else state=absent; fi\nprintf \'apt-get %s config=%s\\n\' "$*" "$state" >> "$FAKE_DIR/events.log"\n')
+    result = apply(lab, "--psk-file", psk_file(lab), "--n1-mac", "aa:bb:cc:dd:ee:01")
+    assert result.rc == 0, result.err
+    installs = [event for event in lab.events() if event.startswith("apt-get") and " install " in event]
+    assert installs == ["apt-get install -y -q dnsmasq config=present"]
+    assert "port=0" in written(lab, "etc/dnsmasq.d/agri-field.conf").splitlines()
+    assert "dhcp-host=aa:bb:cc:dd:ee:01,192.168.50.10,n1" in written(lab, "etc/dnsmasq.d/agri-field.conf").splitlines()
+    assert "systemctl restart dnsmasq" in lab.events()
+    assert result.out.count("writing: /etc/dnsmasq.d/agri-field.conf") == 1
+
+
+@needs_bash
+def test_installed_dnsmasq_keeps_its_configuration_step(lab):
+    result = apply(lab, "--psk-file", psk_file(lab))
+    assert result.rc == 0, result.err
+    assert not [event for event in lab.events() if event.startswith("apt-get")]
+    assert "dnsmasq configuration first" not in result.out
+    assert "systemctl restart dnsmasq" in lab.events()
+
+
+def write_netplan(lab, text):
+    folder = lab.tmp / "root" / "etc" / "netplan"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "50-cloud-init.yaml").write_text(text, encoding="utf-8", newline="\n")
+
+
+@needs_bash
+@pytest.mark.parametrize("name", ["wlan0", '"wlan0"'])
+def test_netplan_wifi_on_the_access_point_interface_stops_the_run(lab, name):
+    write_netplan(lab, f"network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp4: true\n  wifis:\n    {name}:\n      dhcp4: true\n      access-points:\n        home: {{password: x}}\n")
+    for extra in ((), ("--dry-run",)):
+        result = apply(lab, "--psk-file", psk_file(lab), *extra)
+        assert result.rc == 1
+        assert "/etc/netplan/50-cloud-init.yaml configures wlan0 under wifis:" in result.err
+        assert "netplan apply" in result.err
+    assert not (lab.tmp / "root" / "etc" / "hostapd").exists()
+    assert not lab.events()
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "text",
+    [
+        "network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp4: true\n",
+        "network:\n  version: 2\n  wifis:\n    wlan1:\n      dhcp4: true\n  ethernets:\n    wlan0:\n      dhcp4: false\n",
+        "network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp4: true\n#  wifis:\n#    wlan0:\n#      dhcp4: true\n",
+    ],
+)
+def test_netplan_without_the_access_point_interface_under_wifis_passes(lab, text):
+    write_netplan(lab, text)
+    result = apply(lab, "--psk-file", psk_file(lab))
+    assert result.rc == 0, result.err
+    assert "wifis:" not in result.err
 
 
 @needs_bash
