@@ -543,7 +543,14 @@ Independent of the virtual campaign: own matrices, own environment file, own dat
 python run.py matrices/field-f1.yml --dry-run
 python run.py matrices/field-f1.yml
 python run.py matrices/field-f2.yml --only f2-fog-tls0-node-o120-k00
+python run.py matrices/field-f2.yml --yes --operator-last --limit 27
 ```
+
+| Field option | Meaning |
+|---|---|
+| `--config-channel mqtt` | Default. Mode, TLS and the stimulus go to the nodes through `field/node-config.sh` before every run; no reflash |
+| `--config-channel flash` | Old path with the fixed builds: a reflash prompt whenever mode or TLS changes, no stimulus |
+| `--operator-last` | Runs that need the operator (F2 `node`, the N2 power cut) after all others, each group in plan order. The state file keeps the plan of the matrix, so the option can be added or left out between invocations |
 
 It runs **on the Monitoring VM**, from a checkout, with `cp env-field.example.yml env-field.yml`. Monitoring reaches the hub over SSH at its VPN address `field_hub.vpn_ip`, through the tunnel; Monitoring opens the connection, and the access VM forwards 22/tcp for it. Hub commands run over SSH, Cloud commands over mgmt-net, and Monitoring commands such as the state file run locally. The hub cannot open a connection back, except UDP 123 to Monitoring, so nothing here depends on one. The hub broker is captured at `10.30.0.2:1883`, the monitor listener, with the read-only `monitor` user and client id `orchestrator-hub`. The capture and SSH cross the tunnel, so they count in `mgmt_bytes` and never as data leaving the field.
 
@@ -562,7 +569,17 @@ It runs **on the Monitoring VM**, from a checkout, with `cp env-field.example.ym
 | `field-f1.yml` | 18 | architecture × TLS | 7 h 18 min |
 | `field-f2.yml` | 36 | 9 at 2 min, wan × architecture at 10 min | 12 h 12 min |
 
-F2 runs with TLS off. The specification does not name a level, and this is a choice to review. Run id: `<experiment>-<arch>-tls<0|1>[-<fault>-o<fault_s>]-k<rep>`. The estimate includes 420 s per run for reflashing and setup.
+F2 runs with TLS off. The specification does not name a level, and this is a choice to review. Run id: `<experiment>-<arch>-tls<0|1>[-<fault>-o<fault_s>]-k<rep>`. The estimate includes 420 s per run for setup; the 30 s for the node configuration fall inside it, so the numbers above did not change.
+
+Operator prompts with `--config-channel mqtt`: none in F1, and two per F2 `node` run (cut N2, restore N2), 18 in all, plus the start question unless `--yes`. Day plan:
+
+| Day | Command | Runs | Estimated | Operator |
+|---|---|---|---|---|
+| 1 | `python run.py matrices/field-f1.yml --yes` | 18 | 7 h 18 min | No |
+| 2 | `python run.py matrices/field-f2.yml --yes --operator-last --limit 27` | 27 (wan and hub) | 9 h 27 min | No |
+| 3 | `python run.py matrices/field-f2.yml --yes --operator-last` | the 9 `node` runs left | 2 h 45 min | Yes |
+
+Day 2 started at 22:00 without `--limit` reaches the `node` runs at about 07:30.
 
 ### Life of a field run
 
@@ -570,13 +587,14 @@ F2 runs with TLS off. The specification does not name a level, and this is a cho
 
 | Phase | Action |
 |---|---|
-| `firmware` | When mode or TLS differs from the last flash, the operator gets the `pio` commands and presses Enter. The state file remembers the last flash |
+| `firmware` | Flash channel only: when mode or TLS differs from the last flash, the operator gets the `pio` commands and presses Enter. The state file remembers the last flash |
 | `reset`, `services` | `field/switch-mode.sh` on the hub and `switch-placement.sh --vm cloud` on Cloud, with `DEVICE_FILTER=n1` for both decision services |
-| `warmup` | Asks the panel before it ends, see `docs/monitoring.md` |
+| `capture` | Starts the capture. Mqtt channel: `field/node-config.sh` for N1 with the stimulus and for N2 without it, then 30 s for the restart. The stimulus epoch is the planned window start in F1, and 15 s before the planned fault in F2 |
+| `warmup` | Asks the panel before it ends, see `docs/monitoring.md`. Mqtt channel: the last heartbeat of each node must carry the published `cfg`, the run `arch` and `tls`, or the run ends `invalid` before the window. Then it waits for the planned window start |
 | `measure` | F1: `wan-counter.sh start`, Wi-Fi counters, `measure_s`. F2: waits `outage_at_s`; no counters |
 | `outage`, `recovery` | F2: `sudo -n field/fault.sh <fault> <s>`. For `node` the operator cuts N2 at the prompt and restores it at the next one. Then `recovery_s` |
 
-Status: `invalid` when the firmware reports another mode or TLS, the panel holds a connection or cannot be asked. `incomplete` with a gap: `broker` (hub always, Cloud only in `cloud`), `node_missing`, `wan_counter`, `wifi_counters`, `clock_offset`, `fault_times`. Exit 4 from `fault.sh` stops the campaign. `firmware_check` covers N1 mode and TLS from `agri/power/n1`, and N2 mode from `agri/sensors/n2`. N2 TLS cannot be seen.
+Status: `invalid` when the firmware reports another mode or TLS, a heartbeat in the window carries another `cfg`, `arch` or `tls`, an N1 reading in the window has no stimulus, the panel holds a connection or cannot be asked. `incomplete` with a gap: `broker` (hub always, Cloud only in `cloud`), `node_missing`, `config_heartbeat`, `wan_counter`, `wifi_counters`, `clock_offset`, `fault_times`. Exit 4 from `fault.sh` stops the campaign. `firmware_check` covers N1 mode and TLS from `agri/power/n1`, and N2 mode from `agri/sensors/n2`. N2 TLS cannot be seen.
 
 ### Field run data layout
 
@@ -594,7 +612,7 @@ field-f2/  campaign.json state.json index.csv _attempts/
 | `power.csv` | `run_id,msg_id,device_id,ts,arch,tls,current_ma,voltage_v,power_mw,rx_ts` | `agri/power/+`. `tls` is `true` or `false` |
 | `results.csv` | `run_id,msg_id,arch,profile,devices,t_sensor,t_decision,t_actuator,latency_ms,decision_ms,broker,rx_ts` | See below. `profile` is `clear`, `devices` is 1, the decision service sees only N1 |
 | `traffic.csv` | `run_id,ts_start,ts_end,wan_tx_bytes,wan_rx_bytes,wan_messages,mgmt_bytes,wifi_tx_bytes,wifi_rx_bytes` | One row. From `wan-counter.sh`: `cloud_tx_bytes`, `cloud_rx_bytes`, `messages`, `mgmt_bytes`. Wi-Fi: end minus start of the `/sys/class/net` counters, hub view. `wan_messages` can be empty |
-| `readings.csv` | `run_id,msg_id,device_id,ts,soil_moisture,soil_moisture_30,soil_temp_c,temp_c,humidity,pressure_hpa,lux,rain,sensor_faults,rx_ts` | `agri/sensors/+`, values as received |
+| `readings.csv` | `run_id,msg_id,device_id,ts,soil_moisture,soil_moisture_30,soil_temp_c,temp_c,humidity,pressure_hpa,lux,rain,sensor_faults,stimulus,probe_moisture,probe_raw,probe_raw_30,rx_ts` | `agri/sensors/+`, values as received. With the stimulus `soil_moisture` is the value fed to the rule and `probe_*` the probe |
 | `fault.csv` | `run_id,fault,target,requested_s,start_ts,end_ts,exit_code` | One row, times from `fault.sh` stdout, hub clock. `target` is `n2` for `node`, otherwise `hub` |
 | `actuator.csv` | `run_id,msg_id,device_id,ts,action,reason,rx_ts` | `agri/actuator/+`. Endings `.link_lost`, `.max_run`, `.no_flow` are safety events |
 | `events.csv` | `run_id,ts,node,event,target` | See below |
@@ -610,12 +628,12 @@ Rows are unique per message, sorted by time, and include everything captured, so
 | any | `node_lost`, `node_back` | `agri/status/nodewatch` | Detection on the hub. Real for `node`. After a `hub` fault nodewatch starts over and may report these too; analysis reads only the events of its fault |
 | `wan` | `wan_down` | `agri/status/fieldfog` | **The moment `fault.sh` announced it, so `detection_s` is about 0 by construction.** Nothing on the hub reports the loss of the WAN: the gateway status goes through the same dead link |
 | `wan` | `wan_up` | In `cloud`, the first N1 or N2 message that reached the Cloud broker after the fault, `rx_ts`, node `gateway-hub`. In `edge` and `fog`, `agri/status/fieldfog` | Real recovery in `cloud` |
-| `hub` | `link_lost` | First `.link_lost` stop of N1 after the fault start | Exists only when the pump was open in `fog` or `cloud`. Otherwise no row and `detection_s` is empty |
+| `hub` | `link_lost` | The `link_lost` status event of N1 or N2, sent after the reconnect with the moment of the loss, in every mode; and the first `.link_lost` stop of N1 after the fault start | The earliest one counts |
 | `hub` | `link_back` | First N1 heartbeat received after the fault end, `rx_ts` | |
 
 **`expected_readings`** in `meta.json`, per device: the larger of two estimates. Cadence: window length divided by the firmware interval, N1 5 s, N2 10 s, in `edge` the 60 s summary. Sequence: per boot, the span of `seq` in `msg_id` minus the ids known to be power messages or device stops. A lost power message counts as a lost reading in the sequence estimate. Readings the sampled node never produced because it was off count as lost, as in the analysis generator. So in F2 `node`, the loss of N2 includes the fault itself.
 
-Other `meta.json` keys: `target` (`field`), `matrix`, `condition` (`experiment`, `rep`, `arch`, `tls`, `fault`, `fault_s`, and `profile`, `devices`, `outage_s`, `store_forward` for the panel), `timing`, `phases`, `window`, `fault` (`down_ts`, `up_ts`, `duration_s`, `exit_code`, `operator_restore_ts`), `firmware`, `firmware_check`, `panel_check`, `panel_state_failures`, `gaps`, `warnings`, `brokers`, `messages`, `wan`, `wifi`, `expected_readings`, `clock_offset`, `versions`.
+Other `meta.json` keys: `target` (`field`), `matrix`, `condition` (`experiment`, `rep`, `arch`, `tls`, `fault`, `fault_s`, and `profile`, `devices`, `outage_s`, `store_forward` for the panel), `timing`, `phases`, `window`, `fault` (`down_ts`, `up_ts`, `duration_s`, `exit_code`, `operator_restore_ts`), `firmware`, `firmware_check`, `config` (`channel`, `cfg` per node, `stimulus`, `window_plan`, `slip_s`, `fault_phase_s`, `heartbeats`), `config_check`, `panel_check`, `panel_state_failures`, `gaps`, `warnings`, `brokers`, `messages`, `wan`, `wifi`, `expected_readings`, `clock_offset`, `versions`.
 
 `index.csv`: `run_id,experiment,rep,seed,arch,tls,fault,fault_s,status,window_start,window_end,results,gaps,warnings`. The raw captures also hold `agri/anomaly/+` and every status field, such as RSSI and `buffer_len`.
 

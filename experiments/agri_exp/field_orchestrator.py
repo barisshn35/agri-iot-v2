@@ -3,7 +3,9 @@ from __future__ import annotations
 import base64
 import csv
 import json
+import math
 import os
+import re
 import shutil
 import traceback
 from pathlib import Path
@@ -17,6 +19,7 @@ from .field_collect import (
     INDEX_COLUMNS,
     RAW_BROKERS,
     TRAFFIC_COLUMNS,
+    config_check,
     expected_readings,
     fault_row,
     firmware_check,
@@ -58,7 +61,22 @@ FAULT_NOT_RESTORED = 4
 FAULT_TARGETS = {"wan": "hub", "hub": "hub", "node": "n2"}
 FAULT_ACTIVE = 3
 RESTORED_SIGNAL_CODES = (129, 130, 131, 143)
+CONFIG_CHANNELS = ("mqtt", "flash")
+NODES = ("n1", "n2")
+STIMULUS_NODE = "n1"
+STIMULUS_PERIOD_S = 140
+STIMULUS_DRY_S = 70
+STIMULUS_DRY_PCT = 20
+STIMULUS_WET_PCT = 60
+FAULT_INTO_DRY_S = 15
+CONFIG_SETTLE_S = 30.0
+STIMULUS_SLIP_WARN_S = 5.0
+CONFIG_LINE = re.compile(r"^device=(n[12]) cfg=([0-9a-f]{12})$", re.M)
 Operator = Callable[[str], Any]
+
+
+class RunInvalid(Exception):
+    pass
 
 
 class FieldCommands:
@@ -99,6 +117,12 @@ class FieldCommands:
 
     def wan_stop(self, run_id: str) -> RemoteCmd:
         return RemoteCmd(HUB, (f"{self.local}/field/wan-counter.sh", "stop", run_id), "stop WAN counter", sudo=True, timeout_s=60, check=False)
+
+    def node_config(self, device: str, arch: str, tls: bool, run_id: str, stimulus: str | None) -> RemoteCmd:
+        arguments = ["bash", "field/node-config.sh", device, "--arch", arch, "--tls", "on" if tls else "off", "--run-id", run_id]
+        if stimulus:
+            arguments += ["--stimulus", stimulus]
+        return RemoteCmd(HUB, tuple(arguments), f"configure {device}", cwd=self.local, timeout_s=60)
 
     def fault(self, kind: str, seconds: int) -> RemoteCmd:
         return RemoteCmd(HUB, (f"{self.local}/field/fault.sh", kind, str(seconds)), f"fault {kind} {seconds} s", sudo=True, timeout_s=seconds + FAULT_GRACE_S, check=False)
@@ -146,7 +170,10 @@ class FieldOrchestrator:
         out: Callable[[str], None] = print,
         operator: Operator = input,
         max_consecutive_failures: int = 3,
+        config_channel: str = "mqtt",
     ):
+        if config_channel not in CONFIG_CHANNELS:
+            raise ValueError(f"config channel must be one of {CONFIG_CHANNELS}")
         self.env = env
         self.matrix = matrix
         self.executor = executor
@@ -158,6 +185,8 @@ class FieldOrchestrator:
         self.out = out
         self.operator = operator
         self.max_consecutive_failures = max_consecutive_failures
+        self.config_channel = config_channel
+        self._heartbeats: dict[str, dict[str, Any]] = {}
         self.dry = executor.dry_run
         self._capture_active = False
         self._capture_status: dict[str, Any] = {}
@@ -310,6 +339,12 @@ class FieldOrchestrator:
             self.reset_testbed()
             self._finish(condition, run_dir, meta, FAILED)
             raise
+        except RunInvalid as error:
+            meta["error"] = str(error)
+            self.out(f"run invalid: {error}")
+            self.reset_testbed()
+            self._finish(condition, run_dir, meta, INVALID)
+            return INVALID
         except Exception as error:
             meta["error"] = f"{type(error).__name__}: {error}"
             meta["traceback"] = traceback.format_exc(limit=5)
@@ -350,6 +385,8 @@ class FieldOrchestrator:
             "fault": None,
             "firmware": None,
             "firmware_check": None,
+            "config": None,
+            "config_check": None,
             "panel_check": None,
             "panel_state_failures": 0,
             "gaps": [],
@@ -399,7 +436,10 @@ class FieldOrchestrator:
         meta["clock_offset"]["start"] = self._read_clocks()
 
         self._phase(condition, meta, "firmware")
-        self._firmware_gate(condition, meta)
+        if self.config_channel == "flash":
+            self._firmware_gate(condition, meta)
+        else:
+            meta["firmware"] = {"arch": condition.arch, "tls": condition.tls, "reflash_asked": False, "channel": "mqtt"}
 
         self._phase(condition, meta, "reset")
         self.executor.run(self.commands.hub_reset(condition.arch))
@@ -414,9 +454,13 @@ class FieldOrchestrator:
         self._phase(condition, meta, "capture")
         self.capture.start(run_dir, FIELD_TOPICS)
         self._capture_active = True
+        window_plan = self._configure_nodes(condition, meta)
 
         self._phase(condition, meta, "warmup", timing.warmup_s)
         self._warmup_with_panel_check(meta, timing.warmup_s)
+        if window_plan is not None:
+            self._verify_config(condition, meta)
+            self._align_window(meta, window_plan)
 
         self._phase(condition, meta, "measure", timing.outage_at_s if condition.has_fault else timing.measure_s)
         counted = not condition.has_fault
@@ -454,6 +498,72 @@ class FieldOrchestrator:
         self._phase(condition, meta, "collect")
         if not self.dry:
             self._collect(condition, run_dir, meta)
+
+    def _configure_nodes(self, condition: FieldCondition, meta: dict[str, Any]) -> float | None:
+        if self.config_channel != "mqtt":
+            meta["config"] = {"channel": "flash"}
+            return None
+        timing = condition.timing
+        window_plan = float(math.ceil(self.clock.now() + CONFIG_SETTLE_S + timing.warmup_s))
+        epoch = int(window_plan + timing.outage_at_s - FAULT_INTO_DRY_S) if condition.has_fault else int(window_plan)
+        stimulus = {"on": True, "epoch": epoch, "period_s": STIMULUS_PERIOD_S, "dry_s": STIMULUS_DRY_S, "dry_pct": STIMULUS_DRY_PCT, "wet_pct": STIMULUS_WET_PCT}
+        wave = f"{epoch}:{STIMULUS_PERIOD_S}:{STIMULUS_DRY_S}:{STIMULUS_DRY_PCT}:{STIMULUS_WET_PCT}"
+        record: dict[str, Any] = {"channel": "mqtt", "cfg": {}, "stimulus": stimulus, "stimulus_node": STIMULUS_NODE, "window_plan": window_plan, "slip_s": None, "fault_phase_s": None}
+        meta["config"] = record
+        self._heartbeats = {}
+        self.capture.set_listener(self._on_live_message)
+        for device in NODES:
+            result = self.executor.run(self.commands.node_config(device, condition.arch, condition.tls, condition.run_id, wave if device == STIMULUS_NODE else None))
+            found = dict(CONFIG_LINE.findall(result.stdout))
+            if not self.dry and device not in found:
+                raise RunFailed(f"node-config.sh gave no cfg for {device}: {result.stdout.strip()[:200]}")
+            record["cfg"][device] = found.get(device)
+        record["published_at"] = self.clock.now()
+        self.clock.sleep(CONFIG_SETTLE_S)
+        return window_plan
+
+    def _on_live_message(self, topic: str, payload: bytes, rx_ts: float) -> None:
+        parts = topic.split("/")
+        if len(parts) != 3 or parts[0] != "agri" or parts[1] != "status" or parts[2] not in NODES:
+            return
+        try:
+            message = json.loads(payload)
+        except ValueError:
+            return
+        if isinstance(message, dict) and "event" not in message:
+            self._heartbeats[parts[2]] = {"cfg": message.get("cfg"), "arch": message.get("arch"), "tls": message.get("tls"), "rx_ts": rx_ts}
+
+    def _verify_config(self, condition: FieldCondition, meta: dict[str, Any]) -> None:
+        self.capture.set_listener(None)
+        if self.dry:
+            return
+        record = meta["config"]
+        seen = {device: dict(value) for device, value in self._heartbeats.items()}
+        record["heartbeats"] = seen
+        problems = []
+        for device in NODES:
+            beat = seen.get(device)
+            if beat is None:
+                problems.append(f"{device}: no heartbeat after the configuration")
+                continue
+            if beat["cfg"] != record["cfg"][device]:
+                problems.append(f"{device}: cfg {beat['cfg']}, published {record['cfg'][device]}")
+            if beat["arch"] != condition.arch:
+                problems.append(f"{device}: arch {beat['arch']}, planned {condition.arch}")
+            if beat["tls"] is not condition.tls:
+                problems.append(f"{device}: tls {beat['tls']}, planned {condition.tls}")
+        if problems:
+            raise RunInvalid("configuration not applied: " + "; ".join(problems))
+
+    def _align_window(self, meta: dict[str, Any], window_plan: float) -> None:
+        record = meta["config"]
+        now = self.clock.now()
+        if now < window_plan:
+            self.clock.sleep(window_plan - now)
+            now = self.clock.now()
+        record["slip_s"] = round(now - window_plan, 3)
+        if record["slip_s"] > STIMULUS_SLIP_WARN_S:
+            meta["warnings"].append(f"the window started {record['slip_s']} s after the stimulus plan")
 
     def _warmup_with_panel_check(self, meta: dict[str, Any], warmup_s: float) -> None:
         budget = PANEL_CHECK_ATTEMPTS * PANEL_CHECK_WAIT_S
@@ -494,6 +604,9 @@ class FieldOrchestrator:
         return record
 
     def _run_fault(self, condition: FieldCondition, run_dir: Path, meta: dict[str, Any]) -> None:
+        config = meta.get("config") or {}
+        if config.get("stimulus"):
+            config["fault_phase_s"] = round((self.clock.now() - config["stimulus"]["epoch"]) % STIMULUS_PERIOD_S, 3)
         if condition.fault == "node":
             self._say(f"Cut the power of N2 and press Enter at the same moment. It stays off for {condition.fault_s} s")
         command = self.commands.fault(condition.fault, condition.fault_s)
@@ -630,6 +743,11 @@ class FieldOrchestrator:
         messages = read_field_messages(run_dir, condition.run_id, condition.arch)
         meta["messages"] = messages.info()
         meta["firmware_check"] = firmware_check(messages, condition.arch, condition.tls)
+        config = meta.get("config") or {}
+        if config.get("channel") == "mqtt":
+            meta["config_check"] = config_check(messages, config["cfg"], condition.arch, condition.tls, meta["window"]["start"], meta["window"]["end"])
+            if meta["config_check"]["status"] == "missing":
+                self._gap(meta, "config_heartbeat", meta["config_check"]["detail"])
         if condition.has_fault:
             write_f2_files(run_dir, condition.run_id, messages, meta["fault"])
             meta["expected_readings"] = expected_readings(messages, condition.arch, meta["window"]["start"], meta["window"]["end"])
@@ -681,6 +799,9 @@ class FieldOrchestrator:
         check = meta["firmware_check"]
         if check["status"] == "fail":
             reasons.append("firmware not as planned: " + check["detail"])
+        config = meta.get("config_check")
+        if config and config["status"] == "fail":
+            reasons.append("configuration not as planned: " + config["detail"])
         panel = meta["panel_check"]
         if panel["status"] == "connected":
             reasons.append(f"panel holds a broker connection during the run: {panel['brokers']}")

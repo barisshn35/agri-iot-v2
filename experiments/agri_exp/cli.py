@@ -43,9 +43,12 @@ def main(
     panel_get=None,
     live_interval_s: float = 5.0,
 ) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args, unknown = parser.parse_known_args(argv)
     if field_cli.is_field_matrix(args.matrix):
         return field_cli.main(argv, prompt=prompt, out=out, executor_factory=executor_factory, capture_factory=capture_factory, clock=clock)
+    if unknown:
+        parser.error(f"unrecognized arguments: {' '.join(unknown)}")
     try:
         matrix = load_matrix(args.matrix)
     except (OSError, MatrixError) as error:

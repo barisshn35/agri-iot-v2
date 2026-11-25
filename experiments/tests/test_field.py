@@ -111,12 +111,39 @@ class Bed:
         self.wifi = 1000
         self.wan_row = True
         self.emit_rule = True
+        self.cfg = {}
+        self.stimulus = False
+        self.ignore_config = None
+        self.configs = []
 
     def texts(self):
         return [command.shell() for command in self.log]
 
     def on_cloud(self):
         return self.flashed_arch == "cloud"
+
+    def beat(self, node, now, rssi):
+        message = {"node": node, "ts": now, "wan_state": "up", "queue_len": 0, "uptime_s": 9.0, "buffer_len": 0, "wifi_rssi": rssi}
+        if self.flashed_arch is not None:
+            message.update(arch=self.flashed_arch, tls=bool(self.flashed_tls))
+        if self.cfg.get(node):
+            message["cfg"] = self.cfg[node]
+        return message
+
+    def configure(self, argv):
+        device = argv[2]
+        options = dict(zip(argv[3::2], argv[4::2]))
+        cfg = f"{abs(hash((device, tuple(argv)))) % 16 ** 12:012x}"
+        self.configs.append({"device": device, **options})
+        if self.ignore_config is None:
+            self.flashed_arch = options["--arch"]
+            self.flashed_tls = options["--tls"] == "on"
+            self.cfg[device] = cfg
+            if device == "n1":
+                self.stimulus = "--stimulus" in options
+        else:
+            self.flashed_arch, self.flashed_tls = self.ignore_config
+        return Result(0, f"device={device} cfg={cfg}\npayload={{}}\n")
 
     def tick(self):
         if not self.up or self.fault_active == "hub":
@@ -127,16 +154,16 @@ class Bed:
         arch = self.flashed_arch
         self.seq += 1
         reading_id = f"n1.7.{int(now)}.{self.seq}"
-        upward.inject(
-            "agri/sensors/n1",
-            {"device_id": "n1", "arch": arch, "ts": now, "soil_moisture": 25.0, "source": "esp32", "msg_id": reading_id, "soil_moisture_30": 30.0, "soil_temp_c": 18.0},
-        )
+        reading = {"device_id": "n1", "arch": arch, "ts": now, "soil_moisture": 25.0, "source": "esp32", "msg_id": reading_id, "soil_moisture_30": 30.0, "soil_temp_c": 18.0}
+        if self.stimulus:
+            reading.update(stimulus=True, probe_moisture=41.5, probe_raw=2453, probe_raw_30=2400)
+        upward.inject("agri/sensors/n1", reading)
         self.seq += 1
         upward.inject("agri/power/n1", {"device_id": "n1", "ts": now, "arch": arch, "tls": self.flashed_tls, "current_ma": 80.0, "voltage_v": 5.0, "power_mw": 400.0, "msg_id": f"n1.7.{int(now)}.{self.seq}.p"})
         if self.fault_active != "node":
             upward.inject("agri/sensors/n2", {"device_id": "n2", "arch": arch, "ts": now, "temp_c": 20.0, "humidity": 55.0, "source": "esp32", "msg_id": f"n2.3.{int(now)}.{self.seq}", "lux": 900.0})
-            upward.inject("agri/status/n2", {"node": "n2", "ts": now, "wan_state": "up", "queue_len": 0, "uptime_s": 9.0, "buffer_len": 0, "wifi_rssi": -60.0})
-        upward.inject("agri/status/n1", {"node": "n1", "ts": now, "wan_state": "up", "queue_len": 0, "uptime_s": 9.0, "buffer_len": 0, "wifi_rssi": -55.0})
+            upward.inject("agri/status/n2", self.beat("n2", now, -60.0))
+        upward.inject("agri/status/n1", self.beat("n1", now, -55.0))
         if self.emit_rule and self.seq % 4 == 2:
             upward.inject("agri/actuator/n1", {"device_id": "n1", "arch": arch, "ts": round(now + 0.5, 3), "action": "open", "reason": "threshold", "decision_ms": 1.5, "msg_id": reading_id})
             if arch != "edge":
@@ -165,6 +192,8 @@ class Bed:
             return Result(0)
         if "switch-placement.sh" in text:
             return Result(0)
+        if "node-config.sh" in text:
+            return self.configure(argv)
         if "compose.sh" in text or "stop-services.sh" in text:
             self.up = False
             return Result(0)
@@ -219,14 +248,17 @@ class Rig:
 
     flash_arch = None
     flash_tls = None
+    channel = "mqtt"
 
     def orchestrator(self, matrix, state=None):
         capture = BrokerCapture(self.env, client_factory=self.client_factory, clock=self.bed.clock.now, connect_wait_s=0, log=self.output.append)
-        return FieldOrchestrator(self.env, matrix, self.bed, capture, campaign_dir=self.campaign_dir, state=state, clock=self.bed.clock, out=self.output.append, operator=self.operator)
+        return FieldOrchestrator(self.env, matrix, self.bed, capture, campaign_dir=self.campaign_dir, state=state, clock=self.bed.clock, out=self.output.append, operator=self.operator, config_channel=self.channel)
 
     def run_single(self, matrix, flash=None):
         condition = matrix.conditions[0]
         self.flash_arch, self.flash_tls = flash if flash else (condition.arch, condition.tls)
+        if flash and self.channel == "mqtt":
+            self.bed.ignore_config = flash
         status = self.orchestrator(matrix).run_one(condition, 1)
         run_dir = self.campaign_dir / condition.run_id
         return status, run_dir, json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))
@@ -514,10 +546,21 @@ def test_unreadable_wifi_is_a_gap(rig):
 
 @pytest.mark.parametrize("flash", [("edge", False), ("fog", True)])
 def test_wrong_firmware_makes_the_run_invalid(rig, flash):
+    rig.channel = "flash"
     status, _, meta = rig.run_single(matrix_of(), flash=flash)
     assert status == "invalid"
     assert "firmware not as planned" in meta["error"]
     assert meta["firmware_check"]["status"] == "fail"
+
+
+@pytest.mark.parametrize("stuck", [("edge", False), ("fog", True)])
+def test_node_that_keeps_another_configuration_makes_the_run_invalid_before_the_window(rig, stuck):
+    status, run_dir, meta = rig.run_single(matrix_of(), flash=stuck)
+    assert status == "invalid"
+    assert meta["error"].startswith("configuration not applied")
+    assert meta["window"] is None
+    assert "measure" not in meta["phases"]
+    assert not (run_dir / "traffic.csv").exists()
 
 
 def test_correct_firmware_passes_the_check(rig):
@@ -527,7 +570,16 @@ def test_correct_firmware_passes_the_check(rig):
     assert check["n1_tls"] == [True] and check["n1_arch"] == ["fog"] and check["n2_arch"] == ["fog"]
 
 
+def test_silent_nodes_cannot_confirm_the_configuration(rig):
+    rig.bed.tick = lambda: None
+    status, _, meta = rig.run_single(matrix_of())
+    assert status == "invalid"
+    assert "n1: no heartbeat after the configuration" in meta["error"]
+    assert "n2: no heartbeat after the configuration" in meta["error"]
+
+
 def test_silent_nodes_are_a_gap(rig):
+    rig.channel = "flash"
     rig.bed.tick = lambda: None
     status, _, meta = rig.run_single(matrix_of())
     assert status == "incomplete"
@@ -536,6 +588,7 @@ def test_silent_nodes_are_a_gap(rig):
 
 
 def test_reflash_is_asked_only_when_mode_or_tls_changes(rig):
+    rig.channel = "flash"
     matrix = build_field_matrix(
         {
             "name": "u", "target": "field", "seed": 1, "randomize": False,
@@ -561,6 +614,7 @@ def test_no_operator_stops_the_campaign(rig):
     def nobody(text):
         raise EOFError
 
+    rig.channel = "flash"
     rig.operator = nobody
     with pytest.raises(CampaignAbort):
         matrix = matrix_of()
@@ -836,7 +890,8 @@ def test_campaign_is_refused_while_another_one_runs(tmp_path):
     assert calls[0].vm == "monitoring"
 
 
-def test_cli_full_run_writes_campaign_file(tmp_path):
+@pytest.mark.parametrize("channel", ["mqtt", "flash"])
+def test_cli_full_run_writes_campaign_file(tmp_path, channel):
     rig = Rig(tmp_path)
     rig.flash_arch, rig.flash_tls = None, None
 
@@ -854,18 +909,25 @@ def test_cli_full_run_writes_campaign_file(tmp_path):
         return ""
 
     code = field_cli.main(
-        [str(MATRICES / "field-f1.yml"), "--env", str(real_env_file(tmp_path)), "--data", str(data), "--yes", "--limit", "1"],
+        [str(MATRICES / "field-f1.yml"), "--env", str(real_env_file(tmp_path)), "--data", str(data), "--yes", "--limit", "1", "--config-channel", channel],
         out=lambda line: None,
         prompt=prompt,
         executor_factory=lambda env: bed,
         capture_factory=lambda env: BrokerCapture(env, client_factory=rig.client_factory, clock=bed.clock.now, connect_wait_s=0, log=lambda line: None),
         clock=bed.clock,
     )
-    assert code == 1
     campaign = json.loads((data / "field-f1" / "campaign.json").read_text(encoding="utf-8"))
     assert campaign["target"] == "field" and len(campaign["plan"]) == 18
     state = json.loads((data / "field-f1" / "state.json").read_text(encoding="utf-8"))
-    assert state["firmware"]["arch"] in ("edge", "fog", "cloud")
+    if channel == "flash":
+        assert code == 1
+        assert state["firmware"]["arch"] in ("edge", "fog", "cloud")
+    else:
+        assert code == 0
+        assert "firmware" not in state
+        [meta_path] = (data / "field-f1").glob("*/meta.json")
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        assert meta["status"] == "ok" and meta["config"]["channel"] == "mqtt" and meta["config_check"]["status"] == "pass"
     assert not list((data / "field-f1").glob("*/mqtt_hub.jsonl"))
 
 
@@ -1046,3 +1108,115 @@ def test_monitor_role_on_the_hub_reads_every_captured_topic():
     allowed = (REPO / "broker" / "roles" / "hub" / "monitor.acl").read_text(encoding="utf-8").splitlines()
     assert {f"topic read {topic}" for topic in FIELD_TOPICS} <= {line.strip() for line in allowed}
 
+
+
+def test_mqtt_channel_publishes_mode_tls_and_the_stimulus_to_both_nodes(rig):
+    status, run_dir, meta = rig.run_single(matrix_of(tls=[True]))
+    assert status == "ok", meta
+    commands = [command.argv for command in rig.bed.log if "node-config.sh" in command.shell()]
+    assert [argv[2] for argv in commands] == ["n1", "n2"]
+    n1, n2 = commands
+    assert n1[:9] == ("bash", "field/node-config.sh", "n1", "--arch", "fog", "--tls", "on", "--run-id", meta["run_id"])
+    config = meta["config"]
+    stimulus = config["stimulus"]
+    assert n1[9:] == ("--stimulus", f"{stimulus['epoch']}:140:70:20:60")
+    assert "--stimulus" not in n2
+    assert (stimulus["period_s"], stimulus["dry_s"], stimulus["dry_pct"], stimulus["wet_pct"]) == (140, 70, 20, 60)
+    assert stimulus["epoch"] == config["window_plan"] == meta["window"]["start"]
+    assert config["slip_s"] == 0
+    assert set(config["cfg"]) == {"n1", "n2"} and all(len(value) == 12 for value in config["cfg"].values())
+    assert config["published_at"] < meta["phases"]["warmup"]
+    assert meta["config_check"]["status"] == "pass"
+    assert meta["config_check"]["stimulus_readings"] > 0
+    assert rig.prompts == []
+    readings = rows(run_dir / "readings.csv")
+    n1_rows = [row for row in readings if row["device_id"] == "n1"]
+    assert n1_rows and all(row["stimulus"] == "true" and row["probe_moisture"] == "41.5" and row["probe_raw"] == "2453" and row["probe_raw_30"] == "2400" for row in n1_rows)
+    assert all(row["stimulus"] == "" and row["probe_raw"] == "" for row in readings if row["device_id"] == "n2")
+
+
+def test_mqtt_channel_never_asks_for_a_reflash(rig):
+    matrix = build_field_matrix(
+        {
+            "name": "u", "target": "field", "seed": 1, "randomize": False,
+            "defaults": {"timing": {"warmup_s": 30, "measure_s": 20, "drain_s": 1, "cooldown_s": 1}},
+            "experiments": [{"name": "a", "factors": {"arch": ["fog", "edge", "cloud"], "tls": [False, True]}}],
+        }
+    )
+    orchestrator = rig.orchestrator(matrix)
+    statuses = [orchestrator.run_one(condition, number) for number, condition in enumerate(matrix.plan(), 1)]
+    assert statuses == ["ok"] * 6
+    assert rig.prompts == []
+    assert [(config["--arch"], config["--tls"]) for config in rig.bed.configs if config["device"] == "n1"] == [(c.arch, "on" if c.tls else "off") for c in matrix.plan()]
+
+
+@pytest.mark.parametrize("fault", ["wan", "hub", "node"])
+def test_f2_fault_starts_fifteen_seconds_into_a_dry_half(rig, fault):
+    status, _, meta = rig.run_single(matrix_of(fault=[fault], fault_s=[60]))
+    assert status == "ok", meta
+    config = meta["config"]
+    assert config["fault_phase_s"] == 15
+    assert config["fault_phase_s"] < config["stimulus"]["dry_s"]
+    assert meta["fault"]["down_ts"] == config["stimulus"]["epoch"] + 15
+
+
+def test_another_cfg_inside_the_window_makes_the_run_invalid(rig):
+    original = rig.bed.tick
+    ticks = []
+
+    def tick():
+        ticks.append(1)
+        if len(ticks) == 9:
+            rig.bed.cfg["n1"] = "ffffffffffff"
+        original()
+
+    rig.bed.tick = tick
+    status, _, meta = rig.run_single(matrix_of())
+    assert status == "invalid"
+    assert "configuration not as planned" in meta["error"]
+    assert "n1 heartbeats carry cfg ['ffffffffffff']" in meta["config_check"]["detail"]
+
+
+def test_failed_publish_fails_the_run(rig):
+    rig.bed.fail_on = {"node-config.sh n1": Result(1, "", "error: field/config/n1 not published")}
+    status, _, meta = rig.run_single(matrix_of())
+    assert status == "failed"
+    assert "configure n1 failed with exit 1" in meta["error"]
+
+
+def test_operator_last_puts_the_n2_power_runs_at_the_end_and_splits_the_days(tmp_path):
+    matrix = load_field_matrix(MATRICES / "field-f2.yml")
+    lines = []
+    assert field_cli.main([str(MATRICES / "field-f2.yml"), "--list", "--operator-last"], out=lines.append) == 0
+    listed = [line.split()[1] for line in lines if line.strip()[:1].isdigit() and "seed" in line]
+    faults = [matrix.by_run_id()[run_id].fault for run_id in listed]
+    assert len(listed) == 36
+    assert faults[:27] == [fault for fault in faults[:27] if fault != "node"] and set(faults[27:]) == {"node"}
+    plan_order = [condition.run_id for condition in matrix.plan()]
+    assert listed[:27] == [run_id for run_id in plan_order if matrix.by_run_id()[run_id].fault != "node"]
+    day_two = []
+    assert field_cli.main([str(MATRICES / "field-f2.yml"), "--dry-run", "--operator-last", "--limit", "27", "--detail", "all", "--data", str(tmp_path), "--env", str(EXPERIMENTS / "env-field.example.yml")], out=day_two.append) == 0
+    text = "\n".join(day_two)
+    assert "[operator]" not in text
+    assert "fault.sh node" not in text
+    assert sum(1 for line in day_two if "field/fault.sh" in line and "pkill" not in line) == 27
+    day_three = []
+    assert field_cli.main([str(MATRICES / "field-f2.yml"), "--dry-run", "--operator-last", "--only", *listed[27:], "--detail", "all", "--data", str(tmp_path), "--env", str(EXPERIMENTS / "env-field.example.yml")], out=day_three.append) == 0
+    prompts = [line for line in day_three if "[operator]" in line]
+    assert len(prompts) == 18
+    assert sum(1 for line in prompts if "Cut the power of N2" in line) == 9
+    assert all("N2" in line for line in prompts)
+    assert sum(condition.estimate_s() for condition in matrix.conditions if condition.fault != "node") == 18 * 1100 + 9 * 1580
+    assert sum(condition.estimate_s() for condition in matrix.conditions if condition.fault == "node") == 9 * 1100
+
+
+def test_flash_channel_dry_run_still_prints_the_reflash_prompt(tmp_path):
+    lines = []
+    code = field_cli.main([str(MATRICES / "field-f1.yml"), "--dry-run", "--config-channel", "flash", "--data", str(tmp_path), "--env", str(EXPERIMENTS / "env-field.example.yml")], out=lines.append)
+    assert code == 0
+    assert any("[operator] Reflash both nodes" in line for line in lines)
+    assert not any("node-config.sh" in line for line in lines)
+    mqtt = []
+    assert field_cli.main([str(MATRICES / "field-f1.yml"), "--dry-run", "--data", str(tmp_path), "--env", str(EXPERIMENTS / "env-field.example.yml")], out=mqtt.append) == 0
+    assert not any("[operator]" in line for line in mqtt)
+    assert sum(1 for line in mqtt if "field/node-config.sh" in line) == 2
