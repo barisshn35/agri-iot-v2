@@ -69,6 +69,7 @@ struct NodeConfig {
     SoilCalibration soil10;
     SoilCalibration soil30;
     SoilCalibration rain;
+    bool rainSensor;
     double pulsesPerLitre;
 };
 
@@ -88,7 +89,8 @@ inline NodeConfig defaultNodeConfig() {
     config.rain.wetRaw = 1000;
     config.rain.faultLow = 0;
     config.rain.faultHigh = 4095;
-    config.pulsesPerLitre = 450.0;
+    config.rainSensor = false;
+    config.pulsesPerLitre = 5880.0;
     return config;
 }
 

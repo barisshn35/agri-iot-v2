@@ -21,7 +21,14 @@ struct Reading {
     double values[FIELD_COUNT];
     bool present[FIELD_COUNT];
     bool faults[FIELD_COUNT];
+    bool stimulus;
+    bool probePresent;
+    double probeMoisture;
+    bool rawPresent;
+    int raw10;
+    int raw30;
     Reading();
+    void copyStimulus(const Reading& other);
     void set(Field field, double value);
     void markFault(Field field);
     bool has(Field field) const;
