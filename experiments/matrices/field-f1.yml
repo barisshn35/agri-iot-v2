@@ -16,3 +16,8 @@ experiments:
     factors:
       arch: [edge, fog, cloud]
       tls: [false, true]
+  - name: f1_weak
+    factors:
+      arch: [edge, fog, cloud]
+      tls: [false]
+      wifi: [weak]

@@ -115,6 +115,56 @@ class Bed:
         self.stimulus = False
         self.ignore_config = None
         self.configs = []
+        self.txpower = None
+        self.txpower_rc = 0
+        self.txpower_ignored = False
+        self.auto_rc = 0
+        self.auto_dbm = 22.0
+        self.revert_txpower_at = None
+        self.station_rc = 0
+        self.stations = {"n1": "aa:bb:cc:dd:ee:01", "n2": "aa:bb:cc:dd:ee:02"}
+        self.retries = 0
+
+    def n1_rssi(self):
+        return -55.0 if self.txpower is None else -78.0
+
+    def station_text(self):
+        lines = []
+        for node, mac in self.stations.items():
+            signal = -48 if node == "n1" else -51
+            lines += [
+                f"Station {mac} (on wlan0)",
+                "\tinactive time:\t120 ms",
+                f"\trx packets:\t{self.retries * 3}",
+                f"\ttx packets:\t{self.retries * 2}",
+                f"\ttx retries:\t{self.retries}",
+                "\ttx failed:\t1",
+                f"\tsignal:  \t{signal} [{signal - 2}, {signal - 3}] dBm",
+                f"\tsignal avg:\t{signal - 1} [{signal - 3}, {signal - 4}] dBm",
+                "\ttx bitrate:\t65.0 MBit/s MCS 7",
+            ]
+        return "\n".join(lines) + "\n"
+
+    def iw(self, argv):
+        if argv[3:5] == ("set", "txpower"):
+            if argv[5] == "auto":
+                if self.auto_rc:
+                    return Result(self.auto_rc, "", "command failed: Device or resource busy (-16)")
+                self.txpower = None
+                return Result(0)
+            if self.txpower_rc:
+                return Result(self.txpower_rc, "", "command failed: Operation not supported (-95)")
+            if not self.txpower_ignored:
+                self.txpower = int(argv[6]) / 100
+            return Result(0)
+        if argv[3] == "info":
+            dbm = self.auto_dbm if self.txpower is None else self.txpower
+            lines = ["Interface wlan0", "\tifindex 3", "\ttype AP", "\tssid agri-field", "\tchannel 6 (2437 MHz), width: 20 MHz, center1: 2437 MHz", f"\ttxpower {dbm:.2f} dBm"]
+            return Result(0, "\n".join(lines) + "\n")
+        if argv[3:5] == ("station", "dump"):
+            self.retries += 50
+            return Result(self.station_rc, "" if self.station_rc else self.station_text(), "command failed: Operation not permitted (-1)" if self.station_rc else "")
+        raise AssertionError(f"unexpected iw command: {argv}")
 
     def texts(self):
         return [command.shell() for command in self.log]
@@ -146,6 +196,8 @@ class Bed:
         return Result(0, f"device={device} cfg={cfg}\npayload={{}}\n")
 
     def tick(self):
+        if self.revert_txpower_at is not None and self.clock.now() >= self.revert_txpower_at:
+            self.txpower = None
         if not self.up or self.fault_active == "hub":
             return
         now = round(self.clock.now(), 3)
@@ -163,7 +215,7 @@ class Bed:
         if self.fault_active != "node":
             upward.inject("agri/sensors/n2", {"device_id": "n2", "arch": arch, "ts": now, "temp_c": 20.0, "humidity": 55.0, "source": "esp32", "msg_id": f"n2.3.{int(now)}.{self.seq}", "lux": 900.0})
             upward.inject("agri/status/n2", self.beat("n2", now, -60.0))
-        upward.inject("agri/status/n1", self.beat("n1", now, -55.0))
+        upward.inject("agri/status/n1", self.beat("n1", now, self.n1_rssi()))
         if self.emit_rule and self.seq % 4 == 2:
             upward.inject("agri/actuator/n1", {"device_id": "n1", "arch": arch, "ts": round(now + 0.5, 3), "action": "open", "reason": "threshold", "decision_ms": 1.5, "msg_id": reading_id})
             if arch != "edge":
@@ -202,6 +254,11 @@ class Bed:
                 row = f"{argv[2]},1.0,2.0,203.0.113.10,8883,5000,700,50,40,120,9000"
                 return Result(0, ",".join(WAN_COUNTER_COLUMNS) + "\n" + row + "\n")
             return Result(0 if "start" in argv else 1)
+        if argv[0] == "iw":
+            return self.iw(argv)
+        if argv[0] == "cat" and argv[1].endswith("agri-field.conf"):
+            hosts = [f"dhcp-host={mac},192.168.50.{10 + index},{node}" for index, (node, mac) in enumerate(self.stations.items())]
+            return Result(0, "\n".join(["port=0", "interface=wlan0", *hosts]) + "\n")
         if argv[0] == "cat":
             self.wifi += 500
             return Result(0, f"{self.wifi}\n{self.wifi * 2}\n")
@@ -276,9 +333,13 @@ def rows(path):
 
 def test_f1_counts_hold():
     matrix = load_field_matrix(MATRICES / "field-f1.yml")
-    assert len(matrix.conditions) == 18
-    assert matrix.condition_count() == 6
-    assert {(c.arch, c.tls) for c in matrix.conditions} == {(arch, tls) for arch in ("edge", "fog", "cloud") for tls in (False, True)}
+    assert len(matrix.conditions) == 27
+    assert matrix.condition_count() == 9
+    normal = [c for c in matrix.conditions if c.wifi == "normal"]
+    weak = [c for c in matrix.conditions if c.wifi == "weak"]
+    assert len(normal) == 18 and all(c.experiment == "f1" for c in normal)
+    assert {(c.arch, c.tls) for c in normal} == {(arch, tls) for arch in ("edge", "fog", "cloud") for tls in (False, True)}
+    assert len(weak) == 9 and {(c.arch, c.tls, c.experiment) for c in weak} == {(arch, False, "f1_weak") for arch in ("edge", "fog", "cloud")}
     assert {c.rep for c in matrix.conditions} == {0, 1, 2}
     assert all(c.window_s() == 900 and not c.has_fault for c in matrix.conditions)
 
@@ -815,7 +876,7 @@ def test_status_messages_stay_valid_for_the_schema(rig):
         schema.parse("status", message.payload)
 
 
-@pytest.mark.parametrize("name,runs,conditions", [("field-f1.yml", 18, 6), ("field-f2.yml", 36, 12)])
+@pytest.mark.parametrize("name,runs,conditions", [("field-f1.yml", 27, 9), ("field-f2.yml", 36, 12)])
 def test_run_py_dispatches_field_matrices_to_the_dry_run(tmp_path, name, runs, conditions):
     lines = []
     code = cli.main([str(MATRICES / name), "--dry-run", "--data", str(tmp_path), "--env", str(EXPERIMENTS / "env-field.example.yml"), "--detail", "0"], out=lines.append)
@@ -855,7 +916,7 @@ def test_interrupted_f1_stops_the_counter(rig):
 def test_list_needs_no_environment(tmp_path):
     lines = []
     assert cli.main([str(MATRICES / "field-f1.yml"), "--list", "--env", str(tmp_path / "none.yml")], out=lines.append) == 0
-    assert "runs: 18" in lines
+    assert "runs: 27" in lines
 
 
 def real_env_file(tmp_path, password=True):
@@ -917,7 +978,7 @@ def test_cli_full_run_writes_campaign_file(tmp_path, channel):
         clock=bed.clock,
     )
     campaign = json.loads((data / "field-f1" / "campaign.json").read_text(encoding="utf-8"))
-    assert campaign["target"] == "field" and len(campaign["plan"]) == 18
+    assert campaign["target"] == "field" and len(campaign["plan"]) == 27
     state = json.loads((data / "field-f1" / "state.json").read_text(encoding="utf-8"))
     if channel == "flash":
         assert code == 1

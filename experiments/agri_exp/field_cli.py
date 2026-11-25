@@ -10,7 +10,7 @@ from . import collect
 from .capture import BrokerCapture, NullCapture
 from .envconfig import EXPERIMENTS_DIR, EnvError
 from .field_env import DEFAULT_ENV_NAME, FieldEnv, load_field_env
-from .field_matrix import is_field_matrix, load_field_matrix
+from .field_matrix import WEAK_PHYSICAL, WEAK_TXPOWER, is_field_matrix, load_field_matrix
 from .field_orchestrator import CONFIG_CHANNELS, IDLE, FieldCommands, FieldOrchestrator
 from .matrix import MatrixError, format_duration, summary_lines
 from .orchestrator import Clock, VirtualClock
@@ -37,6 +37,24 @@ def build_parser() -> argparse.ArgumentParser:
 
 def operator_last(conditions):
     return [condition for condition in conditions if condition.fault != "node"] + [condition for condition in conditions if condition.fault == "node"]
+
+
+def weak_line(method: str, conditions) -> str | None:
+    weak = [condition for condition in conditions if condition.weak]
+    if not weak:
+        return None
+    if method == WEAK_PHYSICAL:
+        return f"weak_wifi: physical, {len(weak)} runs as one block at the end, 2 operator prompts to move N1"
+    return f"weak_wifi: txpower, {len(weak)} runs between the normal runs, hub transmit power lowered, no operator"
+
+
+def list_method(env_path: Path) -> str:
+    if not env_path.exists():
+        return WEAK_TXPOWER
+    try:
+        return load_field_env(env_path).weak_method
+    except (OSError, EnvError):
+        return WEAK_TXPOWER
 
 
 def foreign_campaign(env: FieldEnv, executor, plan_ids: Sequence[str]) -> str | None:
@@ -69,11 +87,15 @@ def main(
     except (OSError, MatrixError) as error:
         out(f"matrix error: {error}")
         return 2
-    plan = matrix.plan()
     if args.list:
+        method = list_method(Path(args.env))
+        plan = matrix.plan(method)
         for number, condition in enumerate(operator_last(plan) if args.operator_last else plan, 1):
             out(f"{number:>4}  {condition.run_id:<42} seed {condition.seed:<11} {format_duration(condition.estimate_s())}")
         for line in summary_lines(matrix, plan):
+            out(line)
+        line = weak_line(method, plan)
+        if line:
             out(line)
         return 0
 
@@ -86,6 +108,7 @@ def main(
     except (OSError, EnvError) as error:
         out(f"environment error: {error}")
         return 2
+    plan = matrix.plan(env.weak_method)
 
     data_root = Path(args.data or env.data_dir)
     if not data_root.is_absolute():
@@ -108,6 +131,8 @@ def main(
             out(f"state error: {error}")
             return 2
         pending = state.pending(retry_failed=args.retry_failed)
+        waiting = set(pending)
+        pending = [run_id for run_id in plan_ids if run_id in waiting]
         if state.data.get("resumed"):
             out(f"resume: {state.counts()} from {state_path}")
     if args.only:
@@ -126,6 +151,9 @@ def main(
     todo = [conditions[run_id] for run_id in pending]
     for line in summary_lines(matrix, todo):
         out(line)
+    line = weak_line(env.weak_method, todo)
+    if line:
+        out(line)
     if not todo:
         out("nothing to run")
         return 0
@@ -141,6 +169,7 @@ def main(
         out(f"--- dry run: commands of the first {min(detail, len(todo))} runs, none executed ---")
         for number, condition in enumerate(todo[:detail], 1):
             orchestrator.run_one(condition, number)
+        orchestrator.leave_weak_position()
         out("--- dry run: commands when stopped ---")
         orchestrator.reset_testbed()
         return 0

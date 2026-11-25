@@ -24,7 +24,7 @@ FAULT_COLUMNS = ["run_id", "fault", "target", "requested_s", "start_ts", "end_ts
 ACTUATOR_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "action", "reason", "rx_ts"]
 EVENT_COLUMNS = ["run_id", "ts", "node", "event", "target"]
 WAN_COUNTER_COLUMNS = ["run_id", "start_ts", "stop_ts", "cloud_address", "cloud_port", "cloud_tx_bytes", "cloud_rx_bytes", "cloud_tx_packets", "cloud_rx_packets", "messages", "mgmt_bytes"]
-INDEX_COLUMNS = ["run_id", "experiment", "rep", "seed", "arch", "tls", "fault", "fault_s", "status", "window_start", "window_end", "results", "gaps", "warnings"]
+INDEX_COLUMNS = ["run_id", "experiment", "rep", "seed", "arch", "tls", "fault", "fault_s", "status", "window_start", "window_end", "results", "gaps", "warnings", "wifi"]
 FAULT_TARGETS = {"wan": "hub", "hub": "hub", "node": CLIMATE_NODE}
 READING_INTERVAL_S = {ENERGY_NODE: 5.0, CLIMATE_NODE: 10.0}
 EDGE_SUMMARY_S = 60.0
@@ -32,6 +32,11 @@ RULE_CAUSE = "rule"
 LINK_LOST_SUFFIX = "link_lost"
 FAULT_SEPARATOR = ";"
 MSG_ID = re.compile(r"(n[0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)(?:\.([a-z_]+))?")
+TXPOWER_LINE = re.compile(r"^\s*txpower\s+(-?\d+(?:\.\d+)?)\s*dBm\s*$", re.M)
+STATION_LINE = re.compile(r"^Station\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})\b")
+STATION_FIELDS = {"signal": "signal_dbm", "signal avg": "signal_avg_dbm", "tx retries": "tx_retries", "tx failed": "tx_failed", "tx packets": "tx_packets", "rx packets": "rx_packets"}
+DHCP_HOST = re.compile(r"^dhcp-host=([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}),[^,]*,(n[0-9]+)\s*$", re.M)
+FIELD_NODES = (ENERGY_NODE, CLIMATE_NODE)
 FAULT_LINE = re.compile(r"^fault=(wan|hub|node) state=(down|up) ts=(\d+(?:\.\d+)?)\s*$")
 
 
@@ -84,6 +89,55 @@ def traffic_row(run_id: str, window: Mapping[str, float], wan: Mapping[str, str]
         "wifi_tx_bytes": wifi["tx_bytes"],
         "wifi_rx_bytes": wifi["rx_bytes"],
     }
+
+
+def parse_txpower(text: str) -> float | None:
+    match = TXPOWER_LINE.search(text)
+    return float(match.group(1)) if match else None
+
+
+def parse_station_dump(text: str) -> dict[str, dict[str, float]]:
+    stations: dict[str, dict[str, float]] = {}
+    current: dict[str, float] | None = None
+    for line in text.splitlines():
+        match = STATION_LINE.match(line.strip())
+        if match:
+            current = stations.setdefault(match.group(1).lower(), {})
+            continue
+        if current is None or ":" not in line:
+            continue
+        name, _, value = line.partition(":")
+        key = STATION_FIELDS.get(name.strip())
+        number = re.match(r"\s*(-?\d+(?:\.\d+)?)", value)
+        if key and number:
+            current[key] = float(number.group(1))
+    return stations
+
+
+def parse_dhcp_hosts(text: str) -> dict[str, str]:
+    return {mac.lower(): node for mac, node in DHCP_HOST.findall(text)}
+
+
+def stations_by_node(stations: Mapping[str, Mapping[str, float]], macs: Mapping[str, str]) -> dict[str, dict[str, float] | None]:
+    named = {node: None for node in FIELD_NODES}
+    for mac, values in stations.items():
+        node = macs.get(mac)
+        if node in named:
+            named[node] = dict(values)
+    return named
+
+
+def link_summary(messages: "FieldMessages", start: float, end: float) -> dict[str, dict[str, Any]]:
+    summary = {}
+    for node in FIELD_NODES:
+        rows = [row for row in messages.status.rows if row["node"] == node and start <= float(row["ts"]) <= end]
+        rssi = [float(row["wifi_rssi"]) for row in rows if "event" not in row and row.get("wifi_rssi") is not None]
+        summary[node] = {
+            "rssi_dbm": round(sum(rssi) / len(rssi), 2) if rssi else None,
+            "heartbeats": len(rssi),
+            "link_lost": sum(1 for row in rows if row.get("event") == LINK_LOST_SUFFIX),
+        }
+    return summary
 
 
 def fault_row(run_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
