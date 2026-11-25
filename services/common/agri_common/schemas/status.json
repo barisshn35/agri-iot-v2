@@ -49,12 +49,29 @@
       "type": "string",
       "enum": [
         "node_lost",
-        "node_back"
+        "node_back",
+        "link_lost"
       ]
     },
     "target": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$"
+    },
+    "arch": {
+      "type": "string",
+      "enum": [
+        "edge",
+        "fog",
+        "cloud"
+      ]
+    },
+    "tls": {
+      "type": "boolean"
+    },
+    "cfg": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{12}$",
+      "maxLength": 12
     }
   }
 }
