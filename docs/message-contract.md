@@ -6,17 +6,25 @@ Timestamps are epoch seconds (float, UTC, millisecond resolution). Every message
 
 | Topic | Required fields | Optional fields |
 |---|---|---|
-| `agri/sensors/<device_id>` | `device_id, arch, ts, source, msg_id`, and at least one measurement | Measurements: `soil_moisture, temp_c, humidity, soil_moisture_30, soil_temp_c, pressure_hpa, lux, rain`; status: `sensor_faults` |
+| `agri/sensors/<device_id>` | `device_id, arch, ts, source, msg_id`, and at least one measurement | Measurements: `soil_moisture, temp_c, humidity, soil_moisture_30, soil_temp_c, pressure_hpa, lux, rain`; status: `sensor_faults`; stimulus (N1 only): `stimulus, probe_moisture, probe_raw, probe_raw_30` |
 | `agri/actuator/<device_id>` | `device_id, arch, ts, action, reason, decision_ms, msg_id` | |
 | `agri/anomaly/<device_id>` | `device_id, arch, ts, score, is_anomaly, msg_id` | |
 | `agri/power/<device_id>` | `device_id, ts, arch, tls, current_ma, voltage_v, power_mw, msg_id` | |
-| `agri/status/<node>` | `node, ts, wan_state, queue_len` | heartbeat: `uptime_s, buffer_len, wifi_rssi`; nodewatch: `event, target` |
+| `agri/status/<node>` | `node, ts, wan_state, queue_len` | heartbeat: `uptime_s, buffer_len, wifi_rssi`; field node heartbeat: `arch, tls, cfg`; nodewatch and field node link loss: `event, target` |
 | `agri/results/<arch>` | `msg_id, arch, profile, devices, t_sensor, t_decision, t_actuator` | |
 | `agri/cmd/<device_id>` | `action, ts, msg_id` | |
 
-Value sets: `arch` is `edge`, `fog` or `cloud`. `source` is `esp32` or `virtual`. `action` is `open` or `close`. `wan_state` is `up` or `down`. `event` is `node_lost` or `node_back`. `tls` is a boolean. `reason` is free text, at most 64 characters; devices use `threshold`. Unknown fields are rejected. Numeric ranges are in the schema files. Timestamps are floored to milliseconds, which keeps them ordered on one clock.
+Value sets: `arch` is `edge`, `fog` or `cloud`. `source` is `esp32` or `virtual`. `action` is `open` or `close`. `wan_state` is `up` or `down`. `event` is `node_lost`, `node_back` or `link_lost`. `tls` is a boolean. `reason` is free text, at most 64 characters; devices use `threshold`. Unknown fields are rejected. Numeric ranges are in the schema files. Timestamps are floored to milliseconds, which keeps them ordered on one clock.
 
 The `ts` of a command is `t_decision`. Delivery is at least once, so every receiver drops repeats by `msg_id`. A reading is never rejected for being old: store-and-forward replays them after an outage. The hold time of the rule is measured between reading timestamps.
+
+## Field node configuration and stimulus
+
+The field hub publishes the configuration of each node as a retained message on `field/config/<device>`, outside `agri/...` and `raw/...`, so the gateway does not route it and no schema file covers it. `firmware/README.md` describes the format and the checks on the node. The node answers in its heartbeat with `arch`, `tls` and `cfg` (12 lower-case hex digits); all three are optional, the virtual devices and the services send none.
+
+With the stimulus on, an N1 reading carries `"stimulus":true` and `soil_moisture` is the value fed to the rule, not a measurement. `probe_moisture` (0 to 100), `probe_raw` and `probe_raw_30` (0 to 4095, integers) are then the probe. These four fields are not measurements: they never satisfy the "at least one measurement" rule, and a reading without the stimulus does not carry them.
+
+A field node that loses the broker sends `"event":"link_lost","target":"hub"` on its own status topic, with the moment of the loss as `ts`, after the reconnect. nodewatch ignores status messages with an `event`.
 
 ## Upstream sync
 
@@ -30,7 +38,7 @@ A device sends only what it measures. A missing field means not measured: it is 
 |---|---|---|
 | Virtual sensor | `virtual` | `soil_moisture, temp_c, humidity` |
 | N1, firmware role `field` | `esp32` | `soil_moisture, soil_moisture_30, soil_temp_c` |
-| N2, firmware role `climate` | `esp32` | `temp_c, humidity, pressure_hpa, lux, rain` |
+| N2, firmware role `climate` | `esp32` | `temp_c, humidity, pressure_hpa, lux`, and `rain` only with a rain sensor fitted |
 
 A failed sensor on N1 or N2 leaves its field out, and the rest of the reading is still sent. A reading with no measurement is invalid.
 
