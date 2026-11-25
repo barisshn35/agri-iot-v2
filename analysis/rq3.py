@@ -446,7 +446,9 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
     ]
     f1_runs, f1_table = field.f1_tables(ds, params)
     out.table(RQ3, "field_f1_runs", f1_runs, group=field.GROUP_F1, description="Field F1, per run: node energy, latency, traffic")
-    out.table(RQ3, "field_f1", f1_table, group=field.GROUP_F1, description="Field F1: architecture by TLS, physical system only")
+    out.table(RQ3, "field_f1", f1_table, group=field.GROUP_F1, description="Field F1: architecture by TLS and Wi-Fi level, physical system only, TLS extra from normal Wi-Fi only")
+    out.table(RQ3, "field_f1_wifi", field.f1_wifi_table(f1_runs, params), group=field.GROUP_F1,
+              description="Field F1 without TLS: weak against normal Wi-Fi per architecture, run-level permutation test and Cliff's delta")
     out.table(RQ3, "field_sensors", field.sensor_summary(ds), group=field.GROUP_SENSORS, description="Field sensor values, unmeasured fields stay empty")
     charts.append(field.f1_chart(f1_table))
     charts.append(_anomaly_validity_table(anomaly_table))
