@@ -38,6 +38,7 @@ from .field_collect import (
 )
 from .field_env import CLOUD, HUB, MONITORING, FieldEnv
 from .field_matrix import FIELD_DEVICES, FIELD_PROFILE, WEAK_PHYSICAL, WEAK_TXPOWER, FieldCondition, FieldMatrix
+from .progress import EtaTracker, Progress
 from .orchestrator import PANEL_CHECK_ATTEMPTS, PANEL_CHECK_WAIT_S, CampaignAbort, CampaignReport, Clock, RunFailed
 from .remote import TIMEOUT_RC, CommandError, Executor, RemoteCmd, Result, SshExecutor
 from .state import FAILED, INCOMPLETE, INTERRUPTED, INVALID, OK, RUNNING, StateFile
@@ -195,6 +196,7 @@ class FieldOrchestrator:
         operator: Operator = input,
         max_consecutive_failures: int = 3,
         config_channel: str = "mqtt",
+        progress: Progress | None = None,
     ):
         if config_channel not in CONFIG_CHANNELS:
             raise ValueError(f"config channel must be one of {CONFIG_CHANNELS}")
@@ -225,6 +227,8 @@ class FieldOrchestrator:
         self._flashed = self._stored_firmware()
         self.state_failures = 0
         self.weak_method = env.weak_method
+        self.progress = progress
+        self._eta = EtaTracker()
         self._uses_txpower = matrix.has_weak() and env.weak_method == WEAK_TXPOWER
         self._txpower_dirty = False
         self._macs: dict[str, str] | None = None
@@ -239,10 +243,15 @@ class FieldOrchestrator:
         if self.dry:
             self.out(f"    [operator] {text}")
             return
+        if self.progress:
+            self.progress.wait_operator(text)
         try:
             self.operator(text)
         except EOFError as error:
             raise CampaignAbort(f"no operator to answer: {text}") from error
+        finally:
+            if self.progress:
+                self.progress.operator_done()
 
     def publish_idle(self) -> None:
         self._push_state(
@@ -312,6 +321,8 @@ class FieldOrchestrator:
 
     def run(self, run_ids: list[str]) -> CampaignReport:
         self.publish_idle()
+        if self.progress:
+            self.progress.start_heartbeat()
         report = CampaignReport()
         conditions = self.matrix.by_run_id()
         consecutive = 0
@@ -320,6 +331,8 @@ class FieldOrchestrator:
             if run_ids and self._uses_txpower and not self.dry and not self._restore_txpower():
                 report.aborted = f"the Wi-Fi transmit power of {self.env.wifi_if} is not on auto before the campaign, check 'iw dev {self.env.wifi_if} info' on the hub"
                 self.out(f"campaign stopped: {report.aborted}")
+                if self.progress:
+                    self.progress.fail(report.aborted)
                 return report
             for number, run_id in enumerate(run_ids, 1):
                 self.out(f"=== [{number}/{len(run_ids)}] {run_id}")
@@ -330,18 +343,25 @@ class FieldOrchestrator:
                     report.statuses[run_id] = INTERRUPTED
                     report.interrupted = run_id
                     self._note_position()
+                    if self.progress:
+                        self.progress.fail(f"{run_id}: stopped by the operator", kind="interrupted")
                     return report
                 except CampaignAbort as error:
                     report.statuses[run_id] = FAILED
                     report.aborted = str(error)
                     self.out(f"campaign stopped: {error}")
                     self._note_position()
+                    if self.progress:
+                        self.progress.fail(f"{run_id}: {error}")
                     return report
+                self._eta.record(self.clock.now() - self._run_started, conditions[run_id].estimate_s())
                 report.statuses[run_id] = status
                 consecutive = consecutive + 1 if status == FAILED else 0
                 if consecutive >= self.max_consecutive_failures:
                     report.aborted = f"{consecutive} runs failed in a row"
                     self.out(f"campaign stopped: {report.aborted}")
+                    if self.progress:
+                        self.progress.fail(report.aborted)
                     self.reset_testbed()
                     self._note_position()
                     return report
@@ -351,6 +371,9 @@ class FieldOrchestrator:
             return report
         finally:
             self.publish_idle()
+            if self.progress:
+                self.progress.stop_heartbeat()
+                self.progress.idle(self._campaign_progress())
 
     def run_one(self, condition: FieldCondition, plan_index: int = 0) -> str:
         run_dir = self.campaign_dir / condition.run_id
@@ -361,6 +384,8 @@ class FieldOrchestrator:
         meta = self._new_meta(condition, plan_index, attempt)
         self._current_meta = meta
         self._run_started = self.clock.now()
+        if self.progress:
+            self.progress.start_run(condition.run_id, FIELD_PHASES)
         if self.state:
             self.state.mark(condition.run_id, RUNNING, self.clock.now())
         try:
@@ -563,6 +588,17 @@ class FieldOrchestrator:
         self._publish_phase(condition, phase, moment, duration_s)
         if self.state:
             self.state.mark_phase(condition.run_id, phase, moment)
+        self._progress_update(condition, meta, None if duration_s is None else moment + duration_s)
+
+    def _campaign_progress(self) -> dict[str, Any]:
+        return {"matrix": self.matrix.name, "done": self._done_count(), "total": len(self.matrix.conditions)}
+
+    def _progress_update(self, condition: FieldCondition, meta: dict[str, Any], phase_end: float | None) -> None:
+        if not self.progress:
+            return
+        now = self.clock.now()
+        eta = self._eta.eta(now, self._run_started, condition.estimate_s(), [item.estimate_s() for item in self._remaining], phase_end)
+        self.progress.update(meta, eta, self._campaign_progress())
 
     def _settings(self, condition: FieldCondition) -> dict[str, str]:
         return {"EXPERIMENT_DEVICES": str(FIELD_DEVICES), "RUN_ID": condition.run_id, "SEED": str(condition.seed)}
@@ -1001,6 +1037,7 @@ class FieldOrchestrator:
         meta["phases"]["finished"] = self.clock.now()
         self._current_meta = None
         self._finished.add(condition.run_id)
+        self._progress_update(condition, meta, None)
         if self.dry:
             return
         collect.write_json(run_dir / "meta.json", meta)

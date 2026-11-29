@@ -14,6 +14,7 @@ from .field_matrix import WEAK_PHYSICAL, WEAK_TXPOWER, is_field_matrix, load_fie
 from .field_orchestrator import CONFIG_CHANNELS, IDLE, FieldCommands, FieldOrchestrator
 from .matrix import MatrixError, format_duration, summary_lines
 from .orchestrator import Clock, VirtualClock
+from .progress import Progress
 from .remote import DryRunExecutor, SshExecutor
 from .state import OK, StateError, StateFile, pending_runs
 
@@ -80,6 +81,7 @@ def main(
     executor_factory=None,
     capture_factory=None,
     clock: Clock | None = None,
+    progress_factory=None,
 ) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -194,7 +196,10 @@ def main(
         campaign_dir / "campaign.json",
         {"format": 1, "target": "field", "matrix": matrix.name, "matrix_sha256": matrix.sha256, "seed": matrix.seed, "edges": [], "plan": plan_ids},
     )
-    orchestrator = FieldOrchestrator(env, matrix, executor, capture, campaign_dir=campaign_dir, state=state, clock=clock or Clock(), out=out, operator=prompt, config_channel=args.config_channel)
+    run_clock = clock or Clock()
+    progress = progress_factory(env, run_clock) if progress_factory else (None if executor_factory else Progress(Path(env.monitoring_state_dir).expanduser(), "field", run_clock.now, out))
+    orchestrator = FieldOrchestrator(env, matrix, executor, capture, campaign_dir=campaign_dir, state=state, clock=run_clock, out=out, operator=prompt,
+                                     config_channel=args.config_channel, progress=progress)
 
     def on_terminate(signum, frame):
         raise KeyboardInterrupt

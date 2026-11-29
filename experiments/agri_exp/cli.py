@@ -7,6 +7,7 @@ from typing import Callable, Sequence
 
 from . import collect, field_cli, prom
 from .capture import BrokerCapture, NullCapture
+from .progress import Progress
 from .live import StatePublisher
 from .envconfig import EXPERIMENTS_DIR, EnvError, load_env
 from .matrix import MatrixError, format_duration, load_matrix, summary_lines
@@ -180,6 +181,7 @@ def main(
         out=out,
         on_phase=on_phase,
         publisher=publisher,
+        progress=Progress(env.state_path(), "virtual", run_clock.now, out) if publisher else None,
         panel_get=panel_get or prom.quick_http_get,
         live_interval_s=live_interval_s,
     )
