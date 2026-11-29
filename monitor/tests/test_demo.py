@@ -130,3 +130,17 @@ def test_hub_unreachable_field_line_shows_everything_down(tmp_path, settings, cl
     hub = client.get("/api/field/nodes").json()["live"]["hub"]
     assert hub == {"state": "unreachable", "tunnel": False, "broker": False, "nodewatch": False}
     client.__exit__(None, None, None)
+
+
+def test_progress_scenarios_write_steps_operator_and_errors():
+    started = 1_000_000.0
+    wait = demo.progress_of(demo.load_scenario("field-operator-wait"), started, started + 5)
+    assert wait["target"] == "field" and wait["operator"]["since"] == started - 75 and wait["updated_at"] == started + 5
+    assert wait["meta"]["phases"]["outage"] == started - 75
+    failed = demo.progress_of(demo.load_scenario("virtual-check-failed"), started, started)
+    assert failed["meta"]["profile_check"]["status"] == "fail" and failed["eta"]["campaign_end"] == started + 36000
+    crash = demo.progress_of(demo.load_scenario("campaign-error"), started, started)
+    assert crash["run_id"] is None and "exit 4" in crash["last_error"]["message"]
+    assert demo.progress_of(demo.load_scenario("idle"), started, started) is None
+    year = demo.load_scenario("history-year")
+    assert year["field"] == {"backfill": "365d", "step": 600} and year["first_days"]["summary"] == 365

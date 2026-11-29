@@ -19,8 +19,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import field
 from . import comparison as comparison_output
-from .analytics import DEFAULT_RANGE, DEFAULT_REFRESH, RANGES, REFRESH, compute_window
-from .campaign import FILTERS, CampaignError, CampaignStore, filter_runs, runs_csv
+from .analytics import AGGS, DEFAULT_RANGE, DEFAULT_REFRESH, RANGES, REFRESH, compute_window
+from .campaign import FILTERS, MAX_PAGE_SIZE, PAGE_SIZE, CampaignError, CampaignStore, filter_runs, page, runs_csv
 from .auth import COOKIE_NAME, LoginLimiter, SessionSigner, check_credentials, password_fingerprint
 from .config import BROKERS, CLOSE_ABOVE, OPEN_BELOW, Settings, load_settings
 from .db import Database
@@ -38,6 +38,9 @@ ANOMALY_WINDOW_S = 600
 HISTORY_WINDOW_S = 86400
 HISTORY_STEP_S = 60
 HISTORY_TTL_S = 60
+HISTORY_RANGE = "24h"
+HISTORY_POINTS = 400
+LONG_TTL_S = 300
 RESOURCE_HISTORY_RANGE = "15m"
 RESOURCE_HISTORY_POINTS = 90
 EMPTY_RATES: dict[str, Any] = {"field-net": None, "wan-a": None, "wan-b": None, "brokers": {}}
@@ -82,7 +85,7 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
     ingestor = Ingestor(db, stats, settings.future_ts_tolerance_s, clock=clock)
     signer = SessionSigner(settings.session_secret, settings.session_hours * 3600)
     limiter = LoginLimiter(settings.lockout_attempts, settings.lockout_seconds, clock=clock)
-    prom = PromClient(settings.prometheus_url, settings.scrape_interval_s, transport=prom_transport)
+    prom = PromClient(settings.prometheus_url, settings.scrape_interval_s, transport=prom_transport, lt_url=settings.prometheus_lt_url or None)
     run_state = RunState(settings.state_dir, settings.state_stale_s)
     gate = BrokerGate(settings, ingestor, run_state, clock=clock)
     campaign_store = CampaignStore(settings.run_data_dir)
@@ -320,19 +323,29 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
     def vms():
         return {"vms": prom.vm_status(clock()), "ts": clock()}
 
+    def parse_agg(agg: str) -> str:
+        if agg not in AGGS:
+            raise ApiError(400, "invalid_agg")
+        return agg
+
+    def prom_first(w) -> float | None:
+        return prom.first_sample(w.source, clock())
+
     @app.get("/api/vm/series")
-    def vm_series(metric: str = "cpu", range: str = DEFAULT_RANGE, points: int = Query(800, ge=1, le=10000)):
+    def vm_series(metric: str = "cpu", range: str = DEFAULT_RANGE, points: int = Query(800, ge=1, le=10000), agg: str = "avg"):
         if metric not in SERIES_METRICS:
             raise ApiError(400, "invalid_metric")
         w = window_for(range, points)
-        return {"metric": metric, **_win(w), "series": prom.range_series(metric, w)}
+        agg = parse_agg(agg)
+        return {"metric": metric, **_win(w, prom_first(w)), "agg": agg, "series": prom.range_series(metric, w, agg)}
 
     @app.get("/api/targets")
     def targets():
         return {"jobs": prom.job_health(clock()), "ts": clock()}
 
-    def _win(w) -> dict[str, int]:
-        return {"start": w.start, "end": w.end, "step": w.step, "rate_window": w.rate_window}
+    def _win(w, first_ts: float | None = None) -> dict[str, Any]:
+        return {"start": w.start, "end": w.end, "step": w.step, "rate_window": w.rate_window, "source": w.source,
+                "first_ts": first_ts, "no_data_before": first_ts if first_ts is not None and first_ts > w.start else None}
 
     @app.get("/api/containers")
     def containers():
@@ -451,7 +464,8 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
             return resource_cache["body"]
 
     @app.get("/api/network")
-    def network(range: str = DEFAULT_RANGE, points: int = Query(600, ge=1, le=10000)):
+    def network(range: str = DEFAULT_RANGE, points: int = Query(600, ge=1, le=10000), agg: str = "avg"):
+        agg = parse_agg(agg)
         now = clock()
         current = run_state.current(now)
         expected = current.get("profile") if current.get("active") else None
@@ -460,7 +474,7 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
             actual = prom.router_profile(now)
             body["wan"] = prom.wan_directions(now)
             w = window_for(range, points)
-            body["series"] = {**_win(w), "series": prom.wan_series(w)}
+            body["series"] = {**_win(w, prom_first(w)), "agg": agg, "series": prom.wan_series(w, agg)}
         except PromError as exc:
             actual = None
             body.update(available=False, error=str(exc), wan={i: {"tx": None, "rx": None} for i in ("wan-a", "wan-b")},
@@ -484,25 +498,33 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
         last = checked[-1]
         return {"run_id": last.get("run_id"), "profile": last.get("profile"), "status": last.get("profile_check")}
 
-    history_cache: dict[str, Any] = {"at": None, "body": None}
+    history_cache: dict[str, dict[str, Any]] = {}
     history_lock = threading.Lock()
 
     @app.get("/api/alerts/history")
-    def alerts_history():
+    def alerts_history(range: str = HISTORY_RANGE):
         now = clock()
+        if range not in RANGES:
+            raise ApiError(400, "invalid_range")
+        w = compute_window(RANGES[range], HISTORY_POINTS, settings.scrape_interval_s, now)
+        step = HISTORY_STEP_S if RANGES[range] <= HISTORY_WINDOW_S else w.step
+        ttl = HISTORY_TTL_S if RANGES[range] <= HISTORY_WINDOW_S else LONG_TTL_S
         with history_lock:
-            at = history_cache["at"]
-            if at is None or not 0 <= now - at < HISTORY_TTL_S:
+            entry = history_cache.setdefault(range, {"at": None, "body": None})
+            at = entry["at"]
+            if at is None or not 0 <= now - at < ttl:
                 try:
-                    items = prom.alert_history(now, HISTORY_WINDOW_S, HISTORY_STEP_S)
+                    items = prom.alert_history(now, RANGES[range], step, w)
                     for item in items:
                         item["folded"] = item["name"] in status_model.REPLACED_RULES
-                    history_cache["body"] = {"available": True, "items": items}
+                    entry["body"] = {"available": True, "items": items}
                 except PromError as exc:
-                    history_cache["body"] = {"available": False, "error": str(exc), "items": []}
-                history_cache["at"] = now
-            body = history_cache["body"]
-        return {**body, "window_s": HISTORY_WINDOW_S, "ts": now}
+                    entry["body"] = {"available": False, "error": str(exc), "items": []}
+                entry["at"] = now
+            body = entry["body"]
+        first = prom_first(w)
+        return {**body, "window_s": RANGES[range], "source": w.source, "first_ts": first,
+                "no_data_before": first if first is not None and first > now - RANGES[range] else None, "ts": now}
 
     def _fresh(at: float | None, now: float) -> bool:
         return at is not None and 0 <= now - at < settings.scrape_interval_s
@@ -547,7 +569,8 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
 
     @app.get("/api/run/current")
     def run_current():
-        return {**run_state.current(clock()), "broker_gate": gate_state(), "ts": clock()}
+        now = clock()
+        return {**run_state.current(now), "progress": run_state.progress(now), "broker_gate": gate_state(), "ts": now}
 
     anomaly_cache: dict[str, Any] = {"at": None, "value": None}
     anomaly_lock = threading.Lock()
@@ -584,18 +607,26 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
         except CampaignError as exc:
             raise ApiError(400, exc.code) from None
 
+    def filtered(rows, status, family, arch, profile, since, now):
+        try:
+            return filter_runs(rows, {"status": status, "family": family, "arch": arch, "profile": profile}, since, now)
+        except CampaignError as exc:
+            raise ApiError(400, exc.code) from None
+
     @app.get("/api/campaign")
     def campaign(matrix: str | None = None, status: str | None = None, family: str | None = None,
-                 arch: str | None = None, profile: str | None = None):
+                 arch: str | None = None, profile: str | None = None, since: str | None = None,
+                 page_number: int = Query(1, alias="page", ge=1), page_size: int = Query(PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)):
         chosen, names, rows = campaign_rows(matrix)
         now = clock()
         current = run_state.current(now)
         eta_s = current["eta_s"] if current["active"] else None
+        rows_sorted = sorted(rows, key=lambda row: (row["finished_at"] is None, -(row["finished_at"] or 0), row["run_id"]))
         return {
             "matrix": chosen,
             "matrices": names,
             "progress": campaign_store.progress(chosen, rows) if chosen else [],
-            "runs": filter_runs(rows, {"status": status, "family": family, "arch": arch, "profile": profile}),
+            **page(filtered(rows_sorted, status, family, arch, profile, since, now), page_number, page_size),
             "options": {key: sorted({str(r[key]) for r in rows if r[key] is not None}) for key in FILTERS},
             "total_runs": len(rows),
             "done": current["done"],
@@ -607,12 +638,23 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
 
     @app.get("/api/campaign/runs.csv")
     def campaign_csv(matrix: str | None = None, status: str | None = None, family: str | None = None,
-                     arch: str | None = None, profile: str | None = None, lang: str | None = None):
+                     arch: str | None = None, profile: str | None = None, since: str | None = None, lang: str | None = None):
         chosen, _, rows = campaign_rows(matrix)
-        rows = filter_runs(rows, {"status": status, "family": family, "arch": arch, "profile": profile})
+        rows = filtered(rows, status, family, arch, profile, since, clock())
         body = runs_csv(rows, CSV_HEADERS)
         return Response(body, media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{chosen or "campaign"}-runs.csv"'})
+
+    @app.get("/api/campaign/run")
+    def campaign_run(matrix: str, run_id: str):
+        try:
+            return {**campaign_store.run_detail(matrix, run_id), "ts": clock()}
+        except CampaignError as exc:
+            raise ApiError(404, exc.code) from None
+
+    @app.get("/api/run/recent")
+    def run_recent():
+        return {"runs": campaign_store.recent(), "ts": clock()}
 
     @app.get("/api/comparison/outputs")
     def comparison_outputs():
@@ -645,13 +687,13 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
 
     @app.get("/api/field/sensors")
     def field_sensors(metric: str = SOIL_METRIC, range: str = DEFAULT_RANGE, points: int = Query(800, ge=1, le=10000),
-                      arch: str | None = None, device: list[str] | None = Query(None)):
+                      arch: str | None = None, device: list[str] | None = Query(None), agg: str = "avg"):
         if metric not in field.SENSOR_METRICS:
             raise ApiError(400, "invalid_metric")
         w = window_for(range, points)
-        data = field.sensor_series(db, metric, w, parse_arch(arch), parse_devices(device))
+        data = field.sensor_series(db, metric, w, parse_arch(arch), parse_devices(device), parse_agg(agg))
         rule = {"open_below": OPEN_BELOW, "close_above": CLOSE_ABOVE} if metric == SOIL_METRIC else None
-        return {"metric": metric, **_win(w), "rule": rule, **data}
+        return {"metric": metric, **_win(w, field.first_record(db, "sensor_readings")), "source": "db", "rule": rule, **data}
 
     @app.get("/api/field/events")
     def field_events(range: str = DEFAULT_RANGE, arch: str | None = None, device: list[str] | None = Query(None)):
@@ -661,12 +703,12 @@ def create_app(settings: Settings | None = None, *, prom_transport: httpx.BaseTr
 
     @app.get("/api/field/power")
     def field_power(metric: str = "power", range: str = DEFAULT_RANGE, points: int = Query(800, ge=1, le=10000),
-                    arch: str | None = None, device: list[str] | None = Query(None)):
+                    arch: str | None = None, device: list[str] | None = Query(None), agg: str = "avg"):
         if metric not in field.POWER_METRICS:
             raise ApiError(400, "invalid_metric")
         w = window_for(range, points)
-        data = field.power_series(db, metric, w, parse_arch(arch), parse_devices(device), settings.energy_max_gap_s)
-        return {"metric": metric, **_win(w), **data}
+        data = field.power_series(db, metric, w, parse_arch(arch), parse_devices(device), settings.energy_max_gap_s, parse_agg(agg))
+        return {"metric": metric, **_win(w, field.first_record(db, "power_readings")), "source": "db", **data}
 
     @app.get("/api/ingest/status")
     def ingest_status():

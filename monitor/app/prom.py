@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 
-from .analytics import Window, mark_gaps, rate_interval
+from .analytics import SOURCE_SUMMARY, Window, mark_gaps, rate_interval
 
 _NET_FILTER = 'job="node",device!~"lo|veth.*|docker.*|br-.*|virbr.*"'
 
@@ -23,6 +23,36 @@ QUERIES["disk"] = ("100 * max by (vm, instance) (1 - node_filesystem_avail_bytes
 QUERIES["steal"] = '100 * avg by (vm, instance) (rate(node_cpu_seconds_total{job="node",mode="steal"}[{w}s]))'
 QUERIES["freq_ppm"] = "1000000 * max by (vm, instance) (node_timex_frequency_adjustment_ratio{job=\"node\"})"
 SERIES_METRICS = ("cpu", "ram", "net_tx", "net_rx", "offset_ms", "disk", "steal", "freq_ppm")
+RATE_METRICS = ("cpu", "net_tx", "net_rx", "steal")
+PEAK_QUERIES: dict[str, str] = {
+    "cpu": '100 * (1 - avg by (vm, instance) (irate(node_cpu_seconds_total{job="node",mode="idle"}[{w}s])))',
+    "net_tx": "sum by (vm, instance) (irate(node_network_transmit_bytes_total{" + _NET_FILTER + "}[{w}s]))",
+    "net_rx": "sum by (vm, instance) (irate(node_network_receive_bytes_total{" + _NET_FILTER + "}[{w}s]))",
+    "steal": '100 * avg by (vm, instance) (irate(node_cpu_seconds_total{job="node",mode="steal"}[{w}s]))',
+}
+LT_PEAK_WINDOW_S = 15
+LT_PEAK_RES_S = 5
+LT_GAUGE_RES_S = 15
+LT_PREFIX = "agri_lt:"
+
+
+def lt_name(key: str, agg: str) -> str:
+    return f"{LT_PREFIX}{key}:{agg}5m"
+
+
+def lt_rules() -> dict[str, str]:
+    rules: dict[str, str] = {}
+    for key in SERIES_METRICS:
+        if key in RATE_METRICS:
+            rules[lt_name(f"vm_{key}", "avg")] = QUERIES[key].replace("{w}", "300")
+            rules[lt_name(f"vm_{key}", "max")] = f"max_over_time(({PEAK_QUERIES[key].replace('{w}', str(LT_PEAK_WINDOW_S))})[5m:{LT_PEAK_RES_S}s])"
+        else:
+            rules[lt_name(f"vm_{key}", "avg")] = f"avg_over_time(({QUERIES[key]})[5m:{LT_GAUGE_RES_S}s])"
+            rules[lt_name(f"vm_{key}", "max")] = f"max_over_time(({QUERIES[key]})[5m:{LT_GAUGE_RES_S}s])"
+    rules[lt_name("wan", "avg")] = wan_expr("rate", "5m")
+    rules[lt_name("wan", "max")] = f"max_over_time(({wan_expr('irate', f'{LT_PEAK_WINDOW_S}s')})[5m:{LT_PEAK_RES_S}s])"
+    rules[lt_name("alerts_firing", "max")] = "max by (alertname, severity, vm, job, role) (max_over_time(ALERTS{alertstate=\"firing\"}[5m]))"
+    return rules
 NODES_UP = 'up{job=~"node|nodewatch"}'
 CONTAINER_QUERIES = {
     "cpu_cores": 'sum by (vm, name) (rate(container_cpu_usage_seconds_total{job="cadvisor",name!=""}[{w}s]))',
@@ -51,9 +81,16 @@ RESOURCE_QUERIES: dict[str, str] = {
 RESOURCE_KEYS = ("cpu", "net_rx", "net_tx", "steal", "offset_ms", "load1", "cores", "mem_total", "mem_avail",
                  "root_size", "root_avail", "boot")
 ROUTER_PROFILE ="agri_router_profile_info == 1"
-WAN_DIRECTIONS = 'rate({__name__=~"agri_wan_tx_bytes_total|agri_wan_rx_bytes_total"}[{w}s])'
+WAN_METRICS = (("tx", "agri_wan_tx_bytes_total"), ("rx", "agri_wan_rx_bytes_total"))
+
+
+def wan_expr(function: str, window: str) -> str:
+    return " or ".join(f'label_replace({function}({metric}[{window}]), "direction", "{direction}", "", "")' for direction, metric in WAN_METRICS)
+
+
+WAN_DIRECTIONS = wan_expr("rate", "{w}s")
 ALERTS_FIRING = 'ALERTS{alertstate="firing"}'
-WAN_RATE ='sum by (iface) (rate({__name__=~"agri_wan_tx_bytes_total|agri_wan_rx_bytes_total"}[{w}s]))'
+WAN_RATE = "sum by (iface) (" + wan_expr("rate", "{w}s") + ")"
 ANOMALY_DETECTED ="sum(increase(decision_anomalies_total[{w}s]))"
 ANOMALY_INJECTED = "sum(increase(vs_anomalies_injected_total[{w}s]))"
 NODEWATCH ='{__name__=~"nodewatch_node_up|nodewatch_last_seen_timestamp_seconds"}'
@@ -78,17 +115,33 @@ def _vm_name(labels: dict[str, str]) -> str:
 
 class PromClient:
     def __init__(self, base_url: str, scrape_s: int, timeout_s: float = 5.0,
-                 transport: httpx.BaseTransport | None = None):
+                 transport: httpx.BaseTransport | None = None, lt_url: str | None = None, long_timeout_s: float = 20.0):
         self.base_url = base_url
         self.scrape_s = scrape_s
         self._client = httpx.Client(base_url=base_url, timeout=timeout_s, transport=transport)
+        self._long = httpx.Client(base_url=base_url, timeout=long_timeout_s, transport=transport)
+        self._lt = httpx.Client(base_url=lt_url, timeout=long_timeout_s, transport=transport) if lt_url else None
+        self._first: dict[str, tuple[float, float | None]] = {}
 
     def close(self) -> None:
         self._client.close()
+        self._long.close()
+        if self._lt is not None:
+            self._lt.close()
 
-    def _get(self, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    def _client_for(self, window: Window | None) -> httpx.Client:
+        if window is None:
+            return self._client
+        if window.source == SOURCE_SUMMARY:
+            if self._lt is None:
+                raise PromError("summary_unavailable")
+            return self._lt
+        return self._long if window.range_s > 7 * 86400 else self._client
+
+    def _get(self, path: str, params: dict[str, Any], window: Window | None = None) -> list[dict[str, Any]]:
+        client = self._client_for(window)
         try:
-            resp = self._client.get(path, params=params)
+            resp = client.get(path, params=params)
             resp.raise_for_status()
             body = resp.json()
         except (httpx.HTTPError, ValueError) as exc:
@@ -199,28 +252,39 @@ class PromClient:
         for item in self._get("/api/v1/query", {"query": WAN_DIRECTIONS.replace("{w}", window), "time": now}):
             labels = item.get("metric", {})
             iface = labels.get("iface")
-            direction = "tx" if "tx" in str(labels.get("__name__", "")) else "rx"
+            direction = labels.get("direction") or ("tx" if "tx" in str(labels.get("__name__", "")) else "rx")
             if iface in out:
                 out[iface][direction] = _finite((item.get("value") or [None, None])[1])
         return out
 
-    def wan_series(self, window: Window) -> list[dict[str, Any]]:
-        params = {"query": WAN_DIRECTIONS.replace("{w}", str(window.rate_window)), "start": window.start,
-                  "end": window.end, "step": window.step}
+    def wan_series(self, window: Window, agg: str = "avg") -> list[dict[str, Any]]:
+        if window.source == SOURCE_SUMMARY:
+            query = f"{agg}_over_time({lt_name('wan', agg)}[{window.step}s])"
+        elif agg == "max" and window.step > 2 * self.scrape_s:
+            query = f"max_over_time(({wan_expr('irate', f'{LT_PEAK_WINDOW_S}s')})[{window.step}s:{self._res(window)}s])"
+        else:
+            query = WAN_DIRECTIONS.replace("{w}", str(window.rate_window))
+        params = {"query": query, "start": window.start, "end": window.end, "step": window.step}
         series = []
-        for item in self._get("/api/v1/query_range", params):
+        for item in self._get("/api/v1/query_range", params, window):
             labels = item.get("metric", {})
-            direction = "tx" if "tx" in str(labels.get("__name__", "")) else "rx"
+            direction = labels.get("direction") or ("tx" if "tx" in str(labels.get("__name__", "")) else "rx")
             points = [(float(t), f) for t, v in item.get("values", []) if (f := _finite(v)) is not None]
             series.append({"name": f"{labels.get('iface', '')} {direction}"[:32],
                            "points": mark_gaps(points, window.step, floor_s=4 * self.scrape_s)})
         series.sort(key=lambda s: s["name"])
         return series
 
-    def alert_history(self, now: float, window_s: int, step_s: int) -> list[dict[str, Any]]:
-        params = {"query": ALERTS_FIRING, "start": now - window_s, "end": now, "step": step_s}
+    def alert_history(self, now: float, window_s: int, step_s: int, window: Window | None = None) -> list[dict[str, Any]]:
+        if window is not None and window.source == SOURCE_SUMMARY:
+            query = f"max_over_time({lt_name('alerts_firing', 'max')}[{step_s}s]) > 0"
+        elif step_s > 2 * self.scrape_s:
+            query = f"max_over_time({ALERTS_FIRING}[{step_s}s])"
+        else:
+            query = ALERTS_FIRING
+        params = {"query": query, "start": now - window_s, "end": now, "step": step_s}
         items = []
-        for item in self._get("/api/v1/query_range", params):
+        for item in self._get("/api/v1/query_range", params, window):
             labels = item.get("metric", {})
             times = sorted(float(t) for t, v in item.get("values", []) if _finite(v))
             start = None
@@ -340,17 +404,55 @@ class PromClient:
         out.sort(key=lambda a: (a["state"] != "firing", rank.get(a["severity"], 2), a["name"], a["subject"]))
         return out
 
-    def range_series(self, key: str, window: Window) -> list[dict[str, Any]]:
-        if key not in SERIES_METRICS:
+    def _res(self, window: Window) -> int:
+        return max(self.scrape_s, min(60, window.step // 10))
+
+    def series_query(self, key: str, window: Window, agg: str = "avg") -> str:
+        if key not in SERIES_METRICS or agg not in ("avg", "max"):
             raise KeyError(key)
+        if window.source == SOURCE_SUMMARY:
+            return f"{agg}_over_time({lt_name('vm_' + key, agg)}[{window.step}s])"
+        if window.step <= 2 * self.scrape_s:
+            return build_query(key, window.rate_window)
+        res = self._res(window)
+        if agg == "max":
+            inner = PEAK_QUERIES[key].replace("{w}", str(LT_PEAK_WINDOW_S)) if key in RATE_METRICS else QUERIES[key]
+            return f"max_over_time(({inner})[{window.step}s:{res}s])"
+        if key in RATE_METRICS:
+            return build_query(key, window.rate_window)
+        return f"avg_over_time(({QUERIES[key]})[{window.step}s:{res}s])"
+
+    def first_sample(self, source: str, now: float, ttl_s: float = 600.0) -> float | None:
+        cached = self._first.get(source)
+        if cached is not None and 0 <= now - cached[0] < ttl_s:
+            return cached[1]
+        if source == SOURCE_SUMMARY:
+            if self._lt is None:
+                return None
+            query, client = f"min_over_time(timestamp({lt_name('vm_cpu', 'avg')})[400d:1h])", self._lt
+        else:
+            query, client = 'min_over_time(timestamp(up{job="node"})[31d:10m])', self._long
+        value: float | None = None
+        try:
+            resp = client.get("/api/v1/query", params={"query": query, "time": now})
+            resp.raise_for_status()
+            found = [_finite((item.get("value") or [None, None])[1]) for item in resp.json().get("data", {}).get("result", [])]
+            found = [v for v in found if v is not None]
+            value = min(found) if found else None
+        except (httpx.HTTPError, ValueError):
+            value = None
+        self._first[source] = (now, value)
+        return value
+
+    def range_series(self, key: str, window: Window, agg: str = "avg") -> list[dict[str, Any]]:
         params = {
-            "query": build_query(key, window.rate_window),
+            "query": self.series_query(key, window, agg),
             "start": window.start,
             "end": window.end,
             "step": window.step,
         }
         series = []
-        for item in self._get("/api/v1/query_range", params):
+        for item in self._get("/api/v1/query_range", params, window):
             pts: list[tuple[float, float]] = []
             for t, v in item.get("values", []):
                 fv = _finite(v)

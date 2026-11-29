@@ -5,10 +5,14 @@ import math
 from pathlib import Path
 from typing import Any
 
+from .runprogress import run_view
+
 IDLE = "idle"
 UNKNOWN = "unknown"
 CURRENT_FILE = "current.json"
 LIVE_FILE = "live.json"
+PROGRESS_FILE = "progress.json"
+MAX_PROGRESS_BYTES = 512 * 1024
 MAX_WINDOWS = 180
 MAX_OUTAGES = 20
 CONDITION_KEYS = ("arch", "profile", "devices", "outage_s", "store_forward")
@@ -89,9 +93,54 @@ class RunState:
             limit = self.stale_after_s if ends is not None else max(self.stale_after_s, PHASE_STALE_S.get(current["phase"], 0))
             old = updated is not None and now - updated > limit
             current["stale"] = updated is None or (old and (ends is None or now - ends > self.stale_after_s))
+            beat = self._progress_beat(current["run_id"])
+            if current["stale"] and beat is not None and now - beat <= self.stale_after_s:
+                current["stale"] = False
             if current["phase_ends_at"] is not None:
                 current["phase_remaining_s"] = max(0.0, current["phase_ends_at"] - now)
         return current
+
+    def _read_progress(self) -> dict[str, Any] | None:
+        path = self.directory / PROGRESS_FILE
+        try:
+            if path.stat().st_size > MAX_PROGRESS_BYTES:
+                return None
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _progress_beat(self, run_id: str | None) -> float | None:
+        data = self._read_progress()
+        if data is None or data.get("run_id") != run_id:
+            return None
+        return _number(data.get("updated_at"))
+
+    def progress(self, now: float) -> dict[str, Any]:
+        data = self._read_progress()
+        if data is None:
+            return {"available": False}
+        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+        target = "field" if data.get("target") == "field" else "virtual"
+        planned = [str(item)[:32] for item in data.get("planned") or [] if isinstance(item, str)][:40]
+        operator = data.get("operator") if isinstance(data.get("operator"), dict) else None
+        error = data.get("last_error") if isinstance(data.get("last_error"), dict) else None
+        eta = data.get("eta") if isinstance(data.get("eta"), dict) else {}
+        campaign = data.get("campaign") if isinstance(data.get("campaign"), dict) else {}
+        updated = _number(data.get("updated_at"))
+        out: dict[str, Any] = {
+            "available": True,
+            "run_id": _text(data.get("run_id")),
+            "updated_at": updated,
+            "stale": updated is None or now - updated > self.stale_after_s,
+            "operator": None if operator is None else {"text": _text(operator.get("text")) or "", "since": _number(operator.get("since"))},
+            "last_error": None if error is None else {"kind": _text(error.get("kind")) or "campaign", "message": _text(error.get("message")) or "",
+                                                       "at": _number(error.get("at"))},
+            "eta": {key: _number(eta.get(key)) for key in ("phase_end", "run_end", "campaign_end", "remaining_runs", "ratio")},
+            "campaign": {"matrix": _text(campaign.get("matrix")), "done": _number(campaign.get("done")), "total": _number(campaign.get("total"))},
+        }
+        out.update(run_view(meta, planned or None, now, target) if out["run_id"] else {"target": target, "steps": [], "checks": []})
+        return out
 
     def track_outage(self, current: dict[str, Any], now: float) -> None:
         run_id = current["run_id"]

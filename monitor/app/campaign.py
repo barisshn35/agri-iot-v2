@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from typing import Any, Iterable
 
+from .runprogress import failed_step, run_view
+
 META_FILE = "meta.json"
 CAMPAIGN_FILE = "campaign.json"
 IGNORED_FOLDERS = {"_attempts"}
@@ -15,6 +17,9 @@ _ROUND = re.compile(r"-k(\d+)$")
 RUN_COLUMNS = ["run_id", "family", "round", "arch", "profile", "devices", "outage_s", "store_forward", "status",
                "reason", "clock_offset_ms", "profile_check", "store_forward_check", "duration_s"]
 FILTERS = ("status", "family", "arch", "profile")
+SINCE: dict[str, int | None] = {"24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400, "365d": 365 * 86400, "all": None}
+PAGE_SIZE, MAX_PAGE_SIZE = 50, 200
+RECENT = 5
 
 
 class CampaignError(ValueError):
@@ -73,6 +78,8 @@ def run_row(meta: dict[str, Any]) -> dict[str, Any]:
         "profile_check": _check(meta.get("profile_check")),
         "store_forward_check": _check(meta.get("store_forward_check")),
         "duration_s": _duration(meta.get("phases")),
+        "failed_step": failed_step(meta),
+        "finished_at": _number((meta.get("phases") or {}).get("finished")) if isinstance(meta.get("phases"), dict) else None,
     }
 
 
@@ -117,6 +124,28 @@ class CampaignStore:
                     rows.append(row)
         return rows
 
+    def meta(self, matrix: str, run_id: str) -> dict[str, Any]:
+        if matrix not in self.matrices() or not _SAFE_NAME.fullmatch(run_id) or run_id in IGNORED_FOLDERS:
+            raise CampaignError("unknown_run")
+        try:
+            data = json.loads((self.root / matrix / run_id / META_FILE).read_bytes())
+        except (OSError, ValueError, RecursionError):
+            raise CampaignError("unknown_run") from None
+        if not isinstance(data, dict):
+            raise CampaignError("unknown_run")
+        return data
+
+    def run_detail(self, matrix: str, run_id: str) -> dict[str, Any]:
+        meta = self.meta(matrix, run_id)
+        return {"matrix": matrix, **run_row(meta), **run_view(meta)}
+
+    def recent(self, limit: int = RECENT) -> list[dict[str, Any]]:
+        rows = []
+        for matrix in self.matrices():
+            rows.extend({**row, "matrix": matrix} for row in self.runs(matrix) if row["finished_at"] is not None)
+        rows.sort(key=lambda row: row["finished_at"], reverse=True)
+        return rows[:limit]
+
     def plan(self, matrix: str) -> list[str]:
         try:
             data = json.loads((self.root / matrix / CAMPAIGN_FILE).read_bytes())
@@ -147,9 +176,21 @@ class CampaignStore:
         return [groups[key] for key in sorted(groups, key=lambda k: (k[0], k[1] is None, k[1] or 0))]
 
 
-def filter_runs(rows: Iterable[dict[str, Any]], filters: dict[str, str | None]) -> list[dict[str, Any]]:
+def filter_runs(rows: Iterable[dict[str, Any]], filters: dict[str, str | None], since: str | None = None, now: float | None = None) -> list[dict[str, Any]]:
     wanted = {key: value for key, value in filters.items() if value}
-    return [row for row in rows if all(str(row.get(key)) == value for key, value in wanted.items())]
+    if since is not None and since not in SINCE:
+        raise CampaignError("invalid_since")
+    window = SINCE.get(since or "all")
+    cut = None if window is None or now is None else now - window
+    return [row for row in rows if all(str(row.get(key)) == value for key, value in wanted.items())
+            and (cut is None or (row.get("finished_at") is not None and row["finished_at"] >= cut))]
+
+
+def page(rows: list[dict[str, Any]], number: int, size: int) -> dict[str, Any]:
+    size = max(1, min(MAX_PAGE_SIZE, size))
+    pages = max(1, -(-len(rows) // size))
+    number = max(1, min(pages, number))
+    return {"runs": rows[(number - 1) * size: number * size], "page": number, "pages": pages, "page_size": size, "filtered": len(rows)}
 
 
 def _safe_cell(value: Any) -> Any:

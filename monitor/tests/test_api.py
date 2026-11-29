@@ -12,7 +12,7 @@ from .conftest import NOW, ROOT, actuator, anomaly, command, feed, power, result
 
 PROTECTED = [
     "/api/me", "/api/config", "/api/vms", "/api/vm/series", "/api/targets", "/api/containers", "/api/brokers", "/api/alerts",
-    "/api/overview", "/api/status", "/api/resources", "/api/network", "/api/alerts/history", "/api/run/current", "/api/run/live", "/api/campaign", "/api/campaign/runs.csv",
+    "/api/overview", "/api/status", "/api/resources", "/api/network", "/api/alerts/history", "/api/run/current", "/api/run/live", "/api/run/recent", "/api/campaign", "/api/campaign/runs.csv", "/api/campaign/run",
     "/api/comparison/outputs", "/api/comparison", "/api/comparison/csv", "/api/field/nodes", "/api/field/node-events",
     "/api/field/sensors", "/api/field/events", "/api/field/power", "/api/ingest/status",
     "/api/export/results.csv", "/api/export/sensors.csv", "/api/export/events.csv", "/api/export/power.csv",
@@ -245,12 +245,13 @@ def test_csv_neutralises_formulas(auth_client, app):
 
 def test_retention_cleanup(client, app, clock):
     seed_all(app)
-    feed(app, "sensor", sensor(ts=NOW - 40 * 86400, msg_id="old"))
-    feed(app, "status", status(ts=NOW - 40 * 86400))
+    feed(app, "sensor", sensor(ts=NOW - 40 * 86400, msg_id="kept"))
+    feed(app, "sensor", sensor(ts=NOW - 410 * 86400, msg_id="old"))
+    feed(app, "status", status(ts=NOW - 410 * 86400))
     removed = app.state.run_retention()
     assert removed["sensor_readings"] == 1 and removed["node_status"] == 1
     assert set(removed) >= {"messages", "commands", "anomalies", "power_readings", "actuator_events"}
-    assert app.state.db.query("SELECT COUNT(*) AS c FROM sensor_readings")[0]["c"] == 1
+    assert app.state.db.query("SELECT COUNT(*) AS c FROM sensor_readings")[0]["c"] == 2
 
 
 def test_ingest_status(auth_client, app):

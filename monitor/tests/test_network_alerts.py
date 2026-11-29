@@ -28,7 +28,7 @@ class NetProm:
             return httpx.Response(200, json={"status": "success", "data": {"alerts": []}})
         if request.url.path == "/api/v1/query_range":
             start, end, step = (float(request.url.params[k]) for k in ("start", "end", "step"))
-            if query.startswith("ALERTS"):
+            if "ALERTS" in query:
                 result = [
                     {"metric": {"alertname": "ClockOffsetHigh", "severity": "warning", "vm": "cloud", "alertstate": "firing"},
                      "values": [[t, "1"] for t in range(int(start), int(start) + 600, 60)]},
@@ -41,7 +41,7 @@ class NetProm:
             return httpx.Response(200, json={"status": "success", "data": {"resultType": "matrix", "result": result}})
         if "agri_router_profile_info" in query:
             result = [{"metric": {"profile": self.profile}, "value": [NOW, "1"]}] if self.profile else []
-        elif "agri_wan_" in query and "rate(" in query and "__name__" in query and "sum by (iface)" not in query:
+        elif "agri_wan_" in query and "rate(" in query and "sum by (iface)" not in query:
             result = [
                 {"metric": {"__name__": "agri_wan_tx_bytes_total", "iface": "wan-a"}, "value": [NOW, "52000"]},
                 {"metric": {"__name__": "agri_wan_rx_bytes_total", "iface": "wan-a"}, "value": [NOW, "8000"]},

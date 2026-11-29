@@ -16,7 +16,14 @@ RANGES: dict[str, int] = {
     "24h": 24 * 3600,
     "2d": 2 * 86400,
     "7d": 7 * 86400,
+    "30d": 30 * 86400,
+    "90d": 90 * 86400,
+    "365d": 365 * 86400,
 }
+RAW_LIMIT_S = 30 * 86400
+SUMMARY_STEP_S = 300
+SOURCE_RAW, SOURCE_SUMMARY = "raw", "summary"
+AGGS = ("avg", "max")
 REFRESH: dict[str, int] = {
     "off": 0, "5s": 5, "10s": 10, "30s": 30, "1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600,
 }
@@ -47,14 +54,16 @@ class Window:
     step: int
     rate_window: int
     range_s: int
+    source: str = SOURCE_RAW
 
 
 def compute_window(range_s: int, max_points: int, scrape_s: int, now: float) -> Window:
     points = max(MIN_POINTS, min(MAX_POINTS, int(max_points)))
-    step = max(nice_step(range_s / points), scrape_s)
+    source = SOURCE_SUMMARY if range_s > RAW_LIMIT_S else SOURCE_RAW
+    step = max(nice_step(range_s / points), scrape_s, SUMMARY_STEP_S if source == SOURCE_SUMMARY else 0)
     end = int(math.floor(now / step) * step)
     start = int(math.floor((end - range_s) / step) * step)
-    return Window(start=start, end=end, step=step, rate_window=rate_interval(step, scrape_s), range_s=range_s)
+    return Window(start=start, end=end, step=step, rate_window=rate_interval(step, scrape_s), range_s=range_s, source=source)
 
 
 def rate_interval(step: int, scrape_s: int) -> int:

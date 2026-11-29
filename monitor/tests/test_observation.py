@@ -433,5 +433,10 @@ def test_rule_tests_run_with_promtool():
             pytest.fail("REQUIRE_PROMTOOL is set but promtool was not found")
         pytest.skip("promtool not installed: the rule tests in prometheus/tests/agri_test.yml were not run here")
     folder = ROOT / "prometheus" / "tests"
-    result = subprocess.run([promtool, "test", "rules", "agri_test.yml"], cwd=folder, capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout + result.stderr
+    for name in ("agri_test.yml", "lt_test.yml"):
+        result = subprocess.run([promtool, "test", "rules", name], cwd=folder, capture_output=True, text=True)
+        assert result.returncode == 0, name + result.stdout + result.stderr
+    checks = [["check", "rules", "rules/agri.yml", "rules/lt.yml"], ["check", "config", "prometheus-lt.yml"], ["check", "config", "--syntax-only", "prometheus.yml"]]
+    for args in checks:
+        result = subprocess.run([promtool, *args], cwd=ROOT / "prometheus", capture_output=True, text=True)
+        assert result.returncode == 0, " ".join(args) + result.stdout + result.stderr
