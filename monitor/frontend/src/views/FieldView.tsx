@@ -9,10 +9,10 @@ import { useApi, useTime } from "../lib/time";
 import { IndicativeNote, RunStateNote, type RunCurrent } from "../components/RunParts";
 import { FieldBoard, type FieldNodes } from "../components/FieldBoard";
 import { TimeChart, type ChartBand, type ChartLane, type ChartSeries, type Point } from "../components/TimeChart";
-import { Legend, StepNote, swatches, useChartWidth, type LegendItem } from "../components/ChartParts";
+import { AggToggle, Legend, NoDataNote, StepNote, aggregated, swatches, useChartWidth, type Agg, type LegendItem } from "../components/ChartParts";
 import { Button, EmptyState, ErrorState, Mono, Panel, Segmented, Skeleton, StatusBadge, SCROLL_FOCUS, scrollable, Sep } from "../components/ui";
 
-interface Win { start: number; end: number; step: number }
+interface Win { start: number; end: number; step: number; source?: string; no_data_before?: number | null }
 interface Wan { node: string; start: number; end: number | null }
 interface SensorsResp extends Win {
   rule: { open_below: number; close_above: number } | null; truncated: boolean;
@@ -23,7 +23,8 @@ interface SensorsResp extends Win {
 interface PowerResp extends Win {
   series: { name: string; points: Point[] }[];
   tls: { device_id: string; tls: boolean; start: number; end: number }[];
-  energy: { device_id: string; arch: string; tls: boolean; energy_mwh: number; seconds: number; avg_mw: number }[];
+  energy: { device_id: string; arch: string; tls: boolean; energy_mwh: number; seconds: number; avg_mw: number }[] | null;
+  energy_limited?: boolean;
   wan: Wan[];
 }
 interface NodeEvents { events: { node: string; ts: number; event: string; target: string | null }[] }
@@ -116,7 +117,8 @@ function SensorPanel<M extends string>({ device, title, metrics, keys, prefKey, 
   const { range } = useTime();
   const [metric, setMetric] = usePref<M>(prefKey, metrics, fallback);
   const [ref, width] = useChartWidth();
-  const q = useApi<SensorsResp>(width ? "/api/field/sensors" : null, { metric, range, points: width, device: [device] });
+  const [agg, setAgg] = useState<Agg>("avg");
+  const q = useApi<SensorsResp>(width ? "/api/field/sensors" : null, { metric, range, points: width, device: [device], agg });
   const d = q.data;
   const isPercent = metric === "soil" || metric === "soil30" || metric === "humidity" || metric === "rain";
   const yFormat = useCallback((v: number) => {
@@ -144,8 +146,11 @@ function SensorPanel<M extends string>({ device, title, metrics, keys, prefKey, 
   return (
     <Panel
       title={title}
-      meta={<>{rangeLabel(t, range)}{d && <><Sep /><StepNote step={d.step} /></>}</>}
-      actions={<Segmented<M> label={t("field.metric")} hideLabel value={metric} onChange={setMetric} options={metrics.map((m) => ({ value: m, label: t(keys[m]) }))} />}
+      meta={<>{rangeLabel(t, range)}{d && <><Sep /><StepNote step={d.step} source={d.source} /></>}</>}
+      actions={<div className="flex flex-wrap items-center gap-2">
+        {aggregated(d?.step) && <AggToggle value={agg} onChange={setAgg} />}
+        <Segmented<M> label={t("field.metric")} hideLabel value={metric} onChange={setMetric} options={metrics.map((m) => ({ value: m, label: t(keys[m]) }))} />
+      </div>}
     >
       <div ref={ref}>
         {q.error ? (
@@ -153,9 +158,10 @@ function SensorPanel<M extends string>({ device, title, metrics, keys, prefKey, 
         ) : !d ? (
           <Skeleton height={260} />
         ) : series.length === 0 ? (
-          <EmptyState title={t("state.no_data_range")} />
+          <EmptyState title={t("state.no_data_range")} hint={d.no_data_before ? t("chart.no_data_before", { date: fmtDateTime(locale, d.no_data_before, false) }) : undefined} />
         ) : (
           <>
+            <NoDataNote before={d.no_data_before} />
             <TimeChart
               series={series}
               xMin={d.start}
@@ -182,7 +188,8 @@ function PowerPanel() {
   const { range } = useTime();
   const [metric, setMetric] = usePref<PowerMetric>("powerMetric", POWER_METRICS, "power");
   const [ref, width] = useChartWidth();
-  const q = useApi<PowerResp>(width ? "/api/field/power" : null, { metric, range, points: width, device: ["n1"] });
+  const [agg, setAgg] = useState<Agg>("avg");
+  const q = useApi<PowerResp>(width ? "/api/field/power" : null, { metric, range, points: width, device: ["n1"], agg });
   const d = q.data;
   const yFormat = useCallback(
     (v: number) =>
@@ -211,8 +218,11 @@ function PowerPanel() {
   return (
     <Panel
       title={t("energy.title")}
-      meta={<><IndicativeNote />{d && <><Sep /><StepNote step={d.step} /></>}</>}
-      actions={<Segmented<PowerMetric> label={t("energy.metric")} hideLabel value={metric} onChange={setMetric} options={POWER_METRICS.map((m) => ({ value: m, label: t(POWER_KEY[m]) }))} />}
+      meta={<><IndicativeNote />{d && <><Sep /><StepNote step={d.step} source={d.source} /></>}</>}
+      actions={<div className="flex flex-wrap items-center gap-2">
+        {aggregated(d?.step) && <AggToggle value={agg} onChange={setAgg} />}
+        <Segmented<PowerMetric> label={t("energy.metric")} hideLabel value={metric} onChange={setMetric} options={POWER_METRICS.map((m) => ({ value: m, label: t(POWER_KEY[m]) }))} />
+      </div>}
     >
       <div ref={ref}>
         {q.error ? (
@@ -220,9 +230,10 @@ function PowerPanel() {
         ) : !d ? (
           <Skeleton height={240} />
         ) : series.length === 0 ? (
-          <EmptyState title={t("energy.empty")} />
+          <EmptyState title={t("energy.empty")} hint={d.no_data_before ? t("chart.no_data_before", { date: fmtDateTime(locale, d.no_data_before, false) }) : undefined} />
         ) : (
           <>
+            <NoDataNote before={d.no_data_before} />
             <TimeChart
               series={series}
               xMin={d.start}
@@ -234,6 +245,7 @@ function PowerPanel() {
               ariaLabel={t("chart.aria", { title: t(POWER_KEY[metric]), count: fmtNum(locale, series.length, 0), range: rangeLabel(t, range) })}
             />
             <Legend label={t("chart.legend")} items={legend} />
+            {d.energy_limited ? <p className="mt-4 text-sm text-ink-2">{t("energy.limited")}</p> : (
             <div {...scrollable(t("a11y.scroll_table"))} className={`-mx-4 mt-4 overflow-x-auto px-4 sm:mx-0 sm:px-0 ${SCROLL_FOCUS}`}>
               <table className="w-full min-w-[480px] text-sm">
                 <caption className="sr-only">{t("energy.summary_title", { range: rangeLabel(t, range) })}</caption>
@@ -258,7 +270,7 @@ function PowerPanel() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </div>)}
           </>
         )}
       </div>

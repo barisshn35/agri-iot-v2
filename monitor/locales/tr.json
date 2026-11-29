@@ -60,7 +60,10 @@
     "12h": "Son 12 saat",
     "24h": "Son 24 saat",
     "2d": "Son 2 gün",
-    "7d": "Son 7 gün"
+    "7d": "Son 7 gün",
+    "30d": "Son 30 gün",
+    "90d": "Son 90 gün",
+    "365d": "Son 1 yıl"
   },
   "refresh": {
     "off": "Kapalı",
@@ -106,7 +109,14 @@
     "step": "adım {step}",
     "rate_window": "hız penceresi {window}",
     "gap": "veri yok",
-    "wan_band": "WAN kesik – {node}"
+    "wan_band": "WAN kesik – {node}",
+    "source_raw": "ham",
+    "source_summary": "5 dk özet",
+    "source_db": "veritabanı, kova özeti",
+    "no_data_before": "Bu tarihten öncesi için veri yok (ilk kayıt: {date})",
+    "agg": "Özet",
+    "agg_avg": "Ortalama",
+    "agg_max": "Maksimum"
   },
   "units": {
     "per_second": "{value} {unit}/sn",
@@ -220,7 +230,8 @@
     "tls": "TLS",
     "tls_on": "açık",
     "tls_off": "kapalı",
-    "tls_band": "TLS açık aralığı"
+    "tls_band": "TLS açık aralığı",
+    "limited": "Enerji özeti en fazla 30 günlük aralıkta hesaplanır; daha uzun aralıkta yalnızca güç grafiği gösterilir."
   },
   "export": {
     "label": "CSV dışa aktar",
@@ -366,7 +377,9 @@
     "fleet_stop": "Filo durdurma",
     "collect": "Toplama",
     "drain": "Boşaltma",
-    "capture_stop": "Kayıt durdurma"
+    "capture_stop": "Kayıt durdurma",
+    "firmware": "Firmware",
+    "teardown": "Kapatma"
   },
   "run": {
     "indicative": "Gösterge amaçlı değerler, sonuç değildir",
@@ -438,7 +451,19 @@
     "sf_check": "Store-and-forward doğrulama",
     "duration": "Süre",
     "passed": "geçti",
-    "not_passed": "geçmedi"
+    "not_passed": "geçmedi",
+    "failed_step": "Düştüğü adım",
+    "since": "Tarih",
+    "since_24h": "Son 24 saat",
+    "since_7d": "Son 7 gün",
+    "since_30d": "Son 30 gün",
+    "since_90d": "Son 90 gün",
+    "since_365d": "Son 1 yıl",
+    "since_all": "Tümü",
+    "pages": "Sayfalar",
+    "prev": "Önceki",
+    "next": "Sonraki",
+    "page_of": "Sayfa {page} / {pages}"
   },
   "compare": {
     "title": "Analiz çıktısı",
@@ -639,7 +664,6 @@
   },
   "alerts_page": {
     "history_title": "Son 24 saat",
-    "history_meta": "Prometheus kural uyarıları, en yenisi üstte",
     "history_empty": "Son 24 saatte hiçbir kural uyarısı tetiklenmedi.",
     "col_alert": "Uyarı",
     "col_where": "Nerede",
@@ -689,5 +713,62 @@
     "placement": "Yerleşim denetimi kaldı",
     "fault_script": "Kesinti betiği hatayla bitti",
     "stopped": "Operatör tarafından durduruldu"
+  },
+  "operator": {
+    "waiting_title": "Operatör bekleniyor: kampanya duruyor",
+    "since": "{time} saatinden beri bekleniyor ({wait})",
+    "cut_n2": "N2'nin gücünü kes ve aynı anda Enter'a bas",
+    "restore_n2": "N2'nin gücünü geri ver ve Enter'a bas",
+    "n1_weak": "N1'i zayıf Wi-Fi konumuna al ve Enter'a bas",
+    "n1_back": "N1'i normal konumuna geri al ve Enter'a bas",
+    "reflash": "İki düğümü yeniden flaşla ve Enter'a bas",
+    "error_title": "Kampanya hata ile durdu",
+    "stopped_title": "Kampanya operatör tarafından durduruldu",
+    "stale_title": "Orkestratörden haber yok",
+    "stale_hint": "Durum dosyası {time} saatinden beri güncellenmedi; orkestratör çökmüş ya da takılmış olabilir."
+  },
+  "steps": {
+    "title": "Adımlar",
+    "none": "Adım yok",
+    "unavailable": "Adım ayrıntısı yok",
+    "unavailable_hint": "Orkestratör progress.json yazmıyor; bu sürüm yalnızca aşamayı gösterir.",
+    "pending": "Bekliyor",
+    "running": "Çalışıyor",
+    "done": "Bitti",
+    "warn": "Uyarı",
+    "fail": "Hata",
+    "skipped": "Atlandı"
+  },
+  "checks": {
+    "title": "Kontroller",
+    "status_pass": "Geçti",
+    "status_warn": "Uyarı",
+    "status_fail": "Kaldı",
+    "status_pending": "Bekleniyor",
+    "profile": "Ağ profili",
+    "infra": "Altyapı",
+    "sessions": "Broker oturumları",
+    "placement": "Yerleşim",
+    "panel": "Panel bağlantısı",
+    "clock": "Saat penceresi",
+    "store_forward": "Store-and-forward",
+    "sync": "Üst akış eşzamanlama",
+    "anomaly_mode": "Anomali modu",
+    "firmware": "Firmware",
+    "config": "Yapılandırma heartbeat (cfg, arch, tls)",
+    "wifi_txpower": "Wi-Fi verici gücü",
+    "rssi_band": "RSSI bandı"
+  },
+  "eta": {
+    "phase": "Aşamanın bitmesine",
+    "run": "Koşunun bitmesine",
+    "campaign": "Kampanyanın bitişi",
+    "remaining_runs": "Kalan koşu",
+    "ratio": "gerçek/tahmin {ratio}"
+  },
+  "recent": {
+    "title": "Son koşular",
+    "none": "Henüz biten koşu yok",
+    "to_campaign": "Kampanya sayfasına git"
   }
 }

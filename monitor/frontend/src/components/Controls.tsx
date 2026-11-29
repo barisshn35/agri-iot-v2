@@ -2,7 +2,7 @@ import { useI18n, LANGS, type Lang } from "../i18n";
 import { fmtTime, timeZoneLabel } from "../lib/format";
 import { rangeLabel, refreshLabel } from "../lib/labels";
 import { useTheme, type ThemeMode } from "../lib/theme";
-import { RANGES, REFRESHES, useTime, type RangeKey, type RefreshKey } from "../lib/time";
+import { RANGES, REFRESHES, refreshAllowed, useTime, type RangeKey, type RefreshKey } from "../lib/time";
 import { Button, Icon, SelectField, Sep, type IconName } from "./ui";
 
 const LANG_NAME: Record<Lang, string> = { tr: "lang.tr", en: "lang.en" };
@@ -86,7 +86,7 @@ export function TimeControls() {
         icon="refresh"
         value={refresh}
         onChange={setRefresh}
-        options={REFRESHES.map((r) => ({ value: r, label: refreshLabel(t, r) }))}
+        options={REFRESHES.filter((r) => refreshAllowed(range, r)).map((r) => ({ value: r, label: refreshLabel(t, r) }))}
       />
       <Button onClick={refreshNow} icon="refresh" ariaLabel={t("time.refresh_now")}>
         <span className="hidden sm:inline">{t("time.refresh_now")}</span>

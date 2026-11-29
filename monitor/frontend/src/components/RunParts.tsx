@@ -2,6 +2,7 @@ import { useI18n } from "../i18n";
 import { fmtDateTime } from "../lib/format";
 import { phaseLabel } from "../lib/labels";
 import { Icon } from "./ui";
+import type { Progress } from "./RunProgress";
 
 export interface RunCurrent {
   phase: string;
@@ -23,6 +24,8 @@ export interface RunCurrent {
   wan_state: string | null;
   updated_at: number | null;
   broker_gate: { connected: boolean; allowed: boolean; brokers: Record<string, boolean> };
+  progress?: Progress;
+  ts?: number;
 }
 
 export function IndicativeNote() {

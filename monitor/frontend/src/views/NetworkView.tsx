@@ -1,20 +1,20 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { DASH } from "../lib/fieldfmt";
 import { fmtRate } from "../lib/format";
 import { rangeLabel, wanLabel } from "../lib/labels";
 import { useApi, useTime } from "../lib/time";
-import { Legend, fallbackWidth, swatches, useChartWidth } from "../components/ChartParts";
+import { AggToggle, Legend, NoDataNote, StepNote, aggregated, fallbackWidth, swatches, useChartWidth, type Agg } from "../components/ChartParts";
 import { RunStateNote, type RunCurrent } from "../components/RunParts";
 import { TimeChart, type ChartSeries, type Point } from "../components/TimeChart";
-import { EmptyState, ErrorState, Mono, Panel, Skeleton, StatusBadge } from "../components/ui";
+import { EmptyState, ErrorState, Mono, Panel, Sep, Skeleton, StatusBadge } from "../components/ui";
 
 interface NetworkResp {
   available: boolean;
   profile: { expected: string | null; actual: string | null; match: boolean | null };
   wan: Record<"wan-a" | "wan-b", { tx: number | null; rx: number | null }>;
   wan_state: string | null;
-  series: { start: number; end: number; step: number; series: { name: string; points: Point[] }[] } | null;
+  series: { start: number; end: number; step: number; source?: string; no_data_before?: number | null; series: { name: string; points: Point[] }[] } | null;
   profile_check: { run_id: string | null; profile: string | null; status: string } | null;
 }
 
@@ -41,7 +41,8 @@ export function NetworkView() {
   const { t, locale } = useI18n();
   const { range } = useTime();
   const [chartRef, width] = useChartWidth();
-  const q = useApi<NetworkResp>("/api/network", { range, points: width || fallbackWidth() });
+  const [agg, setAgg] = useState<Agg>("avg");
+  const q = useApi<NetworkResp>("/api/network", { range, points: width || fallbackWidth(), agg });
   const run = useApi<RunCurrent>("/api/run/current");
   const d = q.data;
   const rate = useCallback((v: number | null) => (v === null ? DASH : fmtRate(locale, t, v)), [locale, t]);
@@ -90,12 +91,15 @@ export function NetworkView() {
         <Figure label={t("network.wan_b_tx")} value={rate(d.wan["wan-b"].tx)} swatch="bg-l-wan-b" />
         <Figure label={t("network.wan_b_rx")} value={rate(d.wan["wan-b"].rx)} swatch="bg-l-wan-b" />
       </dl>
-      <Panel title={t("network.chart_title")} meta={rangeLabel(t, range)}>
+      <Panel title={t("network.chart_title")}
+        meta={<>{rangeLabel(t, range)}{d.series && <><Sep /><StepNote step={d.series.step} source={d.series.source} /></>}</>}
+        actions={aggregated(d.series?.step) ? <AggToggle value={agg} onChange={setAgg} /> : undefined}>
         <div ref={chartRef}>
           {!d.series ? (
             <EmptyState title={t("errors.prometheus_unavailable")} />
           ) : (
             <>
+              <NoDataNote before={d.series.no_data_before} />
               <TimeChart series={chartSeries} xMin={d.series.start} xMax={d.series.end} height={280} yMin={0}
                 yFormat={(v) => fmtRate(locale, t, v)} ariaLabel={t("network.chart_title")} />
               <Legend label={t("chart.legend")} items={chartSeries.map((s) => ({ key: s.id, label: s.label, swatch: swatches.line(s.colorVar) }))} />

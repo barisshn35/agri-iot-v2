@@ -116,8 +116,9 @@ export function TimeChart(p: Props) {
 
     const xValues = (_u: uPlot, splits: number[]) =>
       splits.map((v) =>
-        span <= 2 * 86400 ? fmtTime(locale, v, span <= 600) : `${fmtDayMonth(locale, v)} ${fmtTime(locale, v, false)}`,
+        span <= 2 * 86400 ? fmtTime(locale, v, span <= 600) : span <= 7 * 86400 ? `${fmtDayMonth(locale, v)} ${fmtTime(locale, v, false)}` : fmtDayMonth(locale, v),
       );
+    const xSpace = span <= 2 * 86400 ? 70 : span <= 7 * 86400 ? 110 : 80;
 
     const drawBands = (u: uPlot) => {
       const ctx = u.ctx;
@@ -227,7 +228,7 @@ export function TimeChart(p: Props) {
           ticks: { stroke: gridColor, width: 1, size: 4 },
           font,
           values: xValues,
-          space: 70,
+          space: xSpace,
         },
         {
           stroke: axisColor,

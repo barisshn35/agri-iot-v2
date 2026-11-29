@@ -8,6 +8,7 @@ import { prefs } from "../lib/prefs";
 import { useApi } from "../lib/time";
 import { layoutTransit } from "../lib/transit";
 import { IndicativeBadge, RunStateNote, type RunCurrent } from "../components/RunParts";
+import { ProgressBands } from "../components/RunProgress";
 import { LayerLanes, StatusTable } from "../components/NetworkViews";
 import { PhaseCalendar } from "../components/PhaseCalendar";
 import { ServiceNotices, type StatusResp } from "../components/StatusParts";
@@ -81,6 +82,7 @@ export function OverviewView() {
         )}
       </div>
       <RunStateNote current={run.data} />
+      {run.data && <ProgressBands current={run.data} now={run.data.ts ?? 0} />}
       <dl className="grid grid-cols-2 divide-line overflow-hidden rounded-xl border border-line bg-surface sm:grid-cols-3 lg:grid-cols-5 lg:divide-x">
         <Fact label={t("status.mode")}>{modeLabel(t, d.mode)}</Fact>
         <Fact label={t("overview.phase")}>{phaseLabel(t, d.phase)}</Fact>

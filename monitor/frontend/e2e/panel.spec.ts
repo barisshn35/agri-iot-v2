@@ -53,3 +53,33 @@ for (const target of PAGES) {
     expect(problems).toEqual([]);
   });
 }
+
+for (const target of ["infra", "network", "field", "alerts", "live", "campaign"]) {
+  test(`${target} over 90 days`, async ({ page }) => {
+    const problems: string[] = [];
+    page.on("console", (m) => { if (m.type() === "error") problems.push(`console: ${m.text()}`); });
+    page.on("pageerror", (e) => problems.push(`page: ${e.message}`));
+    page.on("response", (r) => { if (r.status() >= 400) problems.push(`${r.status()} ${r.url()}`); });
+    await page.addInitScript(() => {
+      localStorage.setItem("agri-monitor:range", "90d");
+      localStorage.setItem("agri-monitor:refresh", "10s");
+    });
+    await page.goto(`/#/${target}`);
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("main h1")).toBeVisible();
+    expect(await page.locator("select").first().inputValue()).toBe("90d");
+    const refresh = page.locator("select").nth(1);
+    expect(["off", "5m", "15m", "30m", "1h"]).toContain(await refresh.inputValue());
+    if (target === "infra" || target === "network") await expect(page.getByText(/5 dk özet|5 min summary/).first()).toBeVisible();
+    const axe = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+    expect(axe.violations.filter((v) => v.impact === "critical" || v.impact === "serious").map((v) => v.id)).toEqual([]);
+    if (process.env.E2E_SHOTS) {
+      await page.screenshot({ path: join(process.env.E2E_SHOTS, `${info(target)}.png`), fullPage: true });
+    }
+    expect(problems).toEqual([]);
+  });
+}
+
+function info(target: string): string {
+  return `long-90d_${target}`;
+}

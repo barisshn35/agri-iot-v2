@@ -4,6 +4,7 @@ const ARCH: Record<string, string> = { edge: "arch.edge", fog: "arch.fog", cloud
 const RANGE: Record<string, string> = {
   "5m": "range.5m", "15m": "range.15m", "30m": "range.30m", "1h": "range.1h", "3h": "range.3h",
   "6h": "range.6h", "12h": "range.12h", "24h": "range.24h", "2d": "range.2d", "7d": "range.7d",
+  "30d": "range.30d", "90d": "range.90d", "365d": "range.365d",
 };
 const REFRESH: Record<string, string> = {
   off: "refresh.off", "5s": "refresh.5s", "10s": "refresh.10s", "30s": "refresh.30s", "1m": "refresh.1m",
@@ -15,6 +16,7 @@ const PHASE: Record<string, string> = {
   idle: "phase.idle", unknown: "phase.unknown", versions: "phase.versions", profile: "phase.profile", reset: "phase.reset",
   services: "phase.services", capture: "phase.capture", fleet: "phase.fleet", warmup: "phase.warmup", measure: "phase.measure",
   window: "phase.measure", outage: "phase.outage", recovery: "phase.recovery", fleet_stop: "phase.fleet_stop", drain: "phase.drain", capture_stop: "phase.capture_stop", collect: "phase.collect",
+  firmware: "phase.firmware", teardown: "phase.teardown",
 };
 const RUN_STATUS: Record<string, string> = {
   ok: "run_status.valid", invalid: "run_status.invalid", incomplete: "run_status.incomplete", failed: "run_status.failed",

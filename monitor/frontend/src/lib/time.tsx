@@ -2,7 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { ApiError, apiGet, type Query } from "./api";
 import { prefs } from "./prefs";
 
-export const RANGES = ["5m", "15m", "30m", "1h", "3h", "6h", "12h", "24h", "2d", "7d"] as const;
+export const RANGES = ["5m", "15m", "30m", "1h", "3h", "6h", "12h", "24h", "2d", "7d", "30d", "90d", "365d"] as const;
+export const LONG_RANGES: readonly string[] = ["30d", "90d", "365d"];
+export const LONG_REFRESH_MIN_S = 300;
 export const REFRESHES = ["off", "5s", "10s", "30s", "1m", "5m", "15m", "30m", "1h"] as const;
 export type RangeKey = (typeof RANGES)[number];
 export type RefreshKey = (typeof REFRESHES)[number];
@@ -38,6 +40,13 @@ export function TimeProvider({ children }: { children: ReactNode }) {
     setRangeState(r);
     prefs.set("range", r);
   }, []);
+  useEffect(() => {
+    const s = REFRESH_S[refresh];
+    if (LONG_RANGES.includes(range) && s !== 0 && s < LONG_REFRESH_MIN_S) {
+      setRefreshState("5m");
+      prefs.set("refresh", "5m");
+    }
+  }, [range, refresh]);
   const setRefresh = useCallback((r: RefreshKey) => {
     setRefreshState(r);
     prefs.set("refresh", r);
@@ -111,4 +120,9 @@ export function useApi<T>(path: string | null, query: Query = {}): ApiState<T> {
 
   const reload = useCallback(() => setLocal((x) => x + 1), []);
   return { data, error, loading, reload };
+}
+
+export function refreshAllowed(range: string, refresh: RefreshKey): boolean {
+  const s = REFRESH_S[refresh];
+  return !LONG_RANGES.includes(range) || s === 0 || s >= LONG_REFRESH_MIN_S;
 }
