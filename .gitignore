@@ -35,3 +35,6 @@ venv/
 monitor/app/static/
 verify-*.csv
 monitor/.demo/
+monitor/.demo-e2e/
+monitor/frontend/test-results/
+monitor/frontend/playwright-report/
