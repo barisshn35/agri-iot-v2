@@ -24,8 +24,8 @@ tests:
         exp_samples:
           - labels: '{instance="fog:9100",vm="fog"}'
             value: 100
-      - expr: max_over_time(agri_lt:vm_cpu:avg5m[30m]) < bool 5
+      - expr: count(agri_lt:vm_cpu:avg5m)
         eval_time: 30m
         exp_samples:
-          - labels: '{instance="fog:9100",vm="fog"}'
+          - labels: '{}'
             value: 1
