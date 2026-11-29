@@ -81,7 +81,9 @@ class RunState:
         current["active"] = phase != IDLE
         if current["active"]:
             updated = current["updated_at"]
-            current["stale"] = updated is None or now - updated > self.stale_after_s
+            ends = current["phase_ends_at"]
+            old = updated is not None and now - updated > self.stale_after_s
+            current["stale"] = updated is None or (old and (ends is None or now - ends > self.stale_after_s))
             if current["phase_ends_at"] is not None:
                 current["phase_remaining_s"] = max(0.0, current["phase_ends_at"] - now)
         return current
