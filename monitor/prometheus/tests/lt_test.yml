@@ -1,0 +1,31 @@
+rule_files:
+  - ../rules/lt.yml
+
+evaluation_interval: 5s
+
+tests:
+  - interval: 5s
+    input_series:
+      - series: 'node_cpu_seconds_total{job="node",mode="idle",vm="fog",instance="fog:9100"}'
+        values: "0+5x60 300 300+5x420"
+    promql_expr_test:
+      - expr: agri_lt:vm_cpu:max5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'agri_lt:vm_cpu:max5m{instance="fog:9100",vm="fog"}'
+            value: 100
+      - expr: agri_lt:vm_cpu:max5m
+        eval_time: 20m
+        exp_samples:
+          - labels: 'agri_lt:vm_cpu:max5m{instance="fog:9100",vm="fog"}'
+            value: 0
+      - expr: max_over_time(agri_lt:vm_cpu:max5m[30m])
+        eval_time: 30m
+        exp_samples:
+          - labels: '{instance="fog:9100",vm="fog"}'
+            value: 100
+      - expr: max_over_time(agri_lt:vm_cpu:avg5m[30m]) < bool 5
+        eval_time: 30m
+        exp_samples:
+          - labels: '{instance="fog:9100",vm="fog"}'
+            value: 1
