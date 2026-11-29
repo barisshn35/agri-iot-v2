@@ -64,7 +64,7 @@ def test_idle_phase_in_the_file(run_state, state_dir):
 
 
 def test_old_update_while_running_is_stale(run_state, state_dir):
-    write_current(state_dir, phase="services", phase_ends_at=None, updated_at=NOW - 31)
+    write_current(state_dir, phase="warmup", phase_ends_at=None, updated_at=NOW - 31)
     current = run_state.current(NOW)
     assert current["stale"] is True and current["active"] is True
 
@@ -323,3 +323,14 @@ def test_internal_listener_serves_nothing_else(internal, path):
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
 def test_internal_listener_has_no_write_method(internal, method):
     assert fetch(internal[0].port, BROKER_STATE_PATH, method)[0] == 501
+
+
+@pytest.mark.parametrize("phase,age,stale", [
+    ("services", 600, False), ("services", 900, True),
+    ("capture", 180, False), ("capture", 240, True),
+    ("collect", 500, False), ("teardown", 700, True),
+    ("versions", 100, False), ("unknown_phase", 31, True),
+])
+def test_phases_without_a_planned_end_have_their_own_limit(run_state, state_dir, phase, age, stale):
+    write_current(state_dir, phase=phase, phase_started_at=NOW - age, phase_ends_at=None, updated_at=NOW - age)
+    assert run_state.current(NOW)["stale"] is stale

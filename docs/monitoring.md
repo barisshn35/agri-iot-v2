@@ -191,7 +191,7 @@ The field orchestrator runs on Monitoring and reaches the hub over SSH through t
 |---|---|
 | Closing | The orchestrator writes `current.json` to `paths.monitoring_state_dir` on Monitoring, atomically, at every phase change |
 | Check | Before warm-up ends it runs `curl` against `127.0.0.1:8081/api/internal/broker-state`. `hub` must be in the answer and false. Any open connection, an unreachable panel or an answer without `hub` makes the run `invalid`. An empty `panel_internal_url` records `skipped` |
-| No live file | `live.json` is not written, and `updated_at` changes only at a phase change. A phase with a planned end counts as stale only `STATE_STALE_S` after that end; a phase without one (`services`, `capture`, `collect`) still counts as stale after `STATE_STALE_S`. Stale keeps the connections closed |
+| No live file | `live.json` is not written, and `updated_at` changes only at a phase change. A phase with a planned end counts as stale only `STATE_STALE_S` after that end. A phase without one has its own limit, `PHASE_STALE_S` in `monitor/app/runstate.py`: the command timeouts and fixed waits of the orchestrator plus 60 s, for example `capture` 210 s (30 s settle and two `node-config.sh` calls of up to 60 s), `services` 840 s (four VMs at up to 180 s), `firmware` 3600 s (operator). `python dev/phase_durations.py <data>` prints the median and longest duration of each phase from the run `meta.json` files and marks a phase that ran past its limit. Stale keeps the connections closed |
 | Other campaign | A field campaign refuses to start when `current.json` shows a run that is not in its plan, because the two would overwrite the state file |
 
 If the tunnel is down when a run starts, the commands on the hub fail, so the run is `failed`.

@@ -14,6 +14,10 @@ MAX_OUTAGES = 20
 CONDITION_KEYS = ("arch", "profile", "devices", "outage_s", "store_forward")
 TEXT_KEYS = ("run_id", "family", "placement", "profile", "wan_state")
 NUMBER_KEYS = ("round", "phase_started_at", "phase_ends_at", "done", "total", "eta_s", "updated_at")
+PHASE_STALE_S = {
+    "versions": 180, "profile": 240, "reset": 660, "services": 840, "capture": 210, "fleet": 300, "fleet_stop": 300,
+    "capture_stop": 120, "teardown": 660, "collect": 600, "firmware": 3600,
+}
 WINDOW_KEYS = ("n_results", "n_expected", "p50_ms", "p95_ms", "queue_len", "decision_cpu")
 
 
@@ -82,7 +86,8 @@ class RunState:
         if current["active"]:
             updated = current["updated_at"]
             ends = current["phase_ends_at"]
-            old = updated is not None and now - updated > self.stale_after_s
+            limit = self.stale_after_s if ends is not None else max(self.stale_after_s, PHASE_STALE_S.get(current["phase"], 0))
+            old = updated is not None and now - updated > limit
             current["stale"] = updated is None or (old and (ends is None or now - ends > self.stale_after_s))
             if current["phase_ends_at"] is not None:
                 current["phase_remaining_s"] = max(0.0, current["phase_ends_at"] - now)
