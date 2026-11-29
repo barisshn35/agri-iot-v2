@@ -6,6 +6,7 @@ import pytest
 
 from app.exports import CSV_HEADERS, EXPORTS
 from app.field import SENSOR_METRICS
+from app.prom import PromClient
 
 from .conftest import NOW, ROOT, actuator, anomaly, command, feed, power, result, sensor, status
 
@@ -263,3 +264,21 @@ def test_ingest_status(auth_client, app):
     entries = {(t["topic"], t["broker"]): t for t in body["topics"]}
     assert entries[("agri/sensors/+", "fog")]["ok"] == 2
     assert entries[("agri/sensors/+", "cloud")]["error"] == 1
+
+
+def test_vm_status_keeps_known_vms_without_samples():
+    def handler(request):
+        q = request.url.params.get("query", "")
+        if q.startswith("up{job=~"):
+            res = [{"metric": {"vm": vm, "job": "node"}, "value": [NOW, "1"]} for vm in ("access", "cloud")]
+        elif q.startswith("up{"):
+            res = [{"metric": {"vm": "cloud"}, "value": [NOW, "1"]}, {"metric": {"vm": "edge2"}, "value": [NOW, "0"]}]
+        else:
+            res = [{"metric": {"vm": "cloud"}, "value": [NOW, "42.5"]}]
+        return httpx.Response(200, json={"status": "success", "data": {"resultType": "vector", "result": res}})
+
+    rows = {row["vm"]: row for row in PromClient("http://x", 10, transport=httpx.MockTransport(handler)).vm_status(NOW)}
+    assert list(rows) == ["access", "cloud", "edge2"]
+    assert rows["cloud"]["up"] is True and rows["cloud"]["cpu"] == 42.5
+    assert rows["edge2"]["up"] is False and rows["edge2"]["cpu"] is None
+    assert rows["access"]["up"] is None and rows["access"]["ram"] is None

@@ -10,7 +10,7 @@ import { IndicativeNote, RunStateNote, type RunCurrent } from "../components/Run
 import { FieldBoard, type FieldNodes } from "../components/FieldBoard";
 import { TimeChart, type ChartBand, type ChartLane, type ChartSeries, type Point } from "../components/TimeChart";
 import { Legend, StepNote, swatches, useChartWidth, type LegendItem } from "../components/ChartParts";
-import { Button, EmptyState, ErrorState, Mono, Panel, Segmented, Skeleton, StatusBadge } from "../components/ui";
+import { Button, EmptyState, ErrorState, Mono, Panel, Segmented, Skeleton, StatusBadge, SCROLL_FOCUS, scrollable, Sep } from "../components/ui";
 
 interface Win { start: number; end: number; step: number }
 interface Wan { node: string; start: number; end: number | null }
@@ -101,7 +101,7 @@ function EventTimeline() {
           {q.data.events.map((e) => (
             <li key={`${e.node}-${e.ts}-${e.event}-${e.target ?? ""}`} className="flex flex-wrap items-center gap-3 border-b border-line py-2 text-sm last:border-0">
               <span className="num">{fmtDateTime(locale, e.ts)}</span>
-              <Mono>{e.target ?? "–"}</Mono>
+              <Mono>{e.target ?? "—"}</Mono>
               <StatusBadge status={e.event === "node_lost" ? "critical" : "good"} label={nodeEventLabel(t, e.event)} />
             </li>
           ))}
@@ -116,7 +116,7 @@ function SensorPanel<M extends string>({ device, title, metrics, keys, prefKey, 
   const { range } = useTime();
   const [metric, setMetric] = usePref<M>(prefKey, metrics, fallback);
   const [ref, width] = useChartWidth();
-  const q = useApi<SensorsResp>("/api/field/sensors", { metric, range, points: width, device: [device] });
+  const q = useApi<SensorsResp>(width ? "/api/field/sensors" : null, { metric, range, points: width, device: [device] });
   const d = q.data;
   const isPercent = metric === "soil" || metric === "soil30" || metric === "humidity" || metric === "rain";
   const yFormat = useCallback((v: number) => {
@@ -144,7 +144,7 @@ function SensorPanel<M extends string>({ device, title, metrics, keys, prefKey, 
   return (
     <Panel
       title={title}
-      meta={<>{rangeLabel(t, range)}{d && <>{" · "}<StepNote step={d.step} /></>}</>}
+      meta={<>{rangeLabel(t, range)}{d && <><Sep /><StepNote step={d.step} /></>}</>}
       actions={<Segmented<M> label={t("field.metric")} hideLabel value={metric} onChange={setMetric} options={metrics.map((m) => ({ value: m, label: t(keys[m]) }))} />}
     >
       <div ref={ref}>
@@ -182,7 +182,7 @@ function PowerPanel() {
   const { range } = useTime();
   const [metric, setMetric] = usePref<PowerMetric>("powerMetric", POWER_METRICS, "power");
   const [ref, width] = useChartWidth();
-  const q = useApi<PowerResp>("/api/field/power", { metric, range, points: width, device: ["n1"] });
+  const q = useApi<PowerResp>(width ? "/api/field/power" : null, { metric, range, points: width, device: ["n1"] });
   const d = q.data;
   const yFormat = useCallback(
     (v: number) =>
@@ -211,7 +211,7 @@ function PowerPanel() {
   return (
     <Panel
       title={t("energy.title")}
-      meta={<><IndicativeNote />{d && <>{" · "}<StepNote step={d.step} /></>}</>}
+      meta={<><IndicativeNote />{d && <><Sep /><StepNote step={d.step} /></>}</>}
       actions={<Segmented<PowerMetric> label={t("energy.metric")} hideLabel value={metric} onChange={setMetric} options={POWER_METRICS.map((m) => ({ value: m, label: t(POWER_KEY[m]) }))} />}
     >
       <div ref={ref}>
@@ -234,16 +234,16 @@ function PowerPanel() {
               ariaLabel={t("chart.aria", { title: t(POWER_KEY[metric]), count: fmtNum(locale, series.length, 0), range: rangeLabel(t, range) })}
             />
             <Legend label={t("chart.legend")} items={legend} />
-            <div className="-mx-4 mt-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+            <div {...scrollable(t("a11y.scroll_table"))} className={`-mx-4 mt-4 overflow-x-auto px-4 sm:mx-0 sm:px-0 ${SCROLL_FOCUS}`}>
               <table className="w-full min-w-[480px] text-sm">
                 <caption className="sr-only">{t("energy.summary_title", { range: rangeLabel(t, range) })}</caption>
                 <thead>
                   <tr className="border-b border-line text-left text-ink-2">
-                    <th scope="col" className="py-2 pr-3 font-medium">{t("field.arch")}</th>
-                    <th scope="col" className="py-2 pr-3 font-medium">{t("energy.tls")}</th>
-                    <th scope="col" className="py-2 pr-3 text-right font-medium">{t("energy.energy_mwh")}</th>
-                    <th scope="col" className="py-2 pr-3 text-right font-medium">{t("energy.duration")}</th>
-                    <th scope="col" className="py-2 text-right font-medium">{t("energy.avg_mw")}</th>
+                    <th scope="col" className="py-2 pr-3 font-semibold">{t("field.arch")}</th>
+                    <th scope="col" className="py-2 pr-3 font-semibold">{t("energy.tls")}</th>
+                    <th scope="col" className="py-2 pr-3 text-right font-semibold">{t("energy.energy_mwh")}</th>
+                    <th scope="col" className="py-2 pr-3 text-right font-semibold">{t("energy.duration")}</th>
+                    <th scope="col" className="py-2 text-right font-semibold">{t("energy.avg_mw")}</th>
                   </tr>
                 </thead>
                 <tbody>

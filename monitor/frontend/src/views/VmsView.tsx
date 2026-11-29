@@ -10,9 +10,9 @@ import { Legend, StepNote, swatches, useChartWidth } from "../components/ChartPa
 import { BrokersPanel, ContainersPanel } from "./InfraParts";
 import { IngestView } from "./IngestView";
 import { RunStateNote, type RunCurrent } from "../components/RunParts";
-import { EmptyState, ErrorState, Meter, Mono, Panel, Segmented, Skeleton, StatusBadge } from "../components/ui";
+import { EmptyState, ErrorState, Meter, Mono, Panel, Segmented, Skeleton, StatusBadge, SCROLL_FOCUS, scrollable, Sep } from "../components/ui";
 
-interface VmRow { vm: string; up: boolean; cpu: number | null; ram: number | null; net_tx: number | null; net_rx: number | null; offset_ms: number | null; disk: number | null; steal: number | null; freq_ppm: number | null }
+interface VmRow { vm: string; up: boolean | null; cpu: number | null; ram: number | null; net_tx: number | null; net_rx: number | null; offset_ms: number | null; disk: number | null; steal: number | null; freq_ppm: number | null }
 interface JobRow { job: string; up: number; total: number }
 interface SeriesResp { step: number; rate_window: number; start: number; end: number; series: { name: string; points: Point[] }[] }
 type Metric = "cpu" | "ram" | "net_tx" | "net_rx" | "offset_ms" | "freq_ppm" | "disk" | "steal";
@@ -35,7 +35,7 @@ export function VmsView() {
     prefs.set("vmMetric", m);
   };
   const [chartRef, width] = useChartWidth();
-  const series = useApi<SeriesResp>("/api/vm/series", { metric, range, points: width });
+  const series = useApi<SeriesResp>(width ? "/api/vm/series" : null, { metric, range, points: width });
   const targets = useApi<{ jobs: JobRow[] }>("/api/targets");
   const run = useApi<RunCurrent>("/api/run/current");
 
@@ -80,25 +80,25 @@ export function VmsView() {
                 <caption className="sr-only">{t("vm.status_title")}</caption>
                 <thead>
                   <tr className="border-b border-line text-left text-ink-2">
-                    <th scope="col" className="py-2 pr-3 font-medium">{t("vm.name")}</th>
-                    <th scope="col" className="py-2 pr-3 font-medium">{t("vm.state")}</th>
-                    <th scope="col" className="py-2 pr-3 font-medium">{t("vm.cpu")}</th>
-                    <th scope="col" className="py-2 pr-3 font-medium">{t("vm.ram")}</th>
-                    <th scope="col" className="py-2 pr-3 text-right font-medium">{t("vm.net_tx")}</th>
-                    <th scope="col" className="py-2 text-right font-medium">{t("vm.net_rx")}</th>
+                    <th scope="col" className="py-2 pr-3 font-semibold">{t("vm.name")}</th>
+                    <th scope="col" className="py-2 pr-3 font-semibold">{t("vm.state")}</th>
+                    <th scope="col" className="py-2 pr-3 font-semibold">{t("vm.cpu")}</th>
+                    <th scope="col" className="py-2 pr-3 font-semibold">{t("vm.ram")}</th>
+                    <th scope="col" className="py-2 pr-3 text-right font-semibold">{t("vm.net_tx")}</th>
+                    <th scope="col" className="py-2 text-right font-semibold">{t("vm.net_rx")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {status.data.vms.map((v) => (
                     <tr key={v.vm} className="border-b border-line last:border-0">
-                      <th scope="row" className="py-2.5 pr-3 text-left font-medium">
+                      <th scope="row" className="py-2.5 pr-3 text-left font-semibold">
                         <span className="flex items-center gap-2">
                           {swatches.lane(seriesVar(vmNames.indexOf(v.vm)))}
                           <Mono>{v.vm}</Mono>
                         </span>
                       </th>
                       <td className="py-2.5 pr-3">
-                        <StatusBadge status={v.up ? "good" : "critical"} label={v.up ? t("vm.up") : t("vm.down")} />
+                        <StatusBadge status={v.up === null ? "neutral" : v.up ? "good" : "critical"} label={v.up === null ? t("vm.no_data") : v.up ? t("vm.up") : t("vm.down")} />
                       </td>
                       <td className="py-2.5 pr-3">
                         <span className="flex items-center gap-2">
@@ -124,11 +124,11 @@ export function VmsView() {
               {status.data.vms.map((v) => (
                 <li key={v.vm} className="rounded-lg bg-surface-2 p-3">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-2 font-medium">
+                    <span className="flex min-w-0 items-center gap-2">
                       {swatches.lane(seriesVar(vmNames.indexOf(v.vm)))}
                       <Mono>{v.vm}</Mono>
                     </span>
-                    <StatusBadge status={v.up ? "good" : "critical"} label={v.up ? t("vm.up") : t("vm.down")} />
+                    <StatusBadge status={v.up === null ? "neutral" : v.up ? "good" : "critical"} label={v.up === null ? t("vm.no_data") : v.up ? t("vm.up") : t("vm.down")} />
                   </div>
                   <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
                     <dt className="text-ink-2">{t("vm.cpu")}</dt>
@@ -154,7 +154,7 @@ export function VmsView() {
             {rangeLabel(t, range)}
             {series.data && (
               <>
-                {" · "}
+                <Sep />
                 <StepNote step={series.data.step} rateWindow={metric === "ram" || metric === "disk" || metric === "offset_ms" || metric === "freq_ppm" ? undefined : series.data.rate_window} />
               </>
             )}
@@ -208,15 +208,15 @@ export function VmsView() {
             <caption className="sr-only">{t("targets.title")}</caption>
             <thead>
               <tr className="border-b border-line text-left text-ink-2">
-                <th scope="col" className="py-2 pr-3 font-medium">{t("targets.job")}</th>
-                <th scope="col" className="py-2 pr-3 font-medium">{t("vm.state")}</th>
-                <th scope="col" className="py-2 text-right font-medium">{t("targets.up_total")}</th>
+                <th scope="col" className="py-2 pr-3 font-semibold">{t("targets.job")}</th>
+                <th scope="col" className="py-2 pr-3 font-semibold">{t("vm.state")}</th>
+                <th scope="col" className="py-2 text-right font-semibold">{t("targets.up_total")}</th>
               </tr>
             </thead>
             <tbody>
               {targets.data.jobs.map((j) => (
                 <tr key={j.job} className="border-b border-line last:border-0">
-                  <th scope="row" className="py-2 pr-3 text-left font-medium"><Mono>{j.job}</Mono></th>
+                  <th scope="row" className="py-2 pr-3 text-left font-semibold"><Mono>{j.job}</Mono></th>
                   <td className="py-2 pr-3">
                     <StatusBadge status={j.up === j.total ? "good" : "critical"} label={j.up === j.total ? t("vm.up") : t("vm.down")} />
                   </td>
@@ -230,24 +230,24 @@ export function VmsView() {
 
       {status.data && status.data.vms.length > 0 && (
         <Panel title={t("vm.health_title")} meta={t("vm.health_meta")}>
-          <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+          <div {...scrollable(t("a11y.scroll_table"))} className={`-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0 ${SCROLL_FOCUS}`}>
             <table className="w-full min-w-[420px] text-sm">
               <caption className="sr-only">{t("vm.health_title")}</caption>
               <thead>
                 <tr className="border-b border-line text-left text-ink-2">
-                  <th scope="col" className="py-2 pr-3 font-medium">{t("vm.name")}</th>
-                  <th scope="col" className="py-2 pr-3 text-right font-medium">{t("vm.offset")}</th>
-                  <th scope="col" className="py-2 pr-3 text-right font-medium">{t("vm.freq")}</th>
-                  <th scope="col" className="py-2 pr-3 text-right font-medium">{t("vm.disk")}</th>
-                  <th scope="col" className="py-2 text-right font-medium">{t("vm.steal")}</th>
+                  <th scope="col" className="py-2 pr-3 font-semibold">{t("vm.name")}</th>
+                  <th scope="col" className="py-2 pr-3 text-right font-semibold">{t("vm.offset")}</th>
+                  <th scope="col" className="py-2 pr-3 text-right font-semibold">{t("vm.freq")}</th>
+                  <th scope="col" className="py-2 pr-3 text-right font-semibold">{t("vm.disk")}</th>
+                  <th scope="col" className="py-2 text-right font-semibold">{t("vm.steal")}</th>
                 </tr>
               </thead>
               <tbody>
                 {status.data.vms.map((v) => (
                   <tr key={v.vm} className="border-b border-line last:border-0">
-                    <th scope="row" className="py-2 pr-3 text-left font-medium"><Mono>{v.vm}</Mono></th>
-                    <td className="num py-2 pr-3 text-right">{v.offset_ms === null ? "–" : t("units.ms", { value: fmtNum(locale, v.offset_ms, 2) })}</td>
-                    <td className="num py-2 pr-3 text-right">{v.freq_ppm === null ? "–" : t("units.ppm", { value: fmtNum(locale, v.freq_ppm, 2) })}</td>
+                    <th scope="row" className="py-2 pr-3 text-left font-semibold"><Mono>{v.vm}</Mono></th>
+                    <td className="num py-2 pr-3 text-right">{v.offset_ms === null ? "—" : t("units.ms", { value: fmtNum(locale, v.offset_ms, 2) })}</td>
+                    <td className="num py-2 pr-3 text-right">{v.freq_ppm === null ? "—" : t("units.ppm", { value: fmtNum(locale, v.freq_ppm, 2) })}</td>
                     <td className="num py-2 pr-3 text-right">{fmtPct(locale, v.disk, 0)}</td>
                     <td className="num py-2 text-right">{fmtPct(locale, v.steal, 1)}</td>
                   </tr>

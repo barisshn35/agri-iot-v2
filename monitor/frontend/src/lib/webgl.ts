@@ -14,3 +14,9 @@ export function resolveView(requested: string, webgl: boolean): NetworkView {
   const view = (NETWORK_VIEWS as string[]).includes(requested) ? (requested as NetworkView) : "map";
   return view === "3d" && !webgl ? "map" : view;
 }
+
+export const NARROW_PX = 640;
+
+export function defaultView(width: number = typeof window === "undefined" ? 1024 : window.innerWidth): NetworkView {
+  return width < NARROW_PX ? "layers" : "map";
+}

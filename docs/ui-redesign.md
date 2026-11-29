@@ -10,7 +10,7 @@ Plan for rebuilding the monitor panel (`agri-monitor-monitor-1` on the Monitorin
 |---|---|
 | Backend | FastAPI, `uvicorn --factory app.main:app_factory`, port 8080 behind Nginx; SQLite for MQTT ingest and users (`monitor/app/`) |
 | Internal listener | stdlib `ThreadingHTTPServer`, `GET /api/internal/broker-state`, port 8081, published on `127.0.0.1:8081` only (`monitor/app/internal.py`) |
-| Frontend | React 19, Vite 8, Tailwind 4, Recharts 3, uPlot 1.6, Fira Sans and Fira Code from `@fontsource` (bundled, no CDN). Built into `monitor/app/static` by the `ui` stage of `monitor/Dockerfile` |
+| Frontend | React 19, Vite 8, Tailwind 4, Recharts 3, uPlot 1.6, Overpass and Overpass Mono from `@fontsource` (bundled, no CDN, OFL 1.1, see the type system in `docs/monitoring.md`). Built into `monitor/app/static` by the `ui` stage of `monitor/Dockerfile` |
 | Routing | Hash routes `#/overview`, `#/live`, `#/campaign`, `#/compare`, `#/field`, `#/infra`; `/login` is a path |
 | Polling | One global tick (default 10 s, user-selectable), paused while the tab is hidden; every `useApi` call refetches on the tick |
 | Theme | system, light, dark; CSS variables in `styles.css`, mapped to Tailwind with `@theme inline` |

@@ -138,7 +138,7 @@ function MarkerLine({ x1, y1, x2, y2, group }: { x1: number; y1: number; x2: num
         />
       ))}
       <rect x={badgeX - group.width / 2} y={badgeY - BADGE_HEIGHT / 2} width={group.width} height={BADGE_HEIGHT} rx={4} fill="var(--surface)" stroke="var(--line-strong)" />
-      <text x={badgeX} y={badgeY} fill="var(--ink)" fontSize={11} fontFamily="var(--font-mono)" textAnchor="middle" dominantBaseline="central">{group.text}</text>
+      <text x={badgeX} y={badgeY} fill="var(--ink)" fontSize={11} style={{ fontFamily: "var(--font-mono)" }} textAnchor="middle" dominantBaseline="central">{group.text}</text>
     </g>
   );
 }
@@ -167,7 +167,7 @@ export function Plot(p: PlotProps) {
   const groups = groupMarkers(p.markers ?? []);
   const margins = markerMargins(groups);
   const margin = { top: margins.top, right: margins.right, bottom: 4, left: 0 };
-  const tooltipStyle = { background: "var(--surface)", border: "1px solid var(--line-strong)", color: "var(--ink)", borderRadius: 8, fontSize: 13 };
+  const tooltipStyle = { background: "var(--surface)", border: "1px solid var(--line-strong)", color: "var(--ink)", borderRadius: 8, fontSize: 14 };
   const xAxis = (
     <XAxis
       dataKey={p.xKey}

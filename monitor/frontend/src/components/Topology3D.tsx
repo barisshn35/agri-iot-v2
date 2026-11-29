@@ -188,7 +188,7 @@ export default function Topology3D(props: Topology3DProps) {
         let div = labels.get(node.name);
         if (!div) {
           div = document.createElement("div");
-          div.className = "pointer-events-none absolute left-0 top-0 whitespace-nowrap text-xs font-bold text-ink";
+          div.className = "pointer-events-none absolute left-0 top-0 whitespace-nowrap text-xs font-semibold text-ink";
           holder.appendChild(div);
           labels.set(node.name, div);
         }

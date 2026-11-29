@@ -30,6 +30,19 @@ export function IndicativeNote() {
   return <span>{t("run.indicative")}</span>;
 }
 
+export function IndicativeBadge({ hint = false }: { hint?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <p className="inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-surface px-2.5 py-0.5 text-xs font-semibold text-ink-2">
+        <Icon name="flask" size={14} />
+        {t("run.indicative")}
+      </p>
+      {hint && <p className="text-sm text-ink-2">{t("run.indicative_hint")}</p>}
+    </div>
+  );
+}
+
 export function RunStateNote({ current }: { current: RunCurrent | null }) {
   const { t, locale } = useI18n();
   if (!current || !current.active) return null;
@@ -40,7 +53,7 @@ export function RunStateNote({ current }: { current: RunCurrent | null }) {
       <span className="wrap-anywhere">
         {t("run.brokers_closed", { phase: phaseLabel(t, current.phase) })}
         {current.problem !== null && ` ${t("run.state_unreadable")}`}
-        {current.stale && ` ${t("run.state_stale", { time: current.updated_at ? fmtDateTime(locale, current.updated_at) : "–" })}`}
+        {current.stale && ` ${t("run.state_stale", { time: current.updated_at ? fmtDateTime(locale, current.updated_at) : "—" })}`}
       </span>
     </div>
   );

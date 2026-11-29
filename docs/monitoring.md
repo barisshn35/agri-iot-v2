@@ -10,7 +10,7 @@ The panel is the observation layer of the experiments. Two rules do not change:
 | Rule | How | Reason |
 |---|---|---|
 | No broker subscription during a run | A background task reads `current.json` about every 2 s (`STATE_POLL_S`). Any phase other than `idle` closes every broker connection. Only `idle` opens them | An extra subscriber loads the Fog VM in `edge` and `fog` and the Cloud VM in `cloud`, which would bias the comparison between architectures |
-| Safe side when in doubt | Missing file: idle. Missing state folder, broken JSON, no `phase`: phase `unknown`, connections closed. Old `updated_at` while not idle: shown as stale, connections stay closed | A crashed orchestrator must not let the panel reconnect during a run it cannot see |
+| Safe side when in doubt | Missing file: idle. Missing state folder, broken JSON, no `phase`: phase `unknown`, connections closed. Old `updated_at` while not idle: shown as stale once `updated_at` is older than `STATE_STALE_S` and the planned phase end, when there is one, is also more than `STATE_STALE_S` past. The orchestrators write `current.json` only at a phase change, so a 900 s measurement is not stale while its end is ahead. Connections stay closed either way | A crashed orchestrator must not let the panel reconnect during a run it cannot see |
 | Before the first state read | Connections are closed. The first poll happens before the panel serves requests | A restart during a run must not connect even briefly |
 | Field F1 runs | The same rule closes the hub connection (`HUB_MQTT_*`, off when empty) | Addendum section 7 |
 | Orchestrator check | Before warm-up ends the orchestrator reads `GET http://127.0.0.1:8081/api/internal/broker-state`. Open means the run is `invalid` | Detects a broken rule instead of trusting it |
@@ -45,6 +45,27 @@ The latency between a run start and the close is at most one poll, well inside t
 The code status `ok` is shown as "valid" on screen. Data and CSV keep `ok`. CSV exports are English only: the headers are a fixed table in `monitor/app/exports.py`, and the `lang` parameter of older links is accepted and ignored. Campaign progress is a count of runs, not a result.
 
 Field data comes from broker subscriptions, so it stops updating during any run. The page says so. Hub mode comes from the `arch` of the last power message, and fault.sh events from `agri/status/fieldfog`. The contract has no flow field, so "flow confirmation" is the `agri/actuator/n1` confirmation, whose `ts` is the moment flow started. The mWh figure on this page is the only value the panel integrates, is labelled indicative, and is not used by the analysis.
+
+## Type system
+
+One text family and one monospace family, both bundled from `@fontsource` under the SIL Open Font License 1.1 (`monitor/frontend/vendor-licenses/Overpass-OFL.txt`, `Overpass-Mono-OFL.txt`). Nothing loads from a CDN.
+
+| Item | Rule |
+|---|---|
+| Families | Overpass for text, Overpass Mono for run ids, IP addresses, hashes, VM and job names |
+| Weights | Overpass 400, 600, 800; Overpass Mono 400, 600. `styles.css` clears the Tailwind weight scale, so only `font-normal`, `font-semibold` and `font-extrabold` exist. Table headers are 600 |
+| Sizes | Tokens in `styles.css`: `2xs` 11 px, `xs` 12, `sm` 14, `base` 15 (body), `lg` 18, `xl` 20, `2xl` 24, `3xl` 30, `title` 34 (page title from `sm` up), `mono` 0.92 em for Overpass Mono inside text |
+| Subsets | latin and latin-ext, which hold ğ ü ş ı İ ö ç. `lang` is set from the saved language before the first render, so `uppercase` turns i into İ in Turkish |
+| Numbers | `tnum` on the whole page, `.num` for tabular figures in tables and metrics |
+| Charts | SVG text takes `--font-sans` from CSS, Recharts ticks the same family. uPlot draws on canvas with the page font and draws again once `document.fonts` is ready |
+| Loading | `font-display: swap`; the build preloads Overpass 400 and 600 latin and latin-ext (`preloadFonts` in `vite.config.ts`) |
+| Separator | U+2219 between items. Overpass draws U+00B7 with no advance width, so the next word touched it; a unit test keeps U+00B7 out of the code and the locales |
+
+`src/lib/typography.test.ts` fails on another weight, an arbitrary size, another font file or U+00B7. `npm run test:e2e` (Playwright and axe-core, below) fails on any text whose computed family is not one of the two.
+
+## Browser tests
+
+`npm run test:e2e` in `monitor/frontend` starts `python -m dev.demo --scenario fog-run-faults --campaign` on port 8790 and opens every page (Overview in all four views, Resources, Run, Field, Infrastructure, Network, Alerts, Campaign, Comparison) in light and dark at 1440 and 390 px with Chrome. A page fails on a console error, an HTTP error, an axe-core `critical` or `serious` WCAG 2.2 AA violation, a fallback font, a wrong `lang` or U+00B7. `PYTHON` names the interpreter with the monitor requirements, `PW_CHANNEL` another browser channel, `E2E_SHOTS` a folder for full-page screenshots. Build the frontend first.
 
 ## State files
 
@@ -170,7 +191,7 @@ The field orchestrator runs on Monitoring and reaches the hub over SSH through t
 |---|---|
 | Closing | The orchestrator writes `current.json` to `paths.monitoring_state_dir` on Monitoring, atomically, at every phase change |
 | Check | Before warm-up ends it runs `curl` against `127.0.0.1:8081/api/internal/broker-state`. `hub` must be in the answer and false. Any open connection, an unreachable panel or an answer without `hub` makes the run `invalid`. An empty `panel_internal_url` records `skipped` |
-| No live file | `live.json` is not written, and `updated_at` changes only at a phase change, so a long phase shows as stale on the live page. Stale keeps the connections closed |
+| No live file | `live.json` is not written, and `updated_at` changes only at a phase change. A phase with a planned end counts as stale only `STATE_STALE_S` after that end. A phase without one has its own limit, `PHASE_STALE_S` in `monitor/app/runstate.py`: the command timeouts and fixed waits of the orchestrator plus 60 s, for example `capture` 210 s (30 s settle and two `node-config.sh` calls of up to 60 s), `services` 840 s (four VMs at up to 180 s), `firmware` 3600 s (operator). `python dev/phase_durations.py <data>` prints the median and longest duration of each phase from the run `meta.json` files and marks a phase that ran past its limit. Stale keeps the connections closed |
 | Other campaign | A field campaign refuses to start when `current.json` shows a run that is not in its plan, because the two would overwrite the state file |
 
 If the tunnel is down when a run starts, the commands on the hub fail, so the run is `failed`.

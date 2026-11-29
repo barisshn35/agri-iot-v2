@@ -55,7 +55,7 @@ The panel connects out to Fog 1884 and Cloud 8883, and Prometheus to the metrics
 | `HUB_MQTT_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_TLS`, `_CA_FILE` | off, 1883, TLS off | Hub broker, for the M7 path. Empty means off |
 | `EXPERIMENT_STATE_DIR`, `RUN_DATA_DIR`, `ANALYSIS_OUTPUT_DIR` | `/experiments/state`, `/experiments/data`, `/analysis` | Set by compose, read only |
 | `EXPERIMENT_STATE_HOST_DIR`, `RUN_DATA_HOST_DIR`, `ANALYSIS_OUTPUT_HOST_DIR` | `../experiments/state`, `../experiments/data`, `../analysis/out` | Host folders of those mounts |
-| `STATE_POLL_S`, `STATE_STALE_S` | 2, 30 | State file poll, and age at which a running state counts as stale |
+| `STATE_POLL_S`, `STATE_STALE_S` | 2, 30 | State file poll, and age at which a running state counts as stale; a phase with a planned end counts only once that end is `STATE_STALE_S` past |
 | `INTERNAL_BIND`, `INTERNAL_PORT` | `0.0.0.0`, 8081 | Internal listener inside the container. Port 0 turns it off |
 | `MQTT_KEEPALIVE_S` | 15 | Shared keepalive |
 | `PROMETHEUS_URL` | `http://prometheus:9090` | Set by compose |
@@ -125,7 +125,7 @@ $env:SESSION_SECRET = "<at least 32 characters>"; $env:PROMETHEUS_URL = "http://
 
 `python -m dev.demo --scenario <name>` (from `monitor/`, after building the frontend) runs the panel against a recorded scenario without any VM, broker or SSH: it serves the scenario's Prometheus answers, keeps `current.json` fresh, creates the user `demo` with a random password written to `.demo/login.txt` (ignored by git), turns every broker off and starts uvicorn on `127.0.0.1:8780`. `--list` prints the scenarios in `dev/scenarios/`: `idle`, `fog-run`, `fog-run-faults`, `hub-unreachable`, `cloud-outage-run` (live windows with an outage) and `field-two-nodes` (hub up, two hours of N1 and N2 data seeded with `fake_field.py`, nodewatch answers). Each scenario carries its expected state, and `tests/test_demo.py` checks it.
 
-`python dev/screenshots.py --out <dir> --name <scenario> --pages overview` logs in to a running demo and saves light and dark PNGs at 1600 px with headless Chrome. Screenshots for each PR are kept in `docs/ui/screenshots/<branch>/`.
+`python -m dev.demo --scenario <name> --campaign` also seeds run `meta.json` files and the analysis fixture with `dev/fake_campaign.py`. `python dev/screenshots.py --out <dir> --name <scenario> --pages overview` logs in to a running demo and saves light and dark PNGs at 1600 px with headless Chrome. Screenshots for each PR are kept in `docs/ui/screenshots/<branch>/`.
 
 ## Tests
 

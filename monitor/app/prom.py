@@ -113,11 +113,12 @@ class PromClient:
         win = rate_interval(self.scrape_s, self.scrape_s)
         up = self.instant("up", win, now)
         values = {k: self.instant(k, win, now) for k in SERIES_METRICS}
+        known = {row["vm"] for row in self.nodes(now)}
         rows = []
-        for vm in sorted(up):
+        for vm in sorted(set(up) | known):
             rows.append({
                 "vm": vm,
-                "up": up[vm] >= 1,
+                "up": up[vm] >= 1 if vm in up else None,
                 **{k: _finite(values[k].get(vm)) for k in SERIES_METRICS},
             })
         return rows

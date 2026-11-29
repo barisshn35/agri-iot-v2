@@ -8,12 +8,13 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-VMS = ["edge1", "fog", "router", "cloud", "monitoring"]
-BASE = {"edge1": 22, "fog": 35, "router": 8, "cloud": 48, "monitoring": 15}
+VMS = ["access", "edge1", "edge2", "fog", "router", "cloud", "monitoring"]
+BASE = {"access": 6, "edge1": 22, "edge2": 20, "fog": 35, "router": 8, "cloud": 48, "monitoring": 15}
+ALWAYS_DOWN = {"edge2"}
 
 
 def is_up(vm: str, t: float) -> bool:
-    return not (vm == "router" and (t % 1200) < 180)
+    return vm not in ALWAYS_DOWN and not (vm == "router" and (t % 1200) < 180)
 
 
 def value(kind: str, vm: str, t: float) -> float:
@@ -23,6 +24,8 @@ def value(kind: str, vm: str, t: float) -> float:
         return max(0.0, 1.5 + math.sin(t / 200 + phase))
     if kind == "offset_ms":
         return 0.3 * math.sin(t / 400 + phase)
+    if kind == "freq_ppm":
+        return 4.0 + 1.5 * math.sin(t / 900 + phase)
     if kind == "disk":
         return 40 + b
     if kind == "cpu":
@@ -36,19 +39,19 @@ def value(kind: str, vm: str, t: float) -> float:
     return 1.0 if is_up(vm, t) else 0.0
 
 
-JOBS = {"node": 5, "cadvisor": 4, "mosquitto-exporter": 2, "decision": 2, "gateway": 2, "vsensors": 2, "nodewatch": 1}
+JOBS = {"node": 7, "cadvisor": 4, "mosquitto-exporter": 2, "decision": 2, "gateway": 2, "vsensors": 2, "nodewatch": 1}
 
 
 def job_result(query: str, t: float) -> list[dict]:
     down = 0 if (t % 600) > 60 else 1
     result = []
     for job, total in JOBS.items():
-        value = total if query.startswith("count") or job != "decision" else total - down
+        value = total if query.startswith("count") else total - down if job == "decision" else total - len(ALWAYS_DOWN) if job == "node" else total
         result.append({"metric": {"job": job}, "value": [t, str(value)]})
     return result
 
 
-ROLES = {"edge1": "edge", "fog": "fog", "router": "router", "cloud": "cloud", "monitoring": "monitoring"}
+ROLES = {"access": "access", "edge1": "edge", "edge2": "edge", "fog": "fog", "router": "router", "cloud": "cloud", "monitoring": "monitoring"}
 CONTAINERS = [("fog", "decision", 0.21, 180), ("fog", "gateway", 0.05, 60), ("fog", "mosquitto", 0.12, 40),
               ("cloud", "decision", 0.08, 170), ("cloud", "mosquitto", 0.1, 45), ("edge1", "vsensors", 0.09, 70)]
 ALERTS = [{"labels": {"alertname": "DiskAbove85", "severity": "warning", "vm": "fog", "mountpoint": "/"}, "state": "firing", "activeAt": "2026-11-03T00:00:00Z"},
@@ -58,8 +61,6 @@ ALERTS = [{"labels": {"alertname": "DiskAbove85", "severity": "warning", "vm": "
 def extra_result(query: str, t: float) -> list[dict] | None:
     if query.startswith('up{job=~"node|nodewatch"}'):
         rows = [{"metric": {"vm": vm, "role": ROLES[vm], "job": "node"}, "value": [t, "1" if is_up(vm, t) else "0"]} for vm in VMS]
-        rows.append({"metric": {"vm": "access", "role": "access", "job": "node"}, "value": [t, "1"]})
-        rows.append({"metric": {"vm": "edge2", "role": "edge", "job": "node"}, "value": [t, "0"]})
         rows.append({"metric": {"vm": "hub", "role": "hub", "job": "nodewatch"}, "value": [t, "1"]})
         return rows
     if "container_cpu" in query:
@@ -77,6 +78,8 @@ def classify(query: str) -> str:
         return "jobs"
     if "steal" in query:
         return "steal"
+    if "node_timex_frequency" in query:
+        return "freq_ppm"
     if "node_timex" in query:
         return "offset_ms"
     if "node_filesystem" in query:

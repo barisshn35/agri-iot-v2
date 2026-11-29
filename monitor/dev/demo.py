@@ -140,7 +140,7 @@ def resource_rows(topology: dict[str, Any], now: float) -> dict[str, dict[str, f
     return rows
 
 
-RESOURCE_MATCH = (("node_load1", "load1"), ("count by (vm, instance) (node_cpu", "cores"), ("100 * (1 - max by", "ram_pct"),
+RESOURCE_MATCH = (("node_load1", "load1"), ("count by (vm, instance) (node_cpu", "cores"), ("100 * (1 - max by", "ram_pct"), ("100 * (1 - node_memory_MemAvailable", "ram_pct"),
                   ("MemTotal_bytes{job=\"node\"})", "mem_total"), ("MemAvailable_bytes{job=\"node\"})", "mem_avail"),
                   ("node_filesystem_size_bytes{job=\"node\",mountpoint", "root_size"),
                   ("node_filesystem_avail_bytes{job=\"node\",mountpoint", "root_avail"), ("node_boot_time_seconds", "boot"))
@@ -268,6 +268,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8780)
     parser.add_argument("--prom-port", type=int, default=9091)
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--campaign", action="store_true", help="seed run meta.json files and the analysis fixture with dev/fake_campaign.py")
     args = parser.parse_args(argv)
     if args.list:
         for path in sorted(SCENARIO_DIR.glob("*.json")):
@@ -294,6 +295,9 @@ def main(argv: list[str] | None = None) -> int:
                         "--backfill", field.get("backfill", "2h"), "--outage-every", "0"],
                        cwd=MONITOR, env={**os.environ, "PYTHONPATH": os.pathsep.join(
                            [str(MONITOR), str(MONITOR.parent / "services" / "common")])}, check=True)
+    if args.campaign:
+        subprocess.run([sys.executable, str(MONITOR / "dev" / "fake_campaign.py"), "--root", str(root / args.scenario), "--mode", "idle"],
+                       cwd=MONITOR, check=True)
     (root / "login.txt").write_text(f"demo\n{password}\n", encoding="utf-8")
     serve_prometheus(topology, scenario, args.prom_port)
     stop = threading.Event()

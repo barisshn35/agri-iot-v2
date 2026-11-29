@@ -40,9 +40,9 @@ function Tile({ label, sensor, value, tone = "neutral", small = false }: { label
   const color = tone === "critical" ? "text-critical" : tone === "warning" ? "text-warning" : "text-ink";
   return (
     <div className="min-w-0 rounded-lg bg-surface-2 px-3 py-2.5">
-      <dt className="flex flex-col text-xs font-bold uppercase tracking-[0.06em] text-ink-2">
+      <dt className="flex flex-col text-xs font-semibold uppercase tracking-[0.06em] text-ink-2">
         <span className="hyphens-auto">{label}</span>
-        {sensor && <span className="font-mono text-[11px] font-normal normal-case tracking-normal text-muted">{sensor}</span>}
+        {sensor && <span className="font-mono text-2xs font-normal normal-case tracking-normal text-muted">{sensor}</span>}
       </dt>
       <dd className={`num mt-1 font-extrabold leading-tight ${small ? "text-base" : "text-2xl"} ${value === DASH ? "text-muted" : color}`}>{value}</dd>
     </div>
@@ -83,22 +83,22 @@ function LinkRow({ device }: { device: FieldDevice }) {
     <div className="flex flex-col gap-2 border-t border-line px-4 py-3 text-sm">
       <dl className="grid grid-cols-3 gap-2">
         <div><dt className="text-xs text-ink-2">{t("field.rssi")}</dt>
-          <dd className={`num font-bold ${rssiTone(hb?.wifi_rssi) === "critical" ? "text-critical" : rssiTone(hb?.wifi_rssi) === "warning" ? "text-warning" : "text-ink"}`}>
+          <dd className={`num font-semibold ${rssiTone(hb?.wifi_rssi) === "critical" ? "text-critical" : rssiTone(hb?.wifi_rssi) === "warning" ? "text-warning" : "text-ink"}`}>
             {show(hb?.wifi_rssi, (v) => t("units.dbm", { value: fmtNum(locale, v, 0) }))}</dd></div>
         <div><dt className="text-xs text-ink-2">{t("field.uptime_label")}</dt>
-          <dd className="num font-bold text-ink">{show(hb?.uptime_s, (v) => fmtDuration(t, locale, v))}</dd></div>
+          <dd className="num font-semibold text-ink">{show(hb?.uptime_s, (v) => fmtDuration(t, locale, v))}</dd></div>
         <div><dt className="text-xs text-ink-2">{t("field.buffer_label")}</dt>
-          <dd className="num font-bold text-ink">{show(hb?.buffer_len, (v) => fmtInt(locale, v))}</dd></div>
+          <dd className="num font-semibold text-ink">{show(hb?.buffer_len, (v) => fmtInt(locale, v))}</dd></div>
       </dl>
       <dl className="grid grid-cols-3 gap-2">
         <div><dt className="text-xs text-ink-2">{t("fieldboard.stimulus")}</dt>
-          <dd data-testid="stimulus">{device.reading?.stimulus ? <StatusBadge status="warning" label={t("fieldboard.stimulus_on")} /> : <span className="num font-bold text-muted">{DASH}</span>}</dd></div>
+          <dd data-testid="stimulus">{device.reading?.stimulus ? <StatusBadge status="warning" label={t("fieldboard.stimulus_on")} /> : <span className="num font-semibold text-muted">{DASH}</span>}</dd></div>
         <div className="col-span-2"><dt className="text-xs text-ink-2">{t("fieldboard.config")}</dt>
-          <dd data-testid="config" className="font-bold">{hb?.cfg ? <Mono>{hb.cfg}</Mono> : <span className="text-muted">{DASH}</span>}</dd></div>
+          <dd data-testid="config" className="font-semibold">{hb?.cfg ? <Mono>{hb.cfg}</Mono> : <span className="text-muted">{DASH}</span>}</dd></div>
       </dl>
       {faults.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs font-bold text-warning">{t("field.failed_sensors")}</span>
+          <span className="text-xs font-semibold text-warning">{t("field.failed_sensors")}</span>
           {faults.map((f) => <StatusBadge key={f} status="warning" label={FAULT_KEY[f] ? t(FAULT_KEY[f]) : f} />)}
         </div>
       )}
@@ -132,12 +132,12 @@ function FieldStrip({ data }: { data: FieldNodes }) {
       <rect x={184} y={90} width={16} height={16} rx={3} fill={deviceFill(node("n2"))} />
       <circle cx={420} cy={65} r={13} fill="var(--station)" stroke={hubRing} strokeWidth={4.5} strokeDasharray={view.ring === "muted" ? "4 4" : undefined} />
       <circle cx={810} cy={65} r={13} fill="var(--station)" stroke="var(--station-ring)" strokeWidth={4.5} />
-      <text x={172} y={38} textAnchor="end" fontSize={17} fontWeight={800} fill="var(--ink)">{"n1"}</text>
-      <text x={172} y={104} textAnchor="end" fontSize={17} fontWeight={800} fill="var(--ink)">{"n2"}</text>
-      <text x={420} y={36} textAnchor="middle" fontSize={17} fontWeight={800} fill="var(--ink)">{"hub"}</text>
-      <text x={810} y={36} textAnchor="middle" fontSize={17} fontWeight={800} fill="var(--ink)">{"access"}</text>
-      <text x={300} y={124} textAnchor="middle" fontSize={12.5} fill="var(--muted)">{t("fieldboard.wifi")}</text>
-      <text x={615} y={104} textAnchor="middle" fontSize={12.5} fontWeight={700} fill={labelColor}>{label}</text>
+      <text x={172} y={38} textAnchor="end" fontSize={18} fontWeight={800} fill="var(--ink)">{"n1"}</text>
+      <text x={172} y={104} textAnchor="end" fontSize={18} fontWeight={800} fill="var(--ink)">{"n2"}</text>
+      <text x={420} y={36} textAnchor="middle" fontSize={18} fontWeight={800} fill="var(--ink)">{"hub"}</text>
+      <text x={810} y={36} textAnchor="middle" fontSize={18} fontWeight={800} fill="var(--ink)">{"access"}</text>
+      <text x={300} y={124} textAnchor="middle" fontSize={12} fill="var(--muted)">{t("fieldboard.wifi")}</text>
+      <text x={615} y={104} textAnchor="middle" fontSize={12} fontWeight={600} fill={labelColor}>{label}</text>
     </svg>
   );
 }
@@ -156,7 +156,7 @@ export function FieldBoard({ data }: { data: FieldNodes }) {
     <div className="space-y-4">
       <section aria-labelledby="field-strip" className="rounded-xl border border-line bg-surface">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-          <h2 id="field-strip" className="font-bold text-ink">{t("fieldboard.strip_title")}</h2>
+          <h2 id="field-strip" className="font-semibold text-ink">{t("fieldboard.strip_title")}</h2>
           <div className="flex flex-wrap gap-2">
             {hubView(data.live.hub).badges.map((b) => <StatusBadge key={b.key + b.tone} status={b.tone} label={t(b.key)} />)}
           </div>
@@ -204,7 +204,7 @@ export function FieldBoard({ data }: { data: FieldNodes }) {
             <Tile label={t("field.last_seen")} small value={data.hub.status_ts ? fmtDateTime(locale, data.hub.status_ts) : DASH} />
           </dl>
           <div className="border-t border-line px-4 py-3">
-            <h3 className="mb-1 text-xs font-bold uppercase tracking-[0.06em] text-ink-2">{t("field.fault_events")}</h3>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-[0.06em] text-ink-2">{t("field.fault_events")}</h3>
             {data.hub.faults.length === 0 ? (
               <p className="text-sm text-muted">{t("field.no_fault_events")}</p>
             ) : (

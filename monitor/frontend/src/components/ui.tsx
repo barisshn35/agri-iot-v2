@@ -13,6 +13,7 @@ const paths: Record<string, ReactNode> = {
   alert: (<><path d="M12 4 2.8 19.5h18.4L12 4Z" /><path d="M12 10v4.2M12 17h.01" /></>),
   refresh: (<><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" /><path d="M19.5 4.5v4h-4" /></>),
   download: (<><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5" /><path d="M5 19.5h14" /></>),
+  more: (<><circle cx="5.5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="18.5" cy="12" r="1.4" /></>),
   logout: (<><path d="M14 4.5H6.5A1.5 1.5 0 0 0 5 6v12a1.5 1.5 0 0 0 1.5 1.5H14" /><path d="M10.5 12h9M16.5 8.5 20 12l-3.5 3.5" /></>),
   sun: (<><circle cx="12" cy="12" r="4" /><path d="M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4" /></>),
   moon: <path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z" />,
@@ -42,7 +43,7 @@ export function Panel({
     <section aria-labelledby={hid} id={id} className={`rounded-xl border border-line bg-surface p-4 sm:p-5 ${className}`}>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
-          <h2 id={hid} className="text-lg font-bold leading-snug text-ink wrap-anywhere">{title}</h2>
+          <h2 id={hid} className="text-lg font-semibold leading-snug text-ink wrap-anywhere">{title}</h2>
           {meta && <div className="mt-0.5 text-sm text-muted">{meta}</div>}
         </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -86,7 +87,7 @@ export function Segmented<V extends string>({
               }}
               tabIndex={active ? 0 : -1}
               className={`min-h-9 rounded-md px-3 text-sm transition-colors duration-150 ${
-                active ? "bg-ink font-bold text-on-accent" : "text-ink-2 hover:bg-surface-3 hover:text-ink"
+                active ? "bg-ink font-semibold text-on-accent" : "text-ink-2 hover:bg-surface-3 hover:text-ink"
               }`}
             >
               {o.label}
@@ -144,7 +145,7 @@ export function Button({
   download?: boolean;
 }) {
   const cls = {
-    primary: "bg-accent text-on-accent hover:bg-accent-hover font-medium",
+    primary: "bg-accent text-on-accent hover:bg-accent-hover",
     secondary: "border border-line-strong bg-surface text-ink hover:bg-surface-2",
     ghost: "text-ink-2 hover:bg-surface-2 hover:text-ink",
   }[variant];
@@ -196,13 +197,25 @@ export function Meter({ value, label }: { value: number | null; label: string })
     <div className="flex items-center gap-2">
       <div
         className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-surface-3"
-        role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={value ?? undefined} aria-label={label}
+        {...meterProps(value, label)}
       >
         <div className="h-full rounded-full" style={{ width: `${v}%`, background: tone }} />
       </div>
     </div>
   );
 }
+
+export function meterProps(value: number | null, label: string) {
+  return value === null
+    ? { "aria-hidden": true as const }
+    : { role: "meter", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(Math.max(0, Math.min(100, value))), "aria-label": label };
+}
+
+export function scrollable(label: string) {
+  return { role: "region", "aria-label": label, tabIndex: 0 };
+}
+
+export const SCROLL_FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 export function Skeleton({ height = 200, lines }: { height?: number; lines?: number }) {
   const { t } = useI18n();
@@ -226,7 +239,7 @@ export function Skeleton({ height = 200, lines }: { height?: number; lines?: num
 export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   return (
     <div role="status" className="rounded-lg bg-surface-2 px-4 py-8 text-center">
-      <p className="font-medium text-ink">{title}</p>
+      <p className="text-ink">{title}</p>
       {hint && <p className="mx-auto mt-1 max-w-prose text-sm text-ink-2">{hint}</p>}
     </div>
   );
@@ -238,7 +251,7 @@ export function ErrorState({ error, onRetry }: { error: ApiError; onRetry?: () =
     <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg bg-critical-soft px-4 py-3">
       <Icon name="alert" className="shrink-0 text-critical" />
       <div className="min-w-0 flex-1">
-        <p className="font-medium text-ink">{t("state.error_title")}</p>
+        <p className="text-ink">{t("state.error_title")}</p>
         <p className="text-sm text-ink-2 wrap-anywhere">{t(errorKey(error.code))}</p>
       </div>
       {onRetry && (
@@ -270,6 +283,10 @@ export function errorKey(code: string): string {
   return ERROR_KEYS[code] ?? "errors.generic";
 }
 
+export function Sep() {
+  return <span aria-hidden="true" className="sep" />;
+}
+
 export function Mono({ children }: { children: ReactNode }) {
-  return <span className="font-mono text-[0.92em] wrap-anywhere">{children}</span>;
+  return <span className="font-mono text-mono wrap-anywhere">{children}</span>;
 }

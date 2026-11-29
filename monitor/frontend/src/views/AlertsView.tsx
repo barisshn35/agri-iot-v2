@@ -4,7 +4,7 @@ import { fmtDateTime, fmtDuration } from "../lib/format";
 import { alertLabel } from "../lib/labels";
 import { useApi } from "../lib/time";
 import { ServiceNotices, type StatusResp } from "../components/StatusParts";
-import { EmptyState, ErrorState, Mono, Panel, Skeleton, StatusBadge } from "../components/ui";
+import { EmptyState, ErrorState, Mono, Panel, Skeleton, StatusBadge, SCROLL_FOCUS, scrollable } from "../components/ui";
 
 interface HistoryItem { name: string; severity: string; vm: string; subject: string; start: number; end: number | null; folded: boolean }
 interface HistoryResp { available: boolean; items: HistoryItem[]; window_s: number; ts: number }
@@ -33,15 +33,15 @@ export function AlertsView() {
         ) : h.items.length === 0 ? (
           <EmptyState title={t("alerts_page.history_empty")} />
         ) : (
-          <div className="overflow-x-auto">
+          <div {...scrollable(t("a11y.scroll_table"))} className={`overflow-x-auto ${SCROLL_FOCUS}`}>
             <table className="w-full border-collapse text-sm">
               <caption className="sr-only">{t("alerts_page.history_title")}</caption>
               <thead>
                 <tr className="border-b border-line-strong text-left text-xs uppercase tracking-[0.06em] text-ink-2">
-                  <th scope="col" className="py-2 pr-4 font-bold">{t("alerts_page.col_alert")}</th>
-                  <th scope="col" className="py-2 pr-4 font-bold">{t("alerts_page.col_where")}</th>
-                  <th scope="col" className="py-2 pr-4 font-bold">{t("alerts_page.col_from")}</th>
-                  <th scope="col" className="py-2 pr-4 text-right font-bold">{t("alerts_page.col_duration")}</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">{t("alerts_page.col_alert")}</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">{t("alerts_page.col_where")}</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">{t("alerts_page.col_from")}</th>
+                  <th scope="col" className="py-2 pr-4 text-right font-semibold">{t("alerts_page.col_duration")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -50,7 +50,7 @@ export function AlertsView() {
                     <th scope="row" className="py-2.5 pr-4 text-left font-normal">
                       <span className="flex flex-wrap items-center gap-2">
                         <StatusBadge status={item.folded ? "neutral" : tone(item.severity)} label={alertLabel(t, item.name)} />
-                        {item.end === null && <span className="text-xs font-bold text-critical">{t("alerts_page.ongoing")}</span>}
+                        {item.end === null && <span className="text-xs font-semibold text-critical">{t("alerts_page.ongoing")}</span>}
                       </span>
                       {item.folded && <span className="mt-1 block text-xs">{t("alerts_page.folded")}</span>}
                     </th>

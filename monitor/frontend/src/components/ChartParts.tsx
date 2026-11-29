@@ -1,15 +1,24 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useI18n } from "../i18n";
 import { fmtDuration } from "../lib/format";
 import { LineSwatch } from "./TimeChart";
+import { Sep } from "./ui";
+
+const MIN_CHART_WIDTH = 150;
+
+export function fallbackWidth(): number {
+  return Math.round(Math.min(Math.max(window.innerWidth - 80, 300), 1400) / 100) * 100;
+}
 
 export function useChartWidth(): [RefObject<HTMLDivElement | null>, number] {
   const ref = useRef<HTMLDivElement | null>(null);
-  const [w, setW] = useState(() => Math.min(Math.max(window.innerWidth - 80, 300), 1400));
-  useEffect(() => {
+  const [w, setW] = useState(0);
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const update = () => setW(Math.max(100, Math.round(el.clientWidth / 100) * 100));
+    const update = () => {
+      if (el.clientWidth >= MIN_CHART_WIDTH) setW(Math.round(el.clientWidth / 100) * 100);
+    };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
@@ -24,7 +33,7 @@ export function StepNote({ step, rateWindow }: { step?: number; rateWindow?: num
   return (
     <span className="num">
       {t("chart.step", { step: fmtDuration(t, locale, step) })}
-      {rateWindow ? ` · ${t("chart.rate_window", { window: fmtDuration(t, locale, rateWindow) })}` : ""}
+      {rateWindow ? <><Sep />{t("chart.rate_window", { window: fmtDuration(t, locale, rateWindow) })}</> : null}
     </span>
   );
 }

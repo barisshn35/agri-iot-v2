@@ -2,7 +2,7 @@ import { useI18n, type T } from "../i18n";
 import { fmtDateTime, fmtDuration, fmtInt } from "../lib/format";
 import { brokerLabel, rejectLabel, tableLabel } from "../lib/labels";
 import { useApi } from "../lib/time";
-import { EmptyState, ErrorState, Mono, Panel, Skeleton, StatusBadge } from "../components/ui";
+import { EmptyState, ErrorState, Mono, Panel, Skeleton, StatusBadge, SCROLL_FOCUS, scrollable } from "../components/ui";
 
 type BrokerName = "fog" | "cloud" | "hub";
 const BROKERS: BrokerName[] = ["fog", "cloud", "hub"];
@@ -104,8 +104,8 @@ export function IngestView() {
               <caption className="sr-only">{t("ingest.rejected_title")}</caption>
               <thead>
                 <tr className="border-b border-line text-left text-ink-2">
-                  <th scope="col" className="py-2 pr-3 font-medium">{t("ingest.reason")}</th>
-                  <th scope="col" className="py-2 text-right font-medium">{t("ingest.count")}</th>
+                  <th scope="col" className="py-2 pr-3 font-semibold">{t("ingest.reason")}</th>
+                  <th scope="col" className="py-2 text-right font-semibold">{t("ingest.count")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -124,8 +124,8 @@ export function IngestView() {
             <caption className="sr-only">{t("ingest.tables_title")}</caption>
             <thead>
               <tr className="border-b border-line text-left text-ink-2">
-                <th scope="col" className="py-2 pr-3 font-medium">{t("ingest.table")}</th>
-                <th scope="col" className="py-2 text-right font-medium">{t("ingest.rows")}</th>
+                <th scope="col" className="py-2 pr-3 font-semibold">{t("ingest.table")}</th>
+                <th scope="col" className="py-2 text-right font-semibold">{t("ingest.rows")}</th>
               </tr>
             </thead>
             <tbody>
@@ -144,16 +144,16 @@ export function IngestView() {
         {d.topics.length === 0 ? (
           <EmptyState title={t("ingest.no_topics")} hint={anyConfigured ? undefined : t("ingest.no_topics_hint")} />
         ) : (
-          <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+          <div {...scrollable(t("a11y.scroll_table"))} className={`-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0 ${SCROLL_FOCUS}`}>
             <table className="w-full min-w-[620px] text-sm">
               <caption className="sr-only">{t("ingest.topics_title")}</caption>
               <thead>
                 <tr className="border-b border-line text-left text-ink-2">
-                  <th scope="col" className="py-2 pr-3 font-medium">{t("ingest.topic")}</th>
-                  <th scope="col" className="py-2 pr-3 font-medium">{t("ingest.broker")}</th>
-                  <th scope="col" className="py-2 pr-3 text-right font-medium">{t("ingest.ok")}</th>
-                  <th scope="col" className="py-2 pr-3 text-right font-medium">{t("ingest.errors")}</th>
-                  <th scope="col" className="py-2 font-medium">{t("ingest.last_message")}</th>
+                  <th scope="col" className="py-2 pr-3 font-semibold">{t("ingest.topic")}</th>
+                  <th scope="col" className="py-2 pr-3 font-semibold">{t("ingest.broker")}</th>
+                  <th scope="col" className="py-2 pr-3 text-right font-semibold">{t("ingest.ok")}</th>
+                  <th scope="col" className="py-2 pr-3 text-right font-semibold">{t("ingest.errors")}</th>
+                  <th scope="col" className="py-2 font-semibold">{t("ingest.last_message")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -169,7 +169,7 @@ export function IngestView() {
                           {fmtDateTime(locale, tp.last)}
                           <span className="block text-xs text-muted">{t("ingest.ago", { age: fmtDuration(t, locale, d.ts - tp.last) })}</span>
                         </>
-                      ) : "–"}
+                      ) : "—"}
                     </td>
                   </tr>
                 ))}

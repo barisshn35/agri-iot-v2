@@ -16,7 +16,8 @@
     "compare_short": "Compare",
     "network": "Network",
     "alerts": "Alerts",
-    "resources": "Resources"
+    "resources": "Resources",
+    "more": "More"
   },
   "page": {
     "field": "Field",
@@ -105,7 +106,7 @@
     "step": "step {step}",
     "rate_window": "rate window {window}",
     "gap": "no data",
-    "wan_band": "WAN down · {node}"
+    "wan_band": "WAN down – {node}"
   },
   "units": {
     "per_second": "{value} {unit}/s",
@@ -148,10 +149,11 @@
     "offset_long": "chrony clock offset",
     "disk_long": "Disk usage, fullest file system",
     "steal_long": "CPU steal",
-    "health_title": "Clock, disk and steal",
+    "health_title": "Clock, disk and CPU steal",
     "health_meta": "Current values",
     "freq": "Clock frequency",
-    "freq_long": "chrony frequency correction"
+    "freq_long": "chrony frequency correction",
+    "no_data": "No data"
   },
   "field": {
     "wan_state": "WAN {state}",
@@ -210,7 +212,7 @@
     "power": "Power",
     "current": "Current",
     "voltage": "Voltage",
-    "summary_title": "Energy by architecture and TLS · {range}",
+    "summary_title": "Energy by architecture and TLS – {range}",
     "energy_mwh": "Energy (mWh)",
     "duration": "Covered time",
     "avg_mw": "Average power (mW)",
@@ -528,8 +530,8 @@
     "nodewatch": "Nodewatch"
   },
   "transit": {
-    "esp32_field": "ESP32 · field",
-    "esp32_climate": "ESP32 · climate"
+    "esp32_field": "ESP32 – field",
+    "esp32_climate": "ESP32 – climate"
   },
   "calendar": {
     "title": "Run calendar",
@@ -666,5 +668,26 @@
     "uptime": "Uptime",
     "containers": "Containers: {count}",
     "table_caption": "Live resources of every server"
+  },
+  "a11y": {
+    "scroll_table": "Scrollable table"
+  },
+  "run_reason": {
+    "panel_connected": "The panel held a broker connection during the run",
+    "panel_unreachable": "Panel state unreachable; non-interference cannot be shown",
+    "clock": "Clock offset above the threshold",
+    "store_forward": "Store-and-forward setting not verified",
+    "anomaly_mode": "Anomaly mode check failed",
+    "sync": "Upstream sync check failed",
+    "config": "Node configuration not as planned",
+    "firmware": "Firmware not as planned",
+    "wifi_txpower": "Wi-Fi transmit power not applied or not kept",
+    "foreign": "Messages of another run arrived",
+    "profile": "Network profile not as planned",
+    "sessions": "Broker sessions not empty before the services",
+    "infra": "Infrastructure not running before the services",
+    "placement": "Placement check failed",
+    "fault_script": "The fault script ended with an error",
+    "stopped": "Stopped by the operator"
   }
 }
