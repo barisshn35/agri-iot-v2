@@ -283,6 +283,10 @@ export function errorKey(code: string): string {
   return ERROR_KEYS[code] ?? "errors.generic";
 }
 
+export function Sep() {
+  return <span aria-hidden="true" className="sep" />;
+}
+
 export function Mono({ children }: { children: ReactNode }) {
   return <span className="font-mono text-mono wrap-anywhere">{children}</span>;
 }

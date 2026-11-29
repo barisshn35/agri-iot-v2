@@ -44,7 +44,8 @@ for (const target of PAGES) {
     expect(fallback).toEqual([]);
 
     expect(await page.evaluate(() => document.documentElement.lang)).toBe("tr");
-    expect(await page.evaluate(() => document.body.innerText.includes("·"))).toBe(false);
+    expect(await page.evaluate(() => /[·∙•]/.test(document.body.innerText))).toBe(false);
+    expect(await page.locator(".sep").evaluateAll((items) => items.every((el) => el.getBoundingClientRect().width > 0))).toBe(true);
 
     if (process.env.E2E_SHOTS) {
       await page.screenshot({ path: join(process.env.E2E_SHOTS, `${info.project.name}_${target.replace(/[?=]/g, "-")}.png`), fullPage: true });

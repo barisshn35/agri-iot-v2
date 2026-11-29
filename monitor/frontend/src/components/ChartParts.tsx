@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { useI18n } from "../i18n";
 import { fmtDuration } from "../lib/format";
 import { LineSwatch } from "./TimeChart";
+import { Sep } from "./ui";
 
 const MIN_CHART_WIDTH = 150;
 
@@ -32,7 +33,7 @@ export function StepNote({ step, rateWindow }: { step?: number; rateWindow?: num
   return (
     <span className="num">
       {t("chart.step", { step: fmtDuration(t, locale, step) })}
-      {rateWindow ? ` ∙ ${t("chart.rate_window", { window: fmtDuration(t, locale, rateWindow) })}` : ""}
+      {rateWindow ? <><Sep />{t("chart.rate_window", { window: fmtDuration(t, locale, rateWindow) })}</> : null}
     </span>
   );
 }

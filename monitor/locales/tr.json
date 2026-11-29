@@ -106,7 +106,7 @@
     "step": "adım {step}",
     "rate_window": "hız penceresi {window}",
     "gap": "veri yok",
-    "wan_band": "WAN kesik ∙ {node}"
+    "wan_band": "WAN kesik – {node}"
   },
   "units": {
     "per_second": "{value} {unit}/sn",
@@ -212,7 +212,7 @@
     "power": "Güç",
     "current": "Akım",
     "voltage": "Voltaj",
-    "summary_title": "Mimari ve TLS'e göre enerji ∙ {range}",
+    "summary_title": "Mimari ve TLS'e göre enerji – {range}",
     "energy_mwh": "Enerji (mWh)",
     "duration": "Kapsanan süre",
     "avg_mw": "Ortalama güç (mW)",
@@ -530,8 +530,8 @@
     "nodewatch": "Düğüm izleyici"
   },
   "transit": {
-    "esp32_field": "ESP32 ∙ saha",
-    "esp32_climate": "ESP32 ∙ iklim"
+    "esp32_field": "ESP32 – saha",
+    "esp32_climate": "ESP32 – iklim"
   },
   "calendar": {
     "title": "Koşu takvimi",

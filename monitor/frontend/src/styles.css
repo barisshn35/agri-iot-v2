@@ -243,6 +243,7 @@
   button:not(:disabled), select:not(:disabled), [role="tab"] { cursor: pointer; }
   a { text-underline-offset: 3px; }
   .num { font-variant-numeric: tabular-nums; }
+  .sep { display: inline-block; width: 0.25em; height: 0.25em; margin: 0 0.45em; border-radius: 9999px; background: currentColor; opacity: 0.6; vertical-align: 0.2em; }
   h1, h2, h3, h4, h5, h6, th, b, strong { font-weight: 600; }
   svg text { font-family: var(--font-sans); }
   .wrap-anywhere { overflow-wrap: anywhere; }

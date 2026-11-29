@@ -119,7 +119,7 @@ function Label({ s, healthText, subtitle }: { s: MapStation; healthText: string;
             <text x={anchor === "end" ? x - 14 : tx} y={y} textAnchor={anchor === "middle" ? "start" : anchor} fontSize={12}
               fill={sv.state === "down" ? "var(--critical)" : sv.state === "running" ? "var(--ink-2)" : "var(--muted)"}
               fontWeight={sv.state === "down" ? 600 : 400}>
-              {`${jobLabel(t, sv.job)} ∙ ${serviceLabel(t, sv.state)}`}
+              {`${jobLabel(t, sv.job)} – ${serviceLabel(t, sv.state)}`}
             </text>
           </g>
         );

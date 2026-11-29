@@ -34,8 +34,10 @@ describe("type system", () => {
     expect(imports).toEqual(["overpass 400", "overpass 600", "overpass 800", "overpass-mono 400", "overpass-mono 600"]);
   });
 
-  it("never uses U+00B7, whose Overpass glyph has no advance width", () => {
-    for (const { path, text } of sources) expect(text.includes("·"), path).toBe(false);
-    for (const name of ["tr.json", "en.json"]) expect(readFileSync(join(LOCALES, name), "utf8").includes("·"), name).toBe(false);
+  it("draws the separator with CSS instead of a dot glyph", () => {
+    const dots = /[·∙•]/;
+    for (const { path, text } of sources) expect(dots.test(text), path).toBe(false);
+    for (const name of ["tr.json", "en.json"]) expect(dots.test(readFileSync(join(LOCALES, name), "utf8")), name).toBe(false);
+    expect(css).toMatch(/\.sep \{[^}]*border-radius: 9999px;[^}]*background: currentColor;/);
   });
 });

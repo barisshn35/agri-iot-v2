@@ -6,7 +6,7 @@ import { seriesVar } from "../lib/theme";
 import { useApi } from "../lib/time";
 import { MarkerLegend, Plot, type PlotMarker, type PlotSeries, type Row } from "../components/RunCharts";
 import { Legend, swatches } from "../components/ChartParts";
-import { Button, EmptyState, ErrorState, Mono, Panel, Segmented, SelectField, Skeleton, SCROLL_FOCUS, scrollable } from "../components/ui";
+import { Button, EmptyState, ErrorState, Mono, Panel, Segmented, SelectField, Skeleton, SCROLL_FOCUS, scrollable, Sep } from "../components/ui";
 
 type Text = { en: string; tr: string };
 type Rq = "rq1_performance" | "rq2_resilience" | "rq3_cost_security";
@@ -117,7 +117,7 @@ function ChartBlock({ chart, output, rq, lang }: { chart: Chart; output: string;
     }));
     body = (
       <>
-        <p className="mb-2 text-sm text-ink-2">{`${chart.y_axis?.label[lang] ?? ""} ∙ ${chart.x_axis?.label[lang] ?? ""}`}</p>
+        <p className="mb-2 text-sm text-ink-2">{chart.y_axis?.label[lang] ?? ""}<Sep />{chart.x_axis?.label[lang] ?? ""}</p>
         <Plot
           kind={chart.kind}
           data={rows}

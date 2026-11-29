@@ -98,7 +98,7 @@ export function Network3D({ data, still, loader = defaultLoader, onFallback }: {
     topology: data.topology, vms: data.vms, mode: data.mode, placement: data.placement, wanState: data.run.wan_state,
     rates: { "field-net": data.rates?.["field-net"] ?? null, "wan-a": data.rates?.["wan-a"] ?? null, "wan-b": data.rates?.["wan-b"] ?? null },
   }), [data]);
-  const labels = useMemo(() => Object.fromEntries(scene.nodes.map((n) => [n.name, n.kind === "esp32" ? n.name : `${n.name} ∙ ${healthLabel(t, n.health)}`])), [scene, t]);
+  const labels = useMemo(() => Object.fromEntries(scene.nodes.map((n) => [n.name, n.kind === "esp32" ? n.name : `${n.name} – ${healthLabel(t, n.health)}`])), [scene, t]);
   const shownCamera: CameraName = still ? "iso" : camera;
   return (
     <div className="flex flex-col gap-3">

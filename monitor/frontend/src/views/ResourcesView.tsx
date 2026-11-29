@@ -6,7 +6,7 @@ import { prefs } from "../lib/prefs";
 import { bytes, levelOf, sortServers, sparkline, type Level, type Server } from "../lib/resources";
 import { useApi } from "../lib/time";
 import { HealthBadge } from "../components/StatusParts";
-import { EmptyState, ErrorState, Mono, Segmented, Skeleton, StatusBadge, SCROLL_FOCUS, meterProps, scrollable } from "../components/ui";
+import { EmptyState, ErrorState, Mono, Segmented, Skeleton, StatusBadge, SCROLL_FOCUS, meterProps, scrollable, Sep } from "../components/ui";
 
 interface ResourcesResp { available: boolean; servers: Server[]; ts: number }
 
@@ -94,7 +94,7 @@ function Card({ s }: { s: Server }) {
           <ul className="mt-1 flex flex-col gap-0.5">
             {s.containers.top.map((c) => (
               <li key={c.name} className="flex justify-between gap-2"><Mono>{c.name}</Mono>
-                <span className="num text-ink-2">{show(c.cpu_cores, (v) => fmtPct(locale, v * 100, 0))} ∙ {bytes(locale, c.memory_bytes)}</span></li>
+                <span className="num text-ink-2">{show(c.cpu_cores, (v) => fmtPct(locale, v * 100, 0))}<Sep />{bytes(locale, c.memory_bytes)}</span></li>
             ))}
           </ul>
         )}

@@ -73,7 +73,7 @@ export function ServiceChip({ service }: { service: ServiceRow }) {
     <StatusBadge
       status={SERVICE_TONE[service.state]}
       icon={SERVICE_ICON[service.state]}
-      label={`${jobLabel(t, service.job)} ∙ ${serviceLabel(t, service.state)}`}
+      label={`${jobLabel(t, service.job)} – ${serviceLabel(t, service.state)}`}
     />
   );
 }

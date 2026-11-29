@@ -10,7 +10,7 @@ import { IndicativeNote, RunStateNote, type RunCurrent } from "../components/Run
 import { FieldBoard, type FieldNodes } from "../components/FieldBoard";
 import { TimeChart, type ChartBand, type ChartLane, type ChartSeries, type Point } from "../components/TimeChart";
 import { Legend, StepNote, swatches, useChartWidth, type LegendItem } from "../components/ChartParts";
-import { Button, EmptyState, ErrorState, Mono, Panel, Segmented, Skeleton, StatusBadge, SCROLL_FOCUS, scrollable } from "../components/ui";
+import { Button, EmptyState, ErrorState, Mono, Panel, Segmented, Skeleton, StatusBadge, SCROLL_FOCUS, scrollable, Sep } from "../components/ui";
 
 interface Win { start: number; end: number; step: number }
 interface Wan { node: string; start: number; end: number | null }
@@ -144,7 +144,7 @@ function SensorPanel<M extends string>({ device, title, metrics, keys, prefKey, 
   return (
     <Panel
       title={title}
-      meta={<>{rangeLabel(t, range)}{d && <>{" ∙ "}<StepNote step={d.step} /></>}</>}
+      meta={<>{rangeLabel(t, range)}{d && <><Sep /><StepNote step={d.step} /></>}</>}
       actions={<Segmented<M> label={t("field.metric")} hideLabel value={metric} onChange={setMetric} options={metrics.map((m) => ({ value: m, label: t(keys[m]) }))} />}
     >
       <div ref={ref}>
@@ -211,7 +211,7 @@ function PowerPanel() {
   return (
     <Panel
       title={t("energy.title")}
-      meta={<><IndicativeNote />{d && <>{" ∙ "}<StepNote step={d.step} /></>}</>}
+      meta={<><IndicativeNote />{d && <><Sep /><StepNote step={d.step} /></>}</>}
       actions={<Segmented<PowerMetric> label={t("energy.metric")} hideLabel value={metric} onChange={setMetric} options={POWER_METRICS.map((m) => ({ value: m, label: t(POWER_KEY[m]) }))} />}
     >
       <div ref={ref}>

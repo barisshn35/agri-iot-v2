@@ -10,7 +10,7 @@ import { Legend, StepNote, swatches, useChartWidth } from "../components/ChartPa
 import { BrokersPanel, ContainersPanel } from "./InfraParts";
 import { IngestView } from "./IngestView";
 import { RunStateNote, type RunCurrent } from "../components/RunParts";
-import { EmptyState, ErrorState, Meter, Mono, Panel, Segmented, Skeleton, StatusBadge, SCROLL_FOCUS, scrollable } from "../components/ui";
+import { EmptyState, ErrorState, Meter, Mono, Panel, Segmented, Skeleton, StatusBadge, SCROLL_FOCUS, scrollable, Sep } from "../components/ui";
 
 interface VmRow { vm: string; up: boolean | null; cpu: number | null; ram: number | null; net_tx: number | null; net_rx: number | null; offset_ms: number | null; disk: number | null; steal: number | null; freq_ppm: number | null }
 interface JobRow { job: string; up: number; total: number }
@@ -154,7 +154,7 @@ export function VmsView() {
             {rangeLabel(t, range)}
             {series.data && (
               <>
-                {" ∙ "}
+                <Sep />
                 <StepNote step={series.data.step} rateWindow={metric === "ram" || metric === "disk" || metric === "offset_ms" || metric === "freq_ppm" ? undefined : series.data.rate_window} />
               </>
             )}

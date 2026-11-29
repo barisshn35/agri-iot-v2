@@ -3,7 +3,7 @@ import { fmtTime, timeZoneLabel } from "../lib/format";
 import { rangeLabel, refreshLabel } from "../lib/labels";
 import { useTheme, type ThemeMode } from "../lib/theme";
 import { RANGES, REFRESHES, useTime, type RangeKey, type RefreshKey } from "../lib/time";
-import { Button, Icon, SelectField, type IconName } from "./ui";
+import { Button, Icon, SelectField, Sep, type IconName } from "./ui";
 
 const LANG_NAME: Record<Lang, string> = { tr: "lang.tr", en: "lang.en" };
 const LANG_SHORT: Record<Lang, string> = { tr: "lang.tr_short", en: "lang.en_short" };
@@ -97,7 +97,7 @@ export function TimeControls() {
           {t("time.timezone", { tz: tz.name, offset: tz.offset })}
           {lastUpdated !== null && (
             <>
-              {" ∙ "}
+              <Sep />
               <span className="num">{t("time.updated", { time: fmtTime(locale, lastUpdated) })}</span>
             </>
           )}
