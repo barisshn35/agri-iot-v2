@@ -75,7 +75,7 @@ const TABLE: Record<string, string> = {
 
 function make(map: Record<string, string>) {
   return (t: T, code: string | null | undefined): string => {
-    if (code === null || code === undefined) return "–";
+    if (code === null || code === undefined) return "—";
     const key = map[code];
     return key ? t(key) : code;
   };
@@ -100,3 +100,36 @@ export const wanLabel = make(WAN);
 export const sourceLabel = make(SOURCE);
 export const rejectLabel = make(REJECT);
 export const tableLabel = make(TABLE);
+
+const RUN_REASONS: [string, string][] = [
+  ["panel holds a broker connection", "run_reason.panel_connected"],
+  ["broker connection open at warm-up end", "run_reason.panel_connected"],
+  ["panel state unreachable", "run_reason.panel_unreachable"],
+  ["clock above", "run_reason.clock"],
+  ["store-and-forward setting not verified", "run_reason.store_forward"],
+  ["anomaly mode check failed", "run_reason.anomaly_mode"],
+  ["upstream sync check failed", "run_reason.sync"],
+  ["configuration not", "run_reason.config"],
+  ["node-config.sh gave no cfg", "run_reason.config"],
+  ["firmware not as planned", "run_reason.firmware"],
+  ["wifi_txpower", "run_reason.wifi_txpower"],
+  ["messages of another run", "run_reason.foreign"],
+  ["network profile not as planned", "run_reason.profile"],
+  ["broker sessions not empty", "run_reason.sessions"],
+  ["infrastructure not running", "run_reason.infra"],
+  ["placement check", "run_reason.placement"],
+  ["fault.sh", "run_reason.fault_script"],
+  ["outage.sh", "run_reason.fault_script"],
+  ["stopped by the operator", "run_reason.stopped"],
+];
+const STATUS_PREFIX = /^(invalid|failed|interrupted|incomplete): ?/i;
+
+export function runReasonLabel(t: T, raw: string | null | undefined): string {
+  if (!raw) return "—";
+  const parts = raw.split(" | ").map((part) => {
+    const text = part.replace(STATUS_PREFIX, "");
+    const hit = RUN_REASONS.find(([prefix]) => text.startsWith(prefix));
+    return hit ? t(hit[1]) : text;
+  });
+  return [...new Set(parts)].join("; ");
+}

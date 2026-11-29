@@ -9,7 +9,7 @@ const LANG_NAME: Record<Lang, string> = { tr: "lang.tr", en: "lang.en" };
 const LANG_SHORT: Record<Lang, string> = { tr: "lang.tr_short", en: "lang.en_short" };
 
 const GROUP = { light: "bg-surface-2", bar: "bg-white/10" };
-const ON = { light: "bg-surface font-bold text-ink ring-1 ring-line-strong", bar: "bg-bar-ink font-bold text-bar" };
+const ON = { light: "bg-surface font-semibold text-ink ring-1 ring-line-strong", bar: "bg-bar-ink font-semibold text-bar" };
 const OFF = { light: "text-ink-2 hover:text-ink", bar: "text-bar-ink-2 hover:text-bar-ink" };
 
 export function LangSwitch({ onBar = false }: { onBar?: boolean }) {
@@ -23,7 +23,7 @@ export function LangSwitch({ onBar = false }: { onBar?: boolean }) {
           type="button"
           lang={l}
           aria-pressed={lang === l}
-          aria-label={t(LANG_NAME[l])}
+          aria-label={`${t(LANG_SHORT[l])}, ${t(LANG_NAME[l])}`}
           title={t(LANG_NAME[l])}
           onClick={() => setLang(l)}
           className={`min-h-9 min-w-10 rounded-md px-2 text-sm transition-colors duration-150 ${
@@ -97,7 +97,7 @@ export function TimeControls() {
           {t("time.timezone", { tz: tz.name, offset: tz.offset })}
           {lastUpdated !== null && (
             <>
-              {" · "}
+              {" ∙ "}
               <span className="num">{t("time.updated", { time: fmtTime(locale, lastUpdated) })}</span>
             </>
           )}

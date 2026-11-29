@@ -1,4 +1,6 @@
-export const DASH = "—";
+import { DASH } from "./format";
+
+export { DASH };
 const MAX_FAULTS = 12;
 const MAX_FAULT_NAME = 40;
 

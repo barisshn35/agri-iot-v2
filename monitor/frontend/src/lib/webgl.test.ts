@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveView, webglSupported } from "./webgl";
+import { defaultView, resolveView, webglSupported } from "./webgl";
 
 describe("webglSupported", () => {
   it("is false where no WebGL context can be created, as in jsdom", () => {
@@ -23,5 +23,12 @@ describe("resolveView", () => {
     expect(resolveView("3d", true)).toBe("3d");
     expect(resolveView("layers", false)).toBe("layers");
     expect(resolveView("bogus", true)).toBe("map");
+  });
+});
+
+describe("defaultView", () => {
+  it("opens the layers on a narrow screen and the map elsewhere", () => {
+    expect(defaultView(390)).toBe("layers");
+    expect(defaultView(1440)).toBe("map");
   });
 });

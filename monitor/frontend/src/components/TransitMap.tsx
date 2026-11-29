@@ -58,7 +58,7 @@ function LineTag({ seg, label }: { seg: MapSegment; label: string }) {
   return (
     <g transform={`translate(${x} ${ty})`}>
       <rect x={-w / 2} y={-11} width={w} height={22} rx={11} fill={LINE_VAR[seg.kind]} />
-      <text textAnchor="middle" y={4.5} fontSize={12.5} fontWeight={700} fill={`var(--tag-${seg.kind})`}>{label}</text>
+      <text textAnchor="middle" y={4.5} fontSize={12} fontWeight={600} fill={`var(--tag-${seg.kind})`}>{label}</text>
     </g>
   );
 }
@@ -106,9 +106,9 @@ function Label({ s, healthText, subtitle }: { s: MapStation; healthText: string;
   const tone = s.health === "down" ? "var(--critical)" : s.health === "unreachable" ? "var(--warning)" : "var(--muted)";
   return (
     <g>
-      <text x={x} y={baseY} textAnchor={anchor} fontSize={17} fontWeight={800} fill="var(--ink)">
+      <text x={x} y={baseY} textAnchor={anchor} fontSize={18} fontWeight={800} fill="var(--ink)">
         {s.name}
-        <tspan dx={8} fontSize={12.5} fontWeight={600} fill={tone}>{healthText}</tspan>
+        <tspan dx={8} fontSize={12} fontWeight={600} fill={tone}>{healthText}</tspan>
       </text>
       {subtitle && <text x={x} y={baseY + 16} textAnchor={anchor} fontSize={12} fill="var(--muted)">{subtitle}</text>}
       {shown.map((sv, i) => {
@@ -116,10 +116,10 @@ function Label({ s, healthText, subtitle }: { s: MapStation; healthText: string;
         return (
           <g key={sv.job}>
             <Glyph state={sv.state} x={anchor === "end" ? x - 4 : gx} y={y - 4} />
-            <text x={anchor === "end" ? x - 14 : tx} y={y} textAnchor={anchor === "middle" ? "start" : anchor} fontSize={12.5}
+            <text x={anchor === "end" ? x - 14 : tx} y={y} textAnchor={anchor === "middle" ? "start" : anchor} fontSize={12}
               fill={sv.state === "down" ? "var(--critical)" : sv.state === "running" ? "var(--ink-2)" : "var(--muted)"}
-              fontWeight={sv.state === "down" ? 700 : 400}>
-              {`${jobLabel(t, sv.job)} ·\u2009${serviceLabel(t, sv.state)}`}
+              fontWeight={sv.state === "down" ? 600 : 400}>
+              {`${jobLabel(t, sv.job)} ∙ ${serviceLabel(t, sv.state)}`}
             </text>
           </g>
         );

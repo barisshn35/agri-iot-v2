@@ -16,7 +16,8 @@
     "compare_short": "Kıyas",
     "network": "Ağ",
     "alerts": "Uyarılar",
-    "resources": "Kaynaklar"
+    "resources": "Kaynaklar",
+    "more": "Diğer"
   },
   "page": {
     "field": "Tarla",
@@ -103,9 +104,9 @@
     "legend": "Gösterge",
     "aria": "{title} grafiği, {count} seri, {range}. Değerler bu sayfadaki tabloda listelenir.",
     "step": "adım {step}",
-    "rate_window": "rate penceresi {window}",
+    "rate_window": "hız penceresi {window}",
     "gap": "veri yok",
-    "wan_band": "WAN kesik · {node}"
+    "wan_band": "WAN kesik ∙ {node}"
   },
   "units": {
     "per_second": "{value} {unit}/sn",
@@ -148,10 +149,11 @@
     "offset_long": "chrony saat sapması",
     "disk_long": "Disk doluluğu, en dolu dosya sistemi",
     "steal_long": "CPU steal",
-    "health_title": "Saat, disk ve steal",
+    "health_title": "Saat, disk ve CPU steal",
     "health_meta": "Güncel değerler",
     "freq": "Saat frekansı",
-    "freq_long": "chrony frekans düzeltmesi"
+    "freq_long": "chrony frekans düzeltmesi",
+    "no_data": "Veri yok"
   },
   "field": {
     "wan_state": "WAN {state}",
@@ -210,7 +212,7 @@
     "power": "Güç",
     "current": "Akım",
     "voltage": "Voltaj",
-    "summary_title": "Mimari ve TLS'e göre enerji · {range}",
+    "summary_title": "Mimari ve TLS'e göre enerji ∙ {range}",
     "energy_mwh": "Enerji (mWh)",
     "duration": "Kapsanan süre",
     "avg_mw": "Ortalama güç (mW)",
@@ -302,7 +304,7 @@
     "tagline": "Edge, fog ve cloud test ortamı tek bir ağ haritasında: neyin hizmette, neyin beklemede olduğu ve neyin sana ihtiyaç duyduğu."
   },
   "targets": {
-    "title": "Kazıma hedefleri",
+    "title": "Scrape hedefleri",
     "meta": "Prometheus işi başına hedefler (file_sd)",
     "job": "İş",
     "up_total": "Çalışan / toplam",
@@ -528,8 +530,8 @@
     "nodewatch": "Düğüm izleyici"
   },
   "transit": {
-    "esp32_field": "ESP32 · saha",
-    "esp32_climate": "ESP32 · iklim"
+    "esp32_field": "ESP32 ∙ saha",
+    "esp32_climate": "ESP32 ∙ iklim"
   },
   "calendar": {
     "title": "Koşu takvimi",
@@ -661,10 +663,31 @@
     "disk": "Disk alanı",
     "net": "Ağ",
     "load": "Yük / çekirdek",
-    "steal": "CPU çalınma",
+    "steal": "CPU steal",
     "offset": "Saat sapması",
     "uptime": "Çalışma süresi",
     "containers": "Konteyner: {count}",
     "table_caption": "Her sunucunun anlık kaynakları"
+  },
+  "a11y": {
+    "scroll_table": "Kaydırılabilir tablo"
+  },
+  "run_reason": {
+    "panel_connected": "Panel koşu sırasında brokera bağlıydı",
+    "panel_unreachable": "Panel durumu okunamadı; karışmazlık gösterilemiyor",
+    "clock": "Saat sapması eşiğin üstünde",
+    "store_forward": "Store-and-forward ayarı doğrulanamadı",
+    "anomaly_mode": "Anomali modu denetimi kaldı",
+    "sync": "Üst akış eşzamanlama denetimi kaldı",
+    "config": "Düğüm yapılandırması plandaki gibi değil",
+    "firmware": "Firmware plandaki gibi değil",
+    "wifi_txpower": "Wi-Fi verici gücü uygulanmadı ya da korunmadı",
+    "foreign": "Başka bir koşunun mesajları geldi",
+    "profile": "Ağ profili plandaki gibi değil",
+    "sessions": "Broker oturumları servislerden önce boş değildi",
+    "infra": "Altyapı servislerden önce çalışmıyordu",
+    "placement": "Yerleşim denetimi kaldı",
+    "fault_script": "Kesinti betiği hatayla bitti",
+    "stopped": "Operatör tarafından durduruldu"
   }
 }

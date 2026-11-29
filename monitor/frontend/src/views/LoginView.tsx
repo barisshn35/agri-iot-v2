@@ -64,7 +64,7 @@ export function LoginView() {
       <header className="flex flex-wrap items-center justify-between gap-3 bg-bar px-4 py-2 text-bar-ink sm:px-6">
         <span className="flex min-h-10 items-center gap-2.5 font-extrabold tracking-tight">
           <LeafMark size={28} onBar />
-          <span className="text-[17px]">{t("app.title")}</span>
+          <span className="text-lg">{t("app.title")}</span>
         </span>
         <div className="flex items-center gap-2">
           <LangSwitch onBar />
@@ -96,7 +96,7 @@ export function LoginView() {
               </div>
             )}
             <div>
-              <label htmlFor={userId} className="mb-1.5 block text-sm font-medium text-ink">{t("login.username")}</label>
+              <label htmlFor={userId} className="mb-1.5 block text-sm text-ink">{t("login.username")}</label>
               <input
                 id={userId}
                 name="username"
@@ -113,7 +113,7 @@ export function LoginView() {
               />
             </div>
             <div>
-              <label htmlFor={passId} className="mb-1.5 block text-sm font-medium text-ink">{t("login.password")}</label>
+              <label htmlFor={passId} className="mb-1.5 block text-sm text-ink">{t("login.password")}</label>
               <div className="relative">
                 <input
                   id={passId}
@@ -141,7 +141,7 @@ export function LoginView() {
             <button
               type="submit"
               disabled={busy || locked}
-              className="flex min-h-11 w-full items-center justify-center rounded-md bg-accent px-4 font-bold text-on-accent transition-colors duration-150 hover:bg-accent-hover active:scale-[0.99] disabled:opacity-60"
+              className="flex min-h-11 w-full items-center justify-center rounded-md bg-accent px-4 font-semibold text-on-accent transition-colors duration-150 hover:bg-accent-hover active:scale-[0.99] disabled:opacity-60"
             >
               {busy ? t("login.submitting") : t("login.submit")}
             </button>

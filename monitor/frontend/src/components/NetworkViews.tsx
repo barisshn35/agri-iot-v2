@@ -1,7 +1,7 @@
 import { useI18n } from "../i18n";
 import { healthLabel, jobLabel } from "../lib/labels";
 import { HealthBadge, ServiceChip, type StatusResp, type VmRow } from "./StatusParts";
-import { Mono } from "./ui";
+import { Mono, SCROLL_FOCUS, scrollable } from "./ui";
 
 const LAYER_KEY: Record<string, string> = {
   field: "layer.field", edge: "layer.edge", fog: "layer.fog", wan: "layer.wan", cloud: "layer.cloud", mgmt: "layer.mgmt",
@@ -56,9 +56,9 @@ export function LayerLanes({ data }: { data: StatusResp }) {
         return (
           <li key={layer} className={`grid gap-3 rounded-lg px-3 py-3 sm:grid-cols-[150px_1fr] ${lifted ? "bg-surface shadow-[0_6px_18px_-8px_rgba(0,0,0,0.35)] ring-2 ring-ink" : "bg-surface-2/60"}`}>
             <div>
-              <h3 className="text-xs font-bold uppercase tracking-[0.08em] text-ink">{t(LAYER_KEY[layer] ?? layer)}</h3>
+              <h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-ink">{t(LAYER_KEY[layer] ?? layer)}</h3>
               <p className="text-xs text-muted">{t(LAYER_NOTE[layer] ?? layer)}</p>
-              {lifted && <p className="mt-1.5 inline-block rounded-sm bg-ink px-1.5 py-0.5 text-xs font-bold text-on-accent">{t("layer.in_service")}</p>}
+              {lifted && <p className="mt-1.5 inline-block rounded-sm bg-ink px-1.5 py-0.5 text-xs font-semibold text-on-accent">{t("layer.in_service")}</p>}
             </div>
             <div className="flex flex-wrap gap-2">
               {rows.map((row) => <NodeTile key={row.vm} row={row} />)}
@@ -74,15 +74,15 @@ export function LayerLanes({ data }: { data: StatusResp }) {
 export function StatusTable({ data }: { data: StatusResp }) {
   const { t } = useI18n();
   return (
-    <div className="overflow-x-auto">
+    <div {...scrollable(t("a11y.scroll_table"))} className={`overflow-x-auto ${SCROLL_FOCUS}`}>
       <table className="w-full border-collapse text-sm">
         <caption className="sr-only">{t("network.table_caption")}</caption>
         <thead>
           <tr className="border-b border-line-strong text-left text-xs uppercase tracking-[0.06em] text-ink-2">
-            <th scope="col" className="py-2 pr-4 font-bold">{t("network.col_vm")}</th>
-            <th scope="col" className="py-2 pr-4 font-bold">{t("network.col_layer")}</th>
-            <th scope="col" className="py-2 pr-4 font-bold">{t("network.col_health")}</th>
-            <th scope="col" className="py-2 font-bold">{t("network.col_services")}</th>
+            <th scope="col" className="py-2 pr-4 font-semibold">{t("network.col_vm")}</th>
+            <th scope="col" className="py-2 pr-4 font-semibold">{t("network.col_layer")}</th>
+            <th scope="col" className="py-2 pr-4 font-semibold">{t("network.col_health")}</th>
+            <th scope="col" className="py-2 font-semibold">{t("network.col_services")}</th>
           </tr>
         </thead>
         <tbody>

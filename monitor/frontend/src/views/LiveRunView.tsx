@@ -6,7 +6,7 @@ import { phaseLabel, wanLabel } from "../lib/labels";
 import { latest, messageRate, missing, type LiveWindow } from "../lib/runstats";
 import { useApi } from "../lib/time";
 import { PhaseCalendar } from "../components/PhaseCalendar";
-import { RunStateNote, type RunCurrent } from "../components/RunParts";
+import { IndicativeBadge, RunStateNote, type RunCurrent } from "../components/RunParts";
 import { Plot, type PlotBand, type Row } from "../components/RunCharts";
 import { EmptyState, ErrorState, Mono, Skeleton } from "../components/ui";
 
@@ -25,9 +25,9 @@ function Kpi({ label, value, note, tone = "neutral" }: { label: string; value: s
   const color = value === DASH ? "text-muted" : tone === "critical" ? "text-critical" : tone === "warning" ? "text-warning" : "text-ink";
   return (
     <div className="min-w-0 px-4 py-3">
-      <dt className="text-xs font-bold uppercase tracking-[0.08em] text-ink-2">{label}</dt>
+      <dt className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-2">{label}</dt>
       <dd className={`num mt-1 text-3xl font-extrabold leading-tight ${color}`}>{value}</dd>
-      {note && <p className="mt-0.5 text-xs text-muted">{note}</p>}
+      {note && <dd className="mt-0.5 text-xs text-muted">{note}</dd>}
     </div>
   );
 }
@@ -35,8 +35,8 @@ function Kpi({ label, value, note, tone = "neutral" }: { label: string; value: s
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="min-w-0">
-      <dt className="text-xs font-bold uppercase tracking-[0.08em] text-ink-2">{label}</dt>
-      <dd className="mt-0.5 font-bold text-ink wrap-anywhere">{children}</dd>
+      <dt className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-2">{label}</dt>
+      <dd className="mt-0.5 font-semibold text-ink wrap-anywhere">{children}</dd>
     </div>
   );
 }
@@ -75,7 +75,7 @@ export function LiveRunView() {
 
   const chart = (key: string, title: string, series: { key: string; label: string; color: string; dash?: string }[], kind: "line" | "bar", yFormat: (v: number) => string) => (
     <section key={key} aria-label={title} className="rounded-xl border border-line bg-surface p-4">
-      <h3 className="mb-3 font-bold text-ink">{title}</h3>
+      <h3 className="mb-3 font-semibold text-ink">{title}</h3>
       <Plot kind={kind} data={rows} xKey="t" xNumeric domain={span} series={series} bands={bands}
         xFormat={(v: number) => fmtTime(locale, v)} yFormat={yFormat} ariaLabel={title} />
     </section>
@@ -83,10 +83,7 @@ export function LiveRunView() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-warning bg-warning-soft px-4 py-2.5">
-        <p className="font-extrabold text-ink">{t("run.indicative")}</p>
-        <p className="text-sm text-ink-2">{t("run.indicative_hint")}</p>
-      </div>
+      <IndicativeBadge hint />
       <RunStateNote current={c} />
       {!c.active ? (
         <div className="rounded-xl border border-line bg-surface p-4"><EmptyState title={t("run.idle")} hint={t("run.idle_hint")} /></div>
@@ -94,7 +91,7 @@ export function LiveRunView() {
         <>
           <section aria-labelledby="run-id" className="grid gap-4 rounded-xl border border-line bg-surface p-4 lg:grid-cols-[minmax(0,1fr)_auto]">
             <div className="min-w-0">
-              <p className="text-xs font-bold uppercase tracking-[0.08em] text-ink-2">{t("run.run_id")}</p>
+              <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-2">{t("run.run_id")}</p>
               <h2 id="run-id" className="font-mono text-2xl font-semibold text-ink wrap-anywhere">{c.run_id ?? DASH}</h2>
               <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 xl:grid-cols-6">
                 <Fact label={t("run.matrix")}>{live.data?.matrix ? <Mono>{live.data.matrix}</Mono> : DASH}</Fact>
@@ -114,7 +111,7 @@ export function LiveRunView() {
             </div>
             <div className="flex items-end gap-6 lg:flex-col lg:items-end lg:justify-between">
               <div className="lg:text-right">
-                <p className="text-xs font-bold uppercase tracking-[0.08em] text-ink-2">{t("run.progress")}</p>
+                <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-2">{t("run.progress")}</p>
                 <p className="num text-3xl font-extrabold text-ink">
                   {c.done === null || c.total === null ? DASH : `${fmtInt(locale, c.done)} / ${fmtInt(locale, c.total)}`}
                 </p>

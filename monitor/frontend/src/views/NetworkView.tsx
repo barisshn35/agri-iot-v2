@@ -4,7 +4,7 @@ import { DASH } from "../lib/fieldfmt";
 import { fmtRate } from "../lib/format";
 import { rangeLabel, wanLabel } from "../lib/labels";
 import { useApi, useTime } from "../lib/time";
-import { Legend, swatches, useChartWidth } from "../components/ChartParts";
+import { Legend, fallbackWidth, swatches, useChartWidth } from "../components/ChartParts";
 import { RunStateNote, type RunCurrent } from "../components/RunParts";
 import { TimeChart, type ChartSeries, type Point } from "../components/TimeChart";
 import { EmptyState, ErrorState, Mono, Panel, Skeleton, StatusBadge } from "../components/ui";
@@ -28,7 +28,7 @@ const LINE: Record<string, { colorVar: string; dash?: number[] }> = {
 function Figure({ label, value, swatch }: { label: string; value: string; swatch?: string }) {
   return (
     <div className="min-w-0 px-4 py-3">
-      <dt className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.08em] text-ink-2">
+      <dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.08em] text-ink-2">
         {swatch && <span aria-hidden="true" className={`swatch inline-block h-1.5 w-5 rounded-full ${swatch}`} />}
         {label}
       </dt>
@@ -41,7 +41,7 @@ export function NetworkView() {
   const { t, locale } = useI18n();
   const { range } = useTime();
   const [chartRef, width] = useChartWidth();
-  const q = useApi<NetworkResp>("/api/network", { range, points: width });
+  const q = useApi<NetworkResp>("/api/network", { range, points: width || fallbackWidth() });
   const run = useApi<RunCurrent>("/api/run/current");
   const d = q.data;
   const rate = useCallback((v: number | null) => (v === null ? DASH : fmtRate(locale, t, v)), [locale, t]);
@@ -59,7 +59,7 @@ export function NetworkView() {
       {!d.available && <EmptyState title={t("errors.prometheus_unavailable")} />}
       <section aria-labelledby="profile-title" className="grid gap-4 rounded-xl border border-line bg-surface p-4 lg:grid-cols-[minmax(0,1fr)_auto]">
         <div>
-          <h2 id="profile-title" className="text-xs font-bold uppercase tracking-[0.08em] text-ink-2">{t("network.profile_title")}</h2>
+          <h2 id="profile-title" className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-2">{t("network.profile_title")}</h2>
           <dl className="mt-2 grid grid-cols-2 gap-6 sm:grid-cols-3">
             <div><dt className="text-sm text-ink-2">{t("network.profile_expected")}</dt><dd className="text-2xl font-extrabold text-ink">{d.profile.expected ?? DASH}</dd></div>
             <div><dt className="text-sm text-ink-2">{t("network.profile_actual")}</dt><dd className="text-2xl font-extrabold text-ink">{d.profile.actual ?? DASH}</dd></div>

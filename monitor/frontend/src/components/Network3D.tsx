@@ -63,15 +63,15 @@ function SidePanel({ data, name, onClose }: { data: StatusResp; name: string; on
             {row.services.map((s) => <li key={s.job}><ServiceChip service={s} /></li>)}
           </ul>
           <dl className="grid grid-cols-3 gap-2 text-sm">
-            <div><dt className="text-xs text-ink-2">{t("vm.cpu")}</dt><dd className="num font-bold text-ink">{show(m?.cpu, (v) => fmtPct(locale, v, 0))}</dd></div>
-            <div><dt className="text-xs text-ink-2">{t("vm.ram")}</dt><dd className="num font-bold text-ink">{show(m?.ram, (v) => fmtPct(locale, v, 0))}</dd></div>
-            <div><dt className="text-xs text-ink-2">{t("vm.offset")}</dt><dd className="num font-bold text-ink">{show(m?.offset_ms, (v) => t("units.ms", { value: fmtNum(locale, v, 2) }))}</dd></div>
+            <div><dt className="text-xs text-ink-2">{t("vm.cpu")}</dt><dd className="num font-semibold text-ink">{show(m?.cpu, (v) => fmtPct(locale, v, 0))}</dd></div>
+            <div><dt className="text-xs text-ink-2">{t("vm.ram")}</dt><dd className="num font-semibold text-ink">{show(m?.ram, (v) => fmtPct(locale, v, 0))}</dd></div>
+            <div><dt className="text-xs text-ink-2">{t("vm.offset")}</dt><dd className="num font-semibold text-ink">{show(m?.offset_ms, (v) => t("units.ms", { value: fmtNum(locale, v, 2) }))}</dd></div>
           </dl>
         </div>
       ) : (
         <div className="px-4 py-3 text-sm text-ink-2">
           <p>{t(node?.role === "climate" ? "transit.esp32_climate" : "transit.esp32_field")}</p>
-          <p className="mt-2 font-bold text-ink">
+          <p className="mt-2 font-semibold text-ink">
             {t("topology3d.last_message")} {last?.age == null ? DASH : fmtDuration(t, locale, last.age)}
           </p>
         </div>
@@ -98,7 +98,7 @@ export function Network3D({ data, still, loader = defaultLoader, onFallback }: {
     topology: data.topology, vms: data.vms, mode: data.mode, placement: data.placement, wanState: data.run.wan_state,
     rates: { "field-net": data.rates?.["field-net"] ?? null, "wan-a": data.rates?.["wan-a"] ?? null, "wan-b": data.rates?.["wan-b"] ?? null },
   }), [data]);
-  const labels = useMemo(() => Object.fromEntries(scene.nodes.map((n) => [n.name, n.kind === "esp32" ? n.name : `${n.name} · ${healthLabel(t, n.health)}`])), [scene, t]);
+  const labels = useMemo(() => Object.fromEntries(scene.nodes.map((n) => [n.name, n.kind === "esp32" ? n.name : `${n.name} ∙ ${healthLabel(t, n.health)}`])), [scene, t]);
   const shownCamera: CameraName = still ? "iso" : camera;
   return (
     <div className="flex flex-col gap-3">

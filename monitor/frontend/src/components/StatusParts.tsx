@@ -73,7 +73,7 @@ export function ServiceChip({ service }: { service: ServiceRow }) {
     <StatusBadge
       status={SERVICE_TONE[service.state]}
       icon={SERVICE_ICON[service.state]}
-      label={`${jobLabel(t, service.job)} ·\u2009${serviceLabel(t, service.state)}`}
+      label={`${jobLabel(t, service.job)} ∙ ${serviceLabel(t, service.state)}`}
     />
   );
 }
@@ -102,7 +102,7 @@ function Notice({ alert, mode }: { alert: StatusAlert; mode: Mode }) {
         <StatusBadge status={tone(alert.severity)} label={label} />
         {alert.source === "rule" && <span className="text-xs text-muted">{t("status.rule_on")}</span>}
       </span>
-      <span className="font-bold text-ink">{title}</span>
+      <span className="font-semibold text-ink">{title}</span>
       {why !== alert.job && why !== alert.name && <span className="text-sm text-ink-2">{why}</span>}
     </li>
   );
@@ -114,9 +114,9 @@ export function ServiceNotices({ data }: { data: StatusResp | null }) {
   return (
     <section aria-labelledby="notices-title" className="flex min-w-0 flex-col rounded-xl border border-line bg-surface">
       <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <h2 id="notices-title" className="font-bold text-ink">{t("alerts.title")}</h2>
+        <h2 id="notices-title" className="font-semibold text-ink">{t("alerts.title")}</h2>
         {count > 0 && (
-          <span className="rounded-full bg-critical px-2.5 py-0.5 text-sm font-bold text-on-critical">{t("alerts.active", { count })}</span>
+          <span className="rounded-full bg-critical px-2.5 py-0.5 text-sm font-semibold text-on-critical">{t("alerts.active", { count })}</span>
         )}
       </header>
       {!data ? null : !data.available ? (
@@ -135,7 +135,7 @@ export function ServiceNotices({ data }: { data: StatusResp | null }) {
               <li key={group.vm} className="px-4 py-3">
                 <h3 className="mb-2 flex items-center gap-2 text-ink">
                   <Icon name="server" size={16} className="shrink-0 text-ink-2" />
-                  {group.vm === "testbed" ? <span className="font-bold">{t("status.testbed")}</span> : <Mono>{group.vm}</Mono>}
+                  {group.vm === "testbed" ? <span className="font-semibold">{t("status.testbed")}</span> : <Mono>{group.vm}</Mono>}
                 </h3>
                 <ul className="flex flex-col gap-3">
                   {group.alerts.map((alert) => (

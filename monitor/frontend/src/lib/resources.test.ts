@@ -33,10 +33,11 @@ describe("sortServers", () => {
 
 describe("bytes", () => {
   it("formats gigabytes and smaller units, and a dash for nothing", () => {
-    expect(bytes(4e9)).toBe("4.0 GB");
-    expect(bytes(512e6)).toBe("512 MB");
-    expect(bytes(null)).toBe("—");
-    expect(bytes(2.5e12)).toBe("2.5 TB");
+    expect(bytes("en", 4e9)).toBe("4.0 GB");
+    expect(bytes("tr", 4e9)).toBe("4,0 GB");
+    expect(bytes("en", 512e6)).toBe("512 MB");
+    expect(bytes("en", null)).toBe("—");
+    expect(bytes("tr", 2.5e12)).toBe("2,5 TB");
   });
 });
 

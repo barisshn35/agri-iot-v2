@@ -1,5 +1,5 @@
 import type { Health } from "../components/StatusParts";
-import { DASH } from "./fieldfmt";
+import { fmtBytes } from "./format";
 
 export type Level = "critical" | "warning" | "neutral";
 export interface Server {
@@ -42,12 +42,8 @@ export function sortServers(servers: Server[], order: "layer" | "worst"): Server
   return servers.map((s, i) => [s, i] as const).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([s]) => s);
 }
 
-export function bytes(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return DASH;
-  if (value >= 1e12) return `${(value / 1e12).toFixed(1)} TB`;
-  if (value >= 1e9) return `${(value / 1e9).toFixed(1)} GB`;
-  if (value >= 1e6) return `${Math.round(value / 1e6)} MB`;
-  return `${Math.round(value / 1e3)} kB`;
+export function bytes(locale: string, value: number | null): string {
+  return fmtBytes(locale, value);
 }
 
 export function sparkline(points: [number, number][], width: number, height: number): string {

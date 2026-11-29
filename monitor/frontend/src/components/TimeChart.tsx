@@ -56,6 +56,18 @@ function diamond(ctx: CanvasRenderingContext2D, x: number, y: number, r: number)
   ctx.closePath();
 }
 
+export function useFontsReady(): boolean {
+  const fonts = typeof document === "undefined" ? undefined : document.fonts;
+  const [ready, setReady] = useState(() => !fonts || fonts.status === "loaded");
+  useEffect(() => {
+    if (ready || !fonts) return;
+    let live = true;
+    fonts.ready.then(() => { if (live) setReady(true); });
+    return () => { live = false; };
+  }, [ready, fonts]);
+  return ready;
+}
+
 export function TimeChart(p: Props) {
   const { locale, t } = useI18n();
   const { version } = useTheme();
@@ -89,6 +101,7 @@ export function TimeChart(p: Props) {
   }, [p.series, p.markers]);
 
   const hasData = p.series.some((s) => s.points.some(([, v]) => v !== null));
+  const fontsReady = useFontsReady();
 
   useEffect(() => {
     const p = latestProps.current;
@@ -271,7 +284,7 @@ export function TimeChart(p: Props) {
       plotRef.current = null;
       setHover(null);
     };
-  }, [data, hasData, version, locale, height, p.xMin, p.xMax, p.bands, p.lanes, p.markers, p.thresholds, p.series, p.yFormat, p.yMin, p.yMax]);
+  }, [data, hasData, fontsReady, version, locale, height, p.xMin, p.xMax, p.bands, p.lanes, p.markers, p.thresholds, p.series, p.yFormat, p.yMin, p.yMax]);
 
   if (!hasData) {
     return (
@@ -308,12 +321,12 @@ export function TimeChart(p: Props) {
           className="pointer-events-none absolute z-10 max-w-[260px] rounded-md border border-line bg-surface px-3 py-2 text-xs text-ink"
           style={tipStyle}
         >
-          <div className="mb-1 font-medium num">{fmtDateTime(locale, hx)}</div>
+          <div className="mb-1 num">{fmtDateTime(locale, hx)}</div>
           {rows.map(({ s, v }) => (
             <div key={s.id} className="flex items-center gap-2">
               <span className="swatch inline-block h-0.5 w-3 shrink-0" style={{ background: `var(${s.colorVar})` }} />
               <span className="min-w-0 flex-1 truncate">{s.label}</span>
-              <span className="num font-medium">{v === null ? t("chart.gap") : p.yFormat(v as number)}</span>
+              <span className="num">{v === null ? t("chart.gap") : p.yFormat(v as number)}</span>
             </div>
           ))}
           {anomaliesHere.map((m, i) => (

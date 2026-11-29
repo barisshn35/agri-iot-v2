@@ -6,7 +6,7 @@ import { seriesVar } from "../lib/theme";
 import { useApi } from "../lib/time";
 import { MarkerLegend, Plot, type PlotMarker, type PlotSeries, type Row } from "../components/RunCharts";
 import { Legend, swatches } from "../components/ChartParts";
-import { Button, EmptyState, ErrorState, Mono, Panel, Segmented, SelectField, Skeleton } from "../components/ui";
+import { Button, EmptyState, ErrorState, Mono, Panel, Segmented, SelectField, Skeleton, SCROLL_FOCUS, scrollable } from "../components/ui";
 
 type Text = { en: string; tr: string };
 type Rq = "rq1_performance" | "rq2_resilience" | "rq3_cost_security";
@@ -82,12 +82,12 @@ function ChartBlock({ chart, output, rq, lang }: { chart: Chart; output: string;
     body = <EmptyState title={t("compare.no_chart_data")} />;
   } else if (chart.kind === "table") {
     body = (
-      <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+      <div {...scrollable(t("a11y.scroll_table"))} className={`-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0 ${SCROLL_FOCUS}`}>
         <table className="w-full min-w-[480px] text-sm">
           <caption className="sr-only">{title}</caption>
           <thead>
             <tr className="border-b border-line text-left text-ink-2">
-              {(chart.columns ?? []).map((c) => <th key={c.key} scope="col" className="py-2 pr-3 font-medium">{c.label[lang]}</th>)}
+              {(chart.columns ?? []).map((c) => <th key={c.key} scope="col" className="py-2 pr-3 font-semibold">{c.label[lang]}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -95,7 +95,7 @@ function ChartBlock({ chart, output, rq, lang }: { chart: Chart; output: string;
               <tr key={i} className="border-b border-line last:border-0">
                 {(chart.columns ?? []).map((c) => {
                   const value = row[c.key];
-                  return <td key={c.key} className="num py-2 pr-3">{typeof value === "number" ? fmtNum(locale, value, 4) : value === null || value === undefined ? "–" : String(value)}</td>;
+                  return <td key={c.key} className="num py-2 pr-3">{typeof value === "number" ? fmtNum(locale, value, 4) : value === null || value === undefined ? "—" : String(value)}</td>;
                 })}
               </tr>
             ))}
@@ -117,7 +117,7 @@ function ChartBlock({ chart, output, rq, lang }: { chart: Chart; output: string;
     }));
     body = (
       <>
-        <p className="mb-2 text-sm text-ink-2">{`${chart.y_axis?.label[lang] ?? ""} · ${chart.x_axis?.label[lang] ?? ""}`}</p>
+        <p className="mb-2 text-sm text-ink-2">{`${chart.y_axis?.label[lang] ?? ""} ∙ ${chart.x_axis?.label[lang] ?? ""}`}</p>
         <Plot
           kind={chart.kind}
           data={rows}
@@ -174,7 +174,7 @@ export function ComparisonView() {
         <Segmented<Rq> label={t("compare.rq")} hideLabel value={rq} onChange={setRq} options={RQS.map((r) => ({ value: r, label: t(RQ_KEY[r]) }))} />
         {d?.manifest ? (
           <div className="mt-4 border-t border-line pt-3">
-            <h3 className="mb-2 font-medium text-ink">{t("compare.manifest", { file: d.manifest.file })}</h3>
+            <h3 className="mb-2 text-ink">{t("compare.manifest", { file: d.manifest.file })}</h3>
             <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-3">
               {d.manifest.fields.map((f) => (
                 <div key={f.key} className="flex min-w-0 gap-2">

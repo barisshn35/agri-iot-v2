@@ -2,12 +2,12 @@ import { useCallback, useMemo, useState } from "react";
 import { useI18n } from "../i18n";
 import { modeLabel, phaseLabel, wanLabel } from "../lib/labels";
 import { hashParam, screenshotMode } from "../lib/hashparams";
-import { resolveView, webglSupported, type NetworkView } from "../lib/webgl";
+import { defaultView, resolveView, webglSupported, type NetworkView } from "../lib/webgl";
 import { FallbackMap, Network3D } from "../components/Network3D";
 import { prefs } from "../lib/prefs";
 import { useApi } from "../lib/time";
 import { layoutTransit } from "../lib/transit";
-import { IndicativeNote, RunStateNote, type RunCurrent } from "../components/RunParts";
+import { IndicativeBadge, RunStateNote, type RunCurrent } from "../components/RunParts";
 import { LayerLanes, StatusTable } from "../components/NetworkViews";
 import { PhaseCalendar } from "../components/PhaseCalendar";
 import { ServiceNotices, type StatusResp } from "../components/StatusParts";
@@ -20,7 +20,7 @@ const PLACEMENT_LINE: Record<string, string> = { edge: "bg-l-field", fog: "bg-l-
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="min-w-0 px-4 py-3">
-      <dt className="text-xs font-bold uppercase tracking-[0.08em] text-ink-2">{label}</dt>
+      <dt className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-2">{label}</dt>
       <dd className="mt-1 text-lg font-extrabold leading-tight text-ink wrap-anywhere">{children}</dd>
     </div>
   );
@@ -52,7 +52,7 @@ export function OverviewView() {
   const { t } = useI18n();
   const q = useApi<StatusResp>("/api/status");
   const run = useApi<RunCurrent>("/api/run/current");
-  const [view, setView] = useState<View>(() => resolveView(hashParam("view") ?? prefs.get("overview_view") ?? "map", webglSupported()));
+  const [view, setView] = useState<View>(() => resolveView(hashParam("view") ?? prefs.get("overview_view") ?? defaultView(), webglSupported()));
   const [fallback, setFallback] = useState(false);
   const fallBack = useCallback(() => setFallback(true), []);
   const d = q.data;
@@ -72,7 +72,7 @@ export function OverviewView() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="rounded-sm border border-line-strong px-2 py-0.5 text-xs font-bold text-ink-2"><IndicativeNote /></p>
+        <IndicativeBadge />
         {d.run.run_id && (
           <p className="text-sm text-ink-2">
             {t("overview.run")} <Mono>{d.run.run_id}</Mono>
@@ -90,17 +90,17 @@ export function OverviewView() {
               <span aria-hidden="true" className={`swatch inline-block h-2 w-6 rounded-full ${PLACEMENT_LINE[d.placement] ?? "bg-ink"}`} />
               {d.placement}
             </span>
-          ) : "–"}
+          ) : "—"}
         </Fact>
-        <Fact label={t("overview.profile")}>{d.run.profile ?? "–"}</Fact>
-        <Fact label={t("overview.wan")}>{wan ? wanLabel(t, wan) : "–"}</Fact>
+        <Fact label={t("overview.profile")}>{d.run.profile ?? "—"}</Fact>
+        <Fact label={t("overview.wan")}>{wan ? wanLabel(t, wan) : "—"}</Fact>
       </dl>
       <PhaseCalendar phase={d.phase} outageS={d.run.condition?.outage_s ?? null} startedAt={d.run.phase_started_at}
         endsAt={d.run.phase_ends_at} now={d.ts} />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <section aria-labelledby="network-title" className="min-w-0 rounded-xl border border-line bg-surface">
           <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
-            <h2 id="network-title" className="font-bold text-ink">{t("network.title")}</h2>
+            <h2 id="network-title" className="font-semibold text-ink">{t("network.title")}</h2>
             <Segmented label={t("network.view")} hideLabel value={view} onChange={choose}
               options={[
                 { value: "map", label: t("network.view_map") },

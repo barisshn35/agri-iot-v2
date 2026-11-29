@@ -14,7 +14,7 @@ const BLOCK_CLS: Record<BlockState, string> = {
   done: "bg-surface-3 text-ink-2",
   current: "bg-ink text-on-accent",
   next: "bg-surface text-ink-2 ring-1 ring-inset ring-line-strong",
-  skipped: "bg-transparent text-muted ring-1 ring-inset ring-dashed ring-line",
+  skipped: "bg-transparent text-ink-2 ring-1 ring-inset ring-dashed ring-line-strong",
 };
 
 function clock(seconds: number): string {
@@ -33,15 +33,15 @@ export function PhaseCalendar({ phase, outageS, startedAt, endsAt, now }: {
   return (
     <section aria-label={t("calendar.title")} className="grid gap-4 rounded-xl border border-line bg-surface p-4 lg:grid-cols-[180px_1fr_200px] lg:items-center">
       <div>
-        <h2 className="text-xs font-bold uppercase tracking-[0.08em] text-ink-2">{t("calendar.title")}</h2>
+        <h2 className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-2">{t("calendar.title")}</h2>
         <p className="mt-1 text-sm text-muted">{t(STAGE_KEY[c.stage])}</p>
       </div>
-      <ol className="grid grid-cols-5 gap-1.5">
+      <ol className="grid grid-cols-1 gap-1.5 sm:grid-cols-5">
         {c.blocks.map((b) => (
           <li key={b.phase} aria-current={b.state === "current" ? "step" : undefined}
-            className={`relative flex min-h-14 flex-col justify-center overflow-hidden rounded-md px-3 py-2 ${BLOCK_CLS[b.state]}`}>
-            <span className="text-sm font-bold">{phaseLabel(t, b.phase)}</span>
-            <span className="text-xs opacity-80">
+            className={`relative flex min-h-10 min-w-0 flex-row items-center justify-between gap-2 overflow-hidden rounded-md px-3 py-2 sm:min-h-14 sm:flex-col sm:items-start sm:justify-center sm:gap-0 ${BLOCK_CLS[b.state]}`}>
+            <span className="min-w-0 text-sm font-semibold wrap-anywhere">{phaseLabel(t, b.phase)}</span>
+            <span className="text-xs">
               {b.state === "done" && t("calendar.done")}
               {b.state === "current" && t("calendar.now")}
               {b.state === "skipped" && t("calendar.no_outage")}
@@ -57,7 +57,7 @@ export function PhaseCalendar({ phase, outageS, startedAt, endsAt, now }: {
       <div className="lg:text-right">
         {c.remaining !== null ? (
           <>
-            <p className="text-xs font-bold uppercase tracking-[0.08em] text-ink-2">{t("calendar.remaining")}</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.08em] text-ink-2">{t("calendar.remaining")}</p>
             <p className="num text-3xl font-extrabold leading-tight text-ink">{clock(c.remaining)}</p>
           </>
         ) : (
