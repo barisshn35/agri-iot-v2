@@ -67,16 +67,16 @@ def prom_answer(topology: dict[str, Any], scenario: dict[str, Any], path: str, p
     if path == "/api/v1/query" and "agri_router_profile_info" in query:
         profile = scenario.get("router_profile") or (scenario.get("current") or {}).get("profile") or "clear"
         return {"status": "success", "data": {"resultType": "vector", "result": [{"metric": {"profile": profile}, "value": [now, "1"]}]}}
-    if path == "/api/v1/query" and "agri_wan_" in query:
+    if path == "/api/v1/query" and ("agri_wan_" in query or "agri_lt:wan" in query):
         if "sum by (iface)" in query:
             value = "0" if down or not running else "52000"
             result = [{"metric": {"iface": iface}, "value": [now, value]} for iface in ("wan-a", "wan-b")]
         else:
-            result = [{"metric": {"__name__": f"agri_wan_{d}_bytes_total", "iface": iface},
+            result = [{"metric": {"__name__": f"agri_wan_{d}_bytes_total", "iface": iface, "direction": d},
                        "value": [now, "0" if down or not running else str(rate)]}
                       for iface, d, rate in wan_rows()]
         return {"status": "success", "data": {"resultType": "vector", "result": result}}
-    if path == "/api/v1/query_range" and "agri_wan_" in query:
+    if path == "/api/v1/query_range" and ("agri_wan_" in query or "agri_lt:wan" in query):
         start, end, step = (float(params[k]) for k in ("start", "end", "step"))
         result = []
         for iface, d, rate in wan_rows():
@@ -86,7 +86,7 @@ def prom_answer(topology: dict[str, Any], scenario: dict[str, Any], path: str, p
                 wave = 1 + 0.25 * math.sin(t / 300 + len(iface) + len(d))
                 values.append([t, str(0 if (down and t > end - 120) or not running and t > end - 600 else round(rate * wave))])
                 t += step
-            result.append({"metric": {"__name__": f"agri_wan_{d}_bytes_total", "iface": iface}, "values": values})
+            result.append({"metric": {"__name__": f"agri_wan_{d}_bytes_total", "iface": iface, "direction": d}, "values": values})
         return {"status": "success", "data": {"resultType": "matrix", "result": result}}
     if path == "/api/v1/query_range" and query.startswith("ALERTS"):
         start, end, step = (float(params[k]) for k in ("start", "end", "step"))
@@ -249,6 +249,29 @@ def serve_prometheus(topology: dict[str, Any], scenario: dict[str, Any], port: i
     return server
 
 
+def progress_of(scenario: dict[str, Any], started: float, now: float) -> dict[str, Any] | None:
+    spec = scenario.get("progress")
+    if not spec:
+        return None
+    meta = dict(spec.get("meta") or {})
+    meta["phases"] = {name: started + offset for name, offset in (meta.get("phases") or {}).items()}
+    operator = spec.get("operator")
+    error = spec.get("last_error")
+    eta = spec.get("eta") or {}
+    return {
+        "format": 1,
+        "target": spec.get("target", "virtual"),
+        "run_id": spec.get("run_id"),
+        "planned": spec.get("planned") or [],
+        "meta": meta,
+        "operator": None if not operator else {"text": operator["text"], "since": started + operator.get("since_offset", 0)},
+        "last_error": None if not error else {"kind": error.get("kind", "campaign"), "message": error["message"], "at": started + error.get("at_offset", 0)},
+        "eta": {key: (started + value if key in ("phase_end", "run_end", "campaign_end") else value) for key, value in eta.items()},
+        "campaign": spec.get("campaign") or {},
+        "updated_at": now,
+    }
+
+
 def keep_state_fresh(scenario: dict[str, Any], state_dir: Path, stop: threading.Event) -> None:
     started = time.time()
     while not stop.is_set():
@@ -258,6 +281,9 @@ def keep_state_fresh(scenario: dict[str, Any], state_dir: Path, stop: threading.
             current["phase_ends_at"] = current["phase_started_at"] + float(scenario["current"].get("phase_duration_s", 600))
         write_current(state_dir, current)
         write_live(state_dir, live_of(scenario, time.time()))
+        progress = progress_of(scenario, started, time.time())
+        if progress is not None:
+            (state_dir / "progress.json").write_text(json.dumps(progress), encoding="utf-8")
         stop.wait(5)
 
 
@@ -292,13 +318,17 @@ def main(argv: list[str] | None = None) -> int:
     field = scenario.get("field")
     if field:
         subprocess.run([sys.executable, str(MONITOR / "dev" / "fake_field.py"), "--db", str(db_path),
-                        "--backfill", field.get("backfill", "2h"), "--outage-every", "0"],
+                        "--backfill", field.get("backfill", "2h"), "--outage-every", "0", "--step", str(field.get("step", 1))],
                        cwd=MONITOR, env={**os.environ, "PYTHONPATH": os.pathsep.join(
                            [str(MONITOR), str(MONITOR.parent / "services" / "common")])}, check=True)
     if args.campaign:
         subprocess.run([sys.executable, str(MONITOR / "dev" / "fake_campaign.py"), "--root", str(root / args.scenario), "--mode", "idle"],
                        cwd=MONITOR, check=True)
     (root / "login.txt").write_text(f"demo\n{password}\n", encoding="utf-8")
+    first_days = scenario.get("first_days") or {}
+    sys.path.insert(0, str(MONITOR / "dev"))
+    import fake_prom
+    fake_prom.FIRST_DAYS.update({"raw": float(first_days.get("raw", 15)), "summary": float(first_days.get("summary", 20))})
     serve_prometheus(topology, scenario, args.prom_port)
     stop = threading.Event()
     threading.Thread(target=keep_state_fresh, args=(scenario, state_dir, stop), daemon=True).start()
@@ -306,6 +336,7 @@ def main(argv: list[str] | None = None) -> int:
         **os.environ,
         "SESSION_SECRET": secrets.token_urlsafe(48),
         "PROMETHEUS_URL": f"http://127.0.0.1:{args.prom_port}",
+        "PROMETHEUS_LT_URL": f"http://127.0.0.1:{args.prom_port}",
         "COOKIE_SECURE": "off",
         "DB_PATH": str(db_path),
         "EXPERIMENT_STATE_DIR": str(state_dir),

@@ -192,12 +192,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--outage-every", default="30m", help="WAN outage period, 0 means never")
     parser.add_argument("--outage-len", default="4m")
     parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--step", type=float, default=1.0, help="seconds between generated moments in the backfill, for long histories")
     args = parser.parse_args(argv)
 
     fake = Field(args.seed, parse_duration(args.outage_every), parse_duration(args.outage_len))
     ingestor = Ingestor(Database(args.db), IngestStats(), 300)
     now = time.time()
-    t = now - parse_duration(args.backfill)
+    step = max(1.0, args.step)
+    t = (now - parse_duration(args.backfill)) // step * step
     rejected = 0
 
     def emit(moment: float) -> None:
@@ -211,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
 
     while t < now:
         emit(t)
-        t += 1.0
+        t += step
     print(f"backfill done, rejected {rejected}")
     while args.live:
         emit(time.time())

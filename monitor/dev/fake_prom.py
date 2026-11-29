@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -11,6 +12,8 @@ from urllib.parse import parse_qs, urlparse
 VMS = ["access", "edge1", "edge2", "fog", "router", "cloud", "monitoring"]
 BASE = {"access": 6, "edge1": 22, "edge2": 20, "fog": 35, "router": 8, "cloud": 48, "monitoring": 15}
 ALWAYS_DOWN = {"edge2"}
+FIRST_DAYS = {"raw": 15.0, "summary": 20.0}
+LT_SERIES = re.compile(r"agri_lt:vm_([a-z_]+):(avg|max)5m")
 
 
 def is_up(vm: str, t: float) -> bool:
@@ -59,6 +62,11 @@ ALERTS = [{"labels": {"alertname": "DiskAbove85", "severity": "warning", "vm": "
 
 
 def extra_result(query: str, t: float) -> list[dict] | None:
+    if query.startswith("min_over_time(timestamp("):
+        days = FIRST_DAYS["summary" if "agri_lt:" in query else "raw"]
+        return [{"metric": {}, "value": [t, str(t - days * 86400)]}]
+    if "agri_lt:alerts_firing" in query:
+        return []
     if query.startswith('up{job=~"node|nodewatch"}'):
         rows = [{"metric": {"vm": vm, "role": ROLES[vm], "job": "node"}, "value": [t, "1" if is_up(vm, t) else "0"]} for vm in VMS]
         rows.append({"metric": {"vm": "hub", "role": "hub", "job": "nodewatch"}, "value": [t, "1"]})
@@ -74,6 +82,9 @@ def extra_result(query: str, t: float) -> list[dict] | None:
 
 
 def classify(query: str) -> str:
+    found = LT_SERIES.search(query)
+    if found:
+        return found.group(1)
     if "by (job)" in query:
         return "jobs"
     if "steal" in query:

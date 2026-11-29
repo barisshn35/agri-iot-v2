@@ -1,0 +1,94 @@
+{
+  "description": "Field F2 run in the N2 power fault: the orchestrator waits for the operator to cut the power of N2",
+  "current": {
+    "phase": "outage",
+    "placement": "fog",
+    "run_id": "f2-fog-tls0-node-o120-k01",
+    "family": "f2",
+    "profile": "clear",
+    "wan_state": "up",
+    "round": 2,
+    "done": 14,
+    "total": 36,
+    "phase_duration_s": 120,
+    "outage_s": 120
+  },
+  "placement_running": "fog",
+  "hub": {
+    "up": true,
+    "history": true
+  },
+  "down": [],
+  "alerts": [],
+  "field": {
+    "backfill": "2h"
+  },
+  "nodewatch": {
+    "n1": {
+      "up": 1,
+      "age_s": 6
+    },
+    "n2": {
+      "up": 1,
+      "age_s": 9
+    }
+  },
+  "expect": {
+    "mode": "run",
+    "hub": "up",
+    "alerts": []
+  },
+  "progress": {
+    "target": "field",
+    "run_id": "f2-fog-tls0-node-o120-k01",
+    "planned": [
+      "versions",
+      "firmware",
+      "reset",
+      "services",
+      "capture",
+      "warmup",
+      "measure",
+      "outage",
+      "recovery",
+      "drain",
+      "capture_stop",
+      "teardown",
+      "collect"
+    ],
+    "meta": {
+      "status": "running",
+      "phases": {
+        "versions": -700,
+        "firmware": -690,
+        "reset": -685,
+        "services": -640,
+        "capture": -520,
+        "warmup": -480,
+        "measure": -360,
+        "outage": -75
+      },
+      "firmware_check": null,
+      "config_check": null,
+      "panel_check": {
+        "status": "clear"
+      }
+    },
+    "operator": {
+      "text": "Cut the power of N2 and press Enter at the same moment. It stays off for 120 s",
+      "since_offset": -75
+    },
+    "eta": {
+      "phase_end": 120,
+      "run_end": 560,
+      "campaign_end": 28000,
+      "remaining_runs": 21,
+      "ratio": 1.02
+    },
+    "campaign": {
+      "matrix": "field-f2",
+      "done": 14,
+      "total": 36
+    }
+  }
+}

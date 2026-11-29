@@ -1,0 +1,32 @@
+{
+  "description": "Idle after the field campaign stopped with an error: fault.sh could not restore the WAN fault (exit 4)",
+  "current": null,
+  "placement_running": null,
+  "hub": {
+    "up": false,
+    "history": false
+  },
+  "down": [],
+  "alerts": [],
+  "expect": {
+    "mode": "idle",
+    "hub": "not_provisioned",
+    "alerts": []
+  },
+  "progress": {
+    "target": "field",
+    "run_id": null,
+    "planned": [],
+    "meta": {},
+    "last_error": {
+      "kind": "campaign",
+      "message": "f2-cloud-tls0-wan-o600-k00: fault.sh could not restore the wan fault, exit 4",
+      "at_offset": -240
+    },
+    "campaign": {
+      "matrix": "field-f2",
+      "done": 22,
+      "total": 36
+    }
+  }
+}
