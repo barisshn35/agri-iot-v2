@@ -184,3 +184,17 @@ def test_constrained_profile_reaches_the_hub_and_the_meta(tmp_path):
     plain = LanRig(tmp_path / "plain")
     plain.run_single(matrix_of())
     assert not [text for text in texts(plain) if "--hub-profile" in text]
+
+
+def test_dry_run_shows_the_governor_going_back_and_the_block_end(tmp_path):
+    code, lines = dry_lines(tmp_path, "--hub-label", "laptop", "--block-size", "3", matrix="field-laptop-energy.yml")
+    assert code == 0
+    text = "\n".join(lines)
+    first = text.index("cpu-governor.sh set performance")
+    back = text.index("cpu-governor.sh set '<previous>'")
+    assert first < text.index("hub-power.py show") < back
+    assert lines[-1] == "--- dry run: the battery block ends here, 6 runs left: charge the hub battery, unplug the charger, then run the same command again ---"
+    lines = []
+    assert cli.main(["hub-idle", "--env", str(EXPERIMENTS / "env-field-mikrotik.example.yml"), "--dry-run", "--data", str(tmp_path)], out=lines.append) == 0
+    idle = "\n".join(lines)
+    assert idle.index("cpu-governor.sh set performance") < idle.index("cpu-governor.sh set '<previous>'")

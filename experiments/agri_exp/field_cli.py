@@ -117,7 +117,9 @@ def hub_idle_main(argv: Sequence[str] | None = None, *, out: Callable[[str], Non
     finally:
         executor.run(commands.power_stop())
         handle.wait(60)
-        if governor and "previous=" in governor:
+        if args.dry_run and env.governor_on:
+            executor.run(commands.governor("<previous>"))
+        elif governor and "previous=" in governor:
             previous = governor.split("previous=", 1)[1].split()[0] if governor.split("previous=", 1)[1].split() else ""
             if previous and previous != "performance":
                 executor.run(commands.governor(previous))
@@ -267,6 +269,8 @@ def main(
         orchestrator.leave_weak_position()
         out("--- dry run: commands when stopped ---")
         orchestrator.reset_testbed()
+        if block_left:
+            out(f"--- dry run: the battery block ends here, {block_left} runs left: charge the hub battery, unplug the charger, then run the same command again ---")
         return 0
 
     if not args.yes:

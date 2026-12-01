@@ -82,6 +82,7 @@ DHCP_CONF = "/etc/dnsmasq.d/agri-field.conf"
 TXPOWER_TOLERANCE_DBM = 0.01
 WIFI_BYTES_IFACE = "iface"
 WIFI_PS_NONE = "none"
+DRY_PREVIOUS_GOVERNOR = "<previous>"
 WIFI_BYTES_NFT = "nft"
 POSITION_WEAK = "weak"
 POSITION_NORMAL = "normal"
@@ -469,6 +470,7 @@ class FieldOrchestrator:
             return
         result = self.executor.run(self.commands.governor("performance"))
         if self.dry:
+            self._governor_previous = DRY_PREVIOUS_GOVERNOR
             return
         values = dict(re.findall(r"(\w+)=(\S*)", result.stdout.split(" reason=")[0]))
         reason = result.stdout.split(" reason=", 1)[1].strip() if " reason=" in result.stdout else ("" if result.rc == 0 else f"exit {result.rc}: {result.stderr.strip()[:200]}")
