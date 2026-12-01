@@ -435,3 +435,30 @@ def test_first_heartbeat_power_save_reaches_the_meta(tmp_path):
     check = meta["firmware_check"]
     assert check["n1_wifi_ps"] == "min_modem" and check["n2_wifi_ps"] is None
     assert "wifi_ps: n1 reports power save min_modem in its first heartbeat, not none" in meta["warnings"]
+
+
+def test_link_outages_run_from_the_node_noticing_to_the_next_arrival():
+    from types import SimpleNamespace
+    from agri_exp.field_collect import link_outages
+
+    def rows(items):
+        return SimpleNamespace(rows=items)
+
+    status = [
+        {"node": "n1", "ts": 100.0, "rx_ts": 100.1},
+        {"node": "n1", "ts": 200.0, "event": "link_lost", "rx_ts": 212.0},
+        {"node": "n1", "ts": 300.0, "event": "link_lost", "rx_ts": 305.5},
+        {"node": "n1", "ts": 890.0, "event": "link_lost", "rx_ts": 950.0},
+        {"node": "n2", "ts": 50.0, "event": "link_lost", "rx_ts": 51.0},
+    ]
+    readings = [{"device_id": "n1", "rx_ts": 209.0}]
+    messages = SimpleNamespace(status=rows(status), readings=rows(readings), power=rows([]), actuators=rows([]))
+    outages = link_outages(messages, 60.0, 900.0)
+    assert outages["n1"] == {"link_lost": 3, "down_total_s": 24.5, "down_max_s": 10.0, "open": 1}
+    assert outages["n2"] == {"link_lost": 0, "down_total_s": 0.0, "down_max_s": 0.0, "open": 0}
+
+
+def test_every_run_records_the_link_outages(tmp_path):
+    rig = LanRig(tmp_path)
+    status, run_dir, meta = rig.run_single(matrix_of())
+    assert meta["link_outages"]["n1"] == {"link_lost": 0, "down_total_s": 0.0, "down_max_s": 0.0, "open": 0}

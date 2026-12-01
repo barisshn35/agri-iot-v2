@@ -116,7 +116,7 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
         _chart("rq2_recovery_time", "recovery_s", summary, reference, panel.text("Recovery time after the link returns", "Bağlantı dönünce toparlanma süresi"), panel.axis("Recovery", "Toparlanma", "s")),
     ]
     f2_runs, f2_table = field.f2_tables(ds, params)
-    out.table(RQ2, "field_f2_runs", f2_runs, group=field.GROUP_F2, description="Field F2, per run: decisions, pump state, data loss, detection and recovery")
+    out.table(RQ2, "field_f2_runs", f2_runs, group=field.GROUP_F2, description="Field F2, per run: decisions, pump state, data loss, detection, recovery and link outages. " + field.OUTAGE_NOTE)
     out.table(RQ2, "field_f2", f2_table, group=field.GROUP_F2, description="Field F2: fault by architecture, physical system only")
     charts.append(field.f2_chart(f2_table))
     return charts

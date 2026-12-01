@@ -400,3 +400,61 @@ def test_first_heartbeat_power_save_is_checked(check, ok, codes):
     assert [code for _, code, _ in sink.issues] == codes
     if ok is False:
         assert sink.issues[0][0] == "warning" and "n1 min_modem" in sink.issues[0][2]
+
+
+def _weak_frame(rows):
+    base = {"arch": "fog", "tls": False, "rep": 0, "method": "physical", "uplink_state": "complete", "n1_uplink_rssi_dbm": -50.0}
+    frame = pd.DataFrame([{**base, **row} for row in rows])
+    return frame
+
+
+def _verdicts(rows, metas=None):
+    sink = _IssueSink()
+    frame = _weak_frame(rows)
+    by_id = {row["run_id"]: SimpleNamespace(run_id=row["run_id"], meta=(metas or {}).get(row["run_id"], {})) for row in rows}
+    field._mark_lowered(sink, frame, by_id)
+    field._mark_weakened(sink, frame, by_id)
+    return frame.set_index("run_id"), sink
+
+
+NORMALS = [{"run_id": f"n{rep}", "wifi": "normal", "rep": rep, "n1_downlink_rssi_dbm": -55.0, "n1_uplink_rssi_dbm": -50.0} for rep in range(3)]
+
+
+def test_weakened_needs_both_directions_six_db_lower():
+    frame, sink = _verdicts(NORMALS + [
+        {"run_id": "both", "wifi": "weak", "n1_downlink_rssi_dbm": -70.0, "n1_uplink_rssi_dbm": -60.0},
+        {"run_id": "one", "wifi": "weak", "n1_downlink_rssi_dbm": -70.0, "n1_uplink_rssi_dbm": -53.0},
+    ])
+    assert frame.loc["both", "weakened"] == "true"
+    assert frame.loc["one", "weakened"] == "false" and frame.loc["one", "weakened_reason"] == "less than 6 dB lower in uplink"
+    assert frame.loc["n0", "weakened"] == ""
+
+
+def test_weakened_is_unknown_without_the_start_or_end_sample():
+    frame, sink = _verdicts(NORMALS + [{"run_id": "gap", "wifi": "weak", "n1_downlink_rssi_dbm": -70.0, "n1_uplink_rssi_dbm": -60.0, "uplink_state": "incomplete"}])
+    assert frame.loc["gap", "weakened"] == "unknown"
+    assert "uplink: the station sample at the start or the end is missing" in frame.loc["gap", "weakened_reason"]
+    assert ("warning", "weakened_unknown") in [(severity, code) for severity, code, _ in sink.issues]
+    listed = field.f1_weak_check(frame.reset_index())
+    assert listed["run_id"].iloc[0] == "gap" and list(listed.columns) == field.WEAK_CHECK_COLUMNS
+
+
+def test_external_uses_the_downlink_only():
+    frame, sink = _verdicts(NORMALS + [{"run_id": "ext", "wifi": "weak", "n1_downlink_rssi_dbm": -70.0, "n1_uplink_rssi_dbm": np.nan, "uplink_state": "unmeasured"}])
+    assert frame.loc["ext", "weakened"] == "true" and frame.loc["ext", "weakened_reason"] == "6 dB or more lower in downlink"
+    assert [code for _, code, _ in sink.issues] == ["uplink_unmeasured"]
+
+
+def test_uplink_state_reads_the_station_samples():
+    complete = {"wifi_link": {"stations": {"start": {"n1": {"signal_dbm": -60}}, "end": {"n1": {"signal_avg_dbm": -61}}}}}
+    missing = {"wifi_link": {"stations": {"start": {"status": "unreachable"}, "end": {"n1": {"signal_dbm": -61}}}}}
+    unmeasured = {"wifi_link": {"uplink_measured": False, "stations": {"start": None, "end": None}}}
+    assert [field.uplink_state(SimpleNamespace(meta=meta)) for meta in (complete, missing, unmeasured)] == ["complete", "incomplete", "unmeasured"]
+
+
+def test_outage_values_come_from_the_meta():
+    meta = {"link_outages": {"n1": {"link_lost": 3, "down_total_s": 21.5, "down_max_s": 12.0, "open": 0}}}
+    values = field.outage_values(SimpleNamespace(meta=meta))
+    assert (values["n1_link_lost"], values["n1_down_total_s"], values["n1_down_max_s"]) == (3.0, 21.5, 12.0)
+    assert np.isnan(values["n2_down_total_s"])
+    assert "link_lost.ts" in field.OUTAGE_NOTE and "rx_ts" in field.OUTAGE_NOTE and "noticed" in field.OUTAGE_NOTE

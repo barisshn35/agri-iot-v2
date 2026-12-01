@@ -23,6 +23,7 @@ from .field_collect import (
     expected_readings,
     fault_row,
     firmware_check,
+    link_outages,
     link_summary,
     parse_fault_stdout,
     parse_fault_verify,
@@ -1040,6 +1041,7 @@ class FieldOrchestrator:
         else:
             write_f1_files(run_dir, messages)
             meta["wifi_link"]["window"] = link_summary(messages, meta["window"]["start"], meta["window"]["end"])
+        meta["link_outages"] = link_outages(messages, meta["window"]["start"], meta["window"]["end"])
         if meta["firmware_check"]["status"] == "missing":
             self._gap(meta, "node_missing", meta["firmware_check"]["detail"])
         if meta["messages"]["results"]["rows"] == 0:

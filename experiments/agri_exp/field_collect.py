@@ -163,6 +163,26 @@ def link_summary(messages: "FieldMessages", start: float, end: float) -> dict[st
     return summary
 
 
+def link_outages(messages: "FieldMessages", start: float, end: float) -> dict[str, dict[str, Any]]:
+    outages = {}
+    for node in FIELD_NODES:
+        arrivals = sorted(float(row["rx_ts"]) for row in messages.status.rows if row["node"] == node)
+        for rows in (messages.readings.rows, messages.power.rows, messages.actuators.rows):
+            arrivals += [float(row["rx_ts"]) for row in rows if row.get("device_id") == node]
+        arrivals.sort()
+        losses = sorted(float(row["ts"]) for row in messages.status.rows if row["node"] == node and row.get("event") == LINK_LOST_SUFFIX and start <= float(row["ts"]) <= end)
+        durations = []
+        still_open = 0
+        for lost in losses:
+            back = next((moment for moment in arrivals if moment >= lost), None)
+            if back is None or back > end:
+                still_open += 1
+                back = end
+            durations.append(max(0.0, back - lost))
+        outages[node] = {"link_lost": len(losses), "down_total_s": round(sum(durations), 3), "down_max_s": round(max(durations), 3) if durations else 0.0, "open": still_open}
+    return outages
+
+
 def fault_row(run_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "run_id": run_id,
