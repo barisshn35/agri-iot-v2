@@ -172,3 +172,15 @@ def test_hub_idle_records_with_the_containers_stopped(tmp_path):
     assert record["kind"] == "hub_idle" and record["hub_power"]["mean_w"] == 21.0 and record["minutes"] == 2.0
     assert rig.bed.governors == ["performance", "schedutil"]
     assert (folders[0] / "hub_power.csv").exists()
+
+
+def test_constrained_profile_reaches_the_hub_and_the_meta(tmp_path):
+    rig = LanRig(tmp_path, hub_profile="constrained")
+    status, run_dir, meta = rig.run_single(matrix_of())
+    assert status == "ok", meta
+    assert meta["hub_profile"] == "constrained"
+    up = next(text for text in texts(rig) if "switch-mode.sh fog" in text and "--wait" in text)
+    assert "--hub-profile constrained" in up
+    plain = LanRig(tmp_path / "plain")
+    plain.run_single(matrix_of())
+    assert not [text for text in texts(plain) if "--hub-profile" in text]

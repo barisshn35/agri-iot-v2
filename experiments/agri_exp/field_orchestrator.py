@@ -105,6 +105,8 @@ class FieldCommands:
 
     def hub_up(self, arch: str, tls: bool, settings: dict[str, str]) -> RemoteCmd:
         arguments = ["bash", "field/switch-mode.sh", arch, "--tls", "on" if tls else "off", "--metrics"]
+        if self.env.profile_on:
+            arguments += ["--hub-profile", self.env.hub_profile]
         for key, value in settings.items():
             arguments += ["--set", f"{key}={value}"]
         arguments.append("--wait")

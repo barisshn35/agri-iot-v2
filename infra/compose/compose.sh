@@ -45,6 +45,9 @@ fi
 if [ -f "$DIRECTORY/placement.env" ]; then
   ARGUMENTS+=(--env-file "$DIRECTORY/placement.env")
 fi
+if [ "$VM" = hub ] && [ -f "$DIRECTORY/profile.env" ] && grep -qx 'HUB_PROFILE=constrained' "$DIRECTORY/profile.env"; then
+  ARGUMENTS+=(-f "$DIRECTORY/docker-compose.constrained.yml")
+fi
 
 PROFILES=""
 if [ "${AGRI_ALL_PROFILES:-0}" = "1" ]; then

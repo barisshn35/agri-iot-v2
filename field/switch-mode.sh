@@ -4,17 +4,19 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/common.sh"
 
 usage() {
   cat >&2 <<'USAGE'
-usage: switch-mode.sh <edge|fog|cloud> [--tls on|off] [--metrics] [--reset-state] [--no-up] [--wait] [--set KEY=VALUE]... [--dry-run]
+usage: switch-mode.sh <edge|fog|cloud> [--tls on|off] [--hub-profile full|constrained] [--metrics] [--reset-state] [--no-up] [--wait] [--set KEY=VALUE]... [--dry-run]
 USAGE
 }
 
 MODE=""
 TLS=off
+HUB_PROFILE=""
 DRY_RUN=0
 FORWARD=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --tls) TLS="${2:?--tls needs a value}"; shift 2 ;;
+    --hub-profile) HUB_PROFILE="${2:?--hub-profile needs a value}"; shift 2 ;;
     --metrics|--reset-state|--no-up|--wait) FORWARD+=("$1"); shift ;;
     --set)
       case "${2:-}" in
@@ -37,6 +39,24 @@ case "$TLS" in
   on|off) ;;
   *) echo "error: --tls must be on or off" >&2; exit 2 ;;
 esac
+case "$HUB_PROFILE" in
+  ""|full|constrained) ;;
+  *) echo "error: --hub-profile must be full or constrained" >&2; exit 2 ;;
+esac
+PROFILE_FILE="$COMPOSE_DIR/hub/profile.env"
+if [ -n "$HUB_PROFILE" ]; then
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "would write HUB_PROFILE=$HUB_PROFILE to $PROFILE_FILE"
+  else
+    printf 'HUB_PROFILE=%s\n' "$HUB_PROFILE" > "$PROFILE_FILE.tmp"
+    mv "$PROFILE_FILE.tmp" "$PROFILE_FILE"
+  fi
+  if [ "$HUB_PROFILE" = constrained ]; then
+    echo "hub profile constrained: mosquitto, gateway, decision and nodewatch get cpus 0.5 and 512m (infra/compose/hub/docker-compose.constrained.yml)"
+  else
+    echo "hub profile full: no extra limits"
+  fi
+fi
 if [ "$MODE" = cloud ] && [ "$DRY_RUN" -eq 0 ] && [ -z "$(env_value "$HUB_ENV_FILE" UPSTREAM_MQTT_HOST)" ]; then
   echo "error: cloud mode needs UPSTREAM_MQTT_HOST in $HUB_ENV_FILE" >&2
   exit 2

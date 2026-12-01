@@ -8,3 +8,4 @@ __pycache__/
 .pytest_cache/
 compose/placement.env
 compose/*/placement.env
+compose/*/profile.env

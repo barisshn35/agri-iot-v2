@@ -99,8 +99,10 @@ The Wi-Fi password comes from `--psk-file`, one line, 8 to 63 characters from a 
 ## switch-mode.sh
 
 ```
-field/switch-mode.sh <edge|fog|cloud> [--tls on|off] [--metrics] [--reset-state] [--no-up] [--wait] [--set KEY=VALUE]... [--dry-run]
+field/switch-mode.sh <edge|fog|cloud> [--tls on|off] [--hub-profile full|constrained] [--metrics] [--reset-state] [--no-up] [--wait] [--set KEY=VALUE]... [--dry-run]
 ```
+
+`--hub-profile constrained` writes `HUB_PROFILE=constrained` to `infra/compose/hub/profile.env` (ignored by git), and `compose.sh --vm hub` then adds `docker-compose.constrained.yml`: mosquitto, gateway, decision and nodewatch get `cpus: 0.5` and `mem_limit: 512m`, a small gateway. `full` writes the default back. The file outlives the command, so the restart after a `hub` fault keeps the limits. The orchestrator passes the flag only when `env-field.yml` has `hub_profile`; `meta.json` records `hub_profile`, and the analysis reports these runs in their own tables, such as `field_f1_desktop_constrained`.
 
 Calls `switch-placement.sh <mode> --vm hub --net-profile clear --set DEVICE_FILTER=n1`, so `placement.tsv` stays the only table.
 
