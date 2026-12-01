@@ -137,3 +137,86 @@ def test_snapshot_keeps_only_the_listed_fields():
     snap = meta_snapshot(meta)
     assert set(snap) == {"phases", "status", "wifi_link", "config"}
     assert "stations" not in snap["wifi_link"] and "stimulus" not in snap["config"]
+
+
+class Ticks:
+    def __init__(self):
+        self.value = 1_000.0
+        self.lock = threading.Lock()
+
+    def __call__(self):
+        with self.lock:
+            self.value += 1.0
+            return self.value
+
+
+def wait_for(condition, timeout_s=5.0):
+    deadline = threading.Event()
+    timer = threading.Timer(timeout_s, deadline.set)
+    timer.start()
+    try:
+        while not deadline.is_set():
+            if condition():
+                return True
+            deadline.wait(0.005)
+        return condition()
+    finally:
+        timer.cancel()
+
+
+def heartbeat_rig(tmp_path):
+    rig = FieldRig(tmp_path, weak_method="physical")
+    matrix = physical_matrix()
+    orchestrator = rig.orchestrator(matrix)
+    state = tmp_path / "state"
+    orchestrator.progress = Progress(state, "field", Ticks(), rig.output.append, heartbeat_s=0.01)
+    return orchestrator, matrix, state
+
+
+def test_heartbeat_goes_on_while_the_prompt_is_open(tmp_path):
+    orchestrator, matrix, state = heartbeat_rig(tmp_path)
+    seen = []
+
+    def operator(text):
+        first = read(state)
+        moved = wait_for(lambda: read(state)["updated_at"] >= first["updated_at"] + 3)
+        seen.append((moved, first["operator"], read(state)["operator"]))
+        return ""
+
+    orchestrator.operator = operator
+    orchestrator.run([condition.run_id for condition in matrix.plan("physical")])
+    assert len(seen) == 2
+    for moved, before, after in seen:
+        assert moved
+        assert before is not None and after is not None and before == after
+    assert read(state)["operator"] is None
+
+
+def test_ctrl_c_at_the_prompt_keeps_the_heartbeat_through_the_cleanup(tmp_path):
+    orchestrator, matrix, state = heartbeat_rig(tmp_path)
+    seen = {}
+
+    def operator(text):
+        seen["operator"] = read(state)["operator"]
+        raise KeyboardInterrupt
+
+    cleanup = orchestrator.reset_testbed
+
+    def slow_cleanup():
+        first = read(state)["updated_at"]
+        seen["beat"] = wait_for(lambda: read(state)["updated_at"] >= first + 3)
+        cleanup()
+
+    orchestrator.operator = operator
+    orchestrator.reset_testbed = slow_cleanup
+    report = orchestrator.run([condition.run_id for condition in matrix.plan("physical")])
+    body = read(state)
+    assert report.interrupted
+    assert seen["operator"] is not None and seen["operator"]["text"].startswith("Move N1 to the weak Wi-Fi position")
+    assert seen["beat"]
+    assert body["operator"] is None
+    assert body["last_error"]["kind"] == "interrupted" and body["last_error"]["message"].endswith("stopped by the operator")
+    assert body["run_id"] is None
+    assert orchestrator.progress._thread is None
+    written = read(state)["updated_at"]
+    assert not wait_for(lambda: read(state)["updated_at"] != written, timeout_s=0.1)
