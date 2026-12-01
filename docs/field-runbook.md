@@ -150,13 +150,31 @@ The data goes to `data/field-laptop-energy/laptop/`. The analysis never mixes th
 
 | Item | From | To | How |
 |---|---|---|---|
-| WireGuard private key and config | `/etc/wireguard/wg0.conf` | same path | `sudo install -m 600 wg0.conf /etc/wireguard/wg0.conf` from a USB stick that you wipe afterwards; `sudo systemctl enable --now wg-quick@wg0` |
-| Hub certificate | `broker/hub/secrets/certs/server.crt`, `server.key`, `ca.crt` | same path in the hub checkout | Copy the three files; `server.key` mode 640 |
-| Broker users | `broker/hub/secrets/passwd`, `passwd-monitor`, `acl`, `acl-monitor` | same path | Copy |
-| Hub settings | `infra/compose/hub/.env`, `/etc/agri/mikrotik.conf`, the MikroTik SSH key and `known_hosts_mikrotik` | same paths | Copy; the MikroTik user is bound to 192.168.50.1, so it works from either machine |
+| WireGuard private key and config | `/etc/wireguard/wg0.conf` | same path | In the archive; mode 600; `sudo systemctl enable --now wg-quick@wg0` |
+| Hub certificate | `broker/hub/secrets/certs/server.crt`, `server.key`, `ca.crt` | same path in the hub checkout | In the archive; `server.key` mode 640 |
+| Broker users | `broker/hub/secrets/passwd`, `passwd-monitor`, `acl`, `acl-monitor` | same path | In the archive |
+| Hub settings | `infra/compose/hub/.env`, `/etc/agri/mikrotik.conf`, the MikroTik SSH key and `known_hosts_mikrotik` | same paths | In the archive; the MikroTik user is bound to 192.168.50.1, so it works from either machine |
 | Orchestrator SSH key | `~/.ssh/authorized_keys` of the orchestrator user | same | `prepare-hub.sh --ssh-pubkey-file` |
 
-**The CA private key never goes to the hub, a VM or the repository.** Only `ca.crt` travels. The SSH host key of the laptop differs from the desktop: on Monitoring, `ssh-keygen -R 10.30.0.2` before the first connection, and again after going back.
+The files travel as one encrypted archive, never as loose files on the stick. On the desktop, with the user name and checkout path of the hub:
+
+```
+sudo tar -C / -cpf - etc/wireguard/wg0.conf etc/agri/mikrotik.conf \
+  home/<user>/agri-iot-v2/broker/hub/secrets home/<user>/agri-iot-v2/infra/compose/hub/.env \
+  home/<user>/.ssh/agri_mikrotik_ed25519 home/<user>/.ssh/known_hosts_mikrotik \
+  | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -out /media/<usb>/hub-identity.tar.enc
+```
+
+`openssl` asks for the password twice; type it, it is never written to a file or given on the command line. On the laptop, after cloning the same checkout path:
+
+```
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in /media/<usb>/hub-identity.tar.enc | sudo tar -C / -xpf -
+sudo chmod 600 /etc/wireguard/wg0.conf
+chmod 640 ~/agri-iot-v2/broker/hub/secrets/certs/server.key
+shred -u /media/<usb>/hub-identity.tar.enc
+```
+
+`shred` is not reliable on flash memory, so format the stick afterwards as well (`sudo wipefs -a /dev/<usb device>`, then a new file system). **The CA private key never goes to the hub, a VM or the repository.** Only `ca.crt` travels. The SSH host key of the laptop differs from the desktop: on Monitoring, `ssh-keygen -R 10.30.0.2` before the first connection, and again after going back.
 
 ## N2 power cut in F2
 
