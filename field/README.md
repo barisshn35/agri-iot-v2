@@ -68,7 +68,8 @@ sudo field/prepare-hub.sh --field-ap mikrotik --field-if enp3s0 --ssh-pubkey-fil
 | 7 | `infra/firewall-role.sh hub --field-ap ... --field-if ... --cloud-address <UPSTREAM_MQTT_HOST>`, then `ufw --force enable` |
 | 8 | Docker after `network-online.target` and `wg-quick@wg0` |
 | 9 | RAPL: group `agri-power`, the orchestrator user in it, a udev rule that gives only `energy_uj` of the `intel-rapl:*` zones mode 0440 to that group. Intel and AMD use the same powercap path. Skipped when the machine has no zone |
-| 10 | `--campaign-mode on`: `Automatic-Reboot "false"`, no unattended upgrade, `apt-daily-upgrade.timer` masked, needrestart only lists services. `off` removes these |
+| 10 | With `--orchestrator-user NAME`: `/etc/sudoers.d/agri-field`, mode 0440, checked with `visudo -c` before it is installed. NAME may run without a password only `<repo>/field/fault.sh`, `<repo>/field/wan-counter.sh` and `<repo>/field/cpu-governor.sh`, absolute paths of this checkout; no `pkill`. `hub_repo_dir` in `env-field.yml` must point to the same checkout. Without the option nothing is written |
+| 11 | `--campaign-mode on`: `Automatic-Reboot "false"`, no unattended upgrade, `apt-daily-upgrade.timer` masked, needrestart only lists services. `off` removes these |
 
 The node addresses are not given here: they live in `experiments/env-field.yml` and on the MikroTik. The script stops when the inventory puts a node address inside the DHCP pool.
 

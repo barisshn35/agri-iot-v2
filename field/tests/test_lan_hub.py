@@ -71,7 +71,7 @@ def test_lan_dry_run_changes_nothing(lab):
     assert not (lab.tmp / "root").exists()
     assert "dry-run: nothing was changed" in result.out
     assert "hostapd" not in [line.split()[-1] for line in result.out.splitlines() if "install" in line]
-    for step in ("1/10", "5/10 Static address 192.168.50.1/24 on enp3s0, gateway 192.168.50.254, IPv6 off", "7/10 Firewall: one NIC", "10/10 Campaign mode"):
+    for step in ("1/11", "5/11 Static address 192.168.50.1/24 on enp3s0, gateway 192.168.50.254, IPv6 off", "7/11 Firewall: one NIC", "10/11 sudo for the orchestrator", "11/11 Campaign mode"):
         assert step in result.out
 
 
@@ -462,3 +462,29 @@ def test_new_scripts_are_lf_and_strict():
         data = (FIELD / name).read_bytes()
         assert b"\r\n" not in data
     assert b"set -euo pipefail" in (FIELD / "ap-mikrotik.sh").read_bytes()
+
+
+def test_orchestrator_user_gets_sudo_for_the_three_field_scripts_only(lab):
+    result = prepare(lab, "--orchestrator-user", "orch")
+    assert result.rc == 0, result.err
+    rule = written(lab, "etc/sudoers.d/agri-field").splitlines()
+    field_dir = posix(FIELD)
+    assert rule == [f"orch ALL=(root) NOPASSWD: {field_dir}/fault.sh, {field_dir}/wan-counter.sh, {field_dir}/cpu-governor.sh"]
+    assert "pkill" not in rule[0] and "iw" not in rule[0].replace("/", " ").split()
+    assert any(event.startswith("visudo -c -q -f ") for event in lab.events())
+    again = prepare(lab, "--orchestrator-user", "orch")
+    assert "unchanged: /etc/sudoers.d/agri-field" in again.out
+
+
+def test_a_refused_field_sudo_rule_is_not_installed(lab):
+    lan_tools(lab)
+    lab.tool("visudo", "#!/usr/bin/env bash\nexit 1\n")
+    result = lab.run("prepare-hub.sh", *LAN, "--orchestrator-user", "orch")
+    assert result.rc != 0
+    assert not (lab.tmp / "root" / "etc/sudoers.d/agri-field").exists()
+
+
+def test_without_orchestrator_user_no_field_sudo_rule(lab):
+    result = prepare(lab)
+    assert result.rc == 0, result.err
+    assert "no --orchestrator-user, /etc/sudoers.d/agri-field not written" in result.out

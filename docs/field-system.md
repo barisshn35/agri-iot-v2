@@ -119,7 +119,7 @@ Fill the passwords and `UPSTREAM_MQTT_HOST` with the public NSX address, not 10.
 - Flash `field` on N1 and `climate` on N2 once, and again only when the firmware changes. The orchestrator then sets mode, TLS and the stimulus before every run with `field/node-config.sh` and checks the heartbeats; a node that does not report the published `cfg`, `arch` and `tls` makes the run `invalid`. `--config-channel flash` keeps the old path with the fixed builds and a reflash prompt whenever mode or TLS changes.
 - On Monitoring: create the orchestrator SSH key, install it on the hub with `prepare-hub.sh --ssh-pubkey-file` and on Cloud. Keep the password of the hub `monitor` user in `~/.agri-exp/hub-monitor.pass`. The hub holds no SSH key for Cloud or Monitoring.
 - Check the time: `chronyc sources` on the hub must show 10.20.0.10, which needs the tunnel up first.
-- Allow `sudo -n` for `field/fault.sh`, `field/wan-counter.sh`, `field/cpu-governor.sh` and `pkill` for that user on the hub.
+- `prepare-hub.sh --orchestrator-user <user>` writes `/etc/sudoers.d/agri-field`: `sudo -n` without a password for `field/fault.sh`, `field/wan-counter.sh` and `field/cpu-governor.sh` of this checkout only, checked with `visudo -c`. No `pkill`: a fault that does not end is stopped with `fault.sh stop`.
 
 ## Limits
 

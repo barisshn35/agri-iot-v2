@@ -67,7 +67,7 @@ service_active() {
   systemctl is-active --quiet "$1" 2>/dev/null || systemctl is-enabled --quiet "$1" 2>/dev/null
 }
 
-step "1/10 Base template: Docker, node_exporter, SSH keys"
+step "1/11 Base template: Docker, node_exporter, SSH keys"
 if [ "$SKIP_BASE" -eq 1 ]; then
   info "skipped"
 else
@@ -79,7 +79,7 @@ else
   bash "$INFRA_DIR/template/prepare.sh" "${BASE_ARGS[@]}" | sed 's/^/    /'
 fi
 
-step "2/10 Hub packages, field_ap $FIELD_AP: no hostapd, no dnsmasq"
+step "2/11 Hub packages, field_ap $FIELD_AP: no hostapd, no dnsmasq"
 MISSING=()
 for package in nftables mosquitto-clients wireguard-tools conntrack openssh-client; do
   dpkg -s "$package" >/dev/null 2>&1 || MISSING+=("$package")
@@ -99,7 +99,7 @@ for service in hostapd dnsmasq; do
   fi
 done
 
-step "3/10 Sleep, lid close and console blanking"
+step "3/11 Sleep, lid close and console blanking"
 if install_if_changed "$TEMPLATES/logind-agri.conf" /etc/systemd/logind.conf.d/agri-hub.conf 0644; then
   run systemctl restart systemd-logind
 fi
@@ -109,11 +109,11 @@ if install_if_changed "$TEMPLATES/grub-console.cfg" /etc/default/grub.d/agri-con
   info "consoleblank=60 takes effect after the next reboot"
 fi
 
-step "4/10 avahi off"
+step "4/11 avahi off"
 run systemctl disable --now avahi-daemon.service avahi-daemon.socket
 run systemctl mask avahi-daemon.service avahi-daemon.socket
 
-step "5/10 Static address $HUB_IP/$PREFIX on $FIELD_IF, gateway $GATEWAY, IPv6 off"
+step "5/11 Static address $HUB_IP/$PREFIX on $FIELD_IF, gateway $GATEWAY, IPv6 off"
 render "$TEMPLATES/netplan-field.yaml.tmpl" > "$WORK/netplan.yaml"
 NETPLAN_CHANGED=0
 if install_if_changed "$WORK/netplan.yaml" /etc/netplan/60-agri-field.yaml 0600; then NETPLAN_CHANGED=1; fi
@@ -132,7 +132,7 @@ else
   info "netplan unchanged, nothing to apply"
 fi
 
-step "6/10 chrony: client of Monitoring, server for the field network"
+step "6/11 chrony: client of Monitoring, server for the field network"
 if [ "$SKIP_BASE" -eq 1 ]; then
   info "skipped"
 else
@@ -141,7 +141,7 @@ else
   bash "$INFRA_DIR/chrony/setup.sh" "${CHRONY_ARGS[@]}" | sed 's/^/    /'
 fi
 
-step "7/10 Firewall: one NIC, ufw and DOCKER-USER"
+step "7/11 Firewall: one NIC, ufw and DOCKER-USER"
 FIREWALL_ARGS=(hub --field-ap "$FIELD_AP" --field-if "$FIELD_IF" --cloud-address "$CLOUD_ADDRESS" "${INVENTORY_ARGS[@]+"${INVENTORY_ARGS[@]}"}")
 [ "$DRY_RUN" -eq 0 ] || FIREWALL_ARGS+=(--dry-run)
 bash "$INFRA_DIR/firewall-role.sh" "${FIREWALL_ARGS[@]}" | sed 's/^/    /'
@@ -151,7 +151,7 @@ else
   run ufw --force enable
 fi
 
-step "8/10 Docker starts after the network and the tunnel"
+step "8/11 Docker starts after the network and the tunnel"
 if install_if_changed "$TEMPLATES/docker-after-lan-network.conf" /etc/systemd/system/docker.service.d/agri-hub.conf 0644; then
   run systemctl daemon-reload
 fi
@@ -161,10 +161,26 @@ else
   info "MANUAL: /etc/wireguard/wg0.conf not found. Follow docs/field-system.md, section Manual steps"
 fi
 
-step "9/10 Package energy counter (RAPL) for the orchestrator"
+step "9/11 Package energy counter (RAPL) for the orchestrator"
 rapl_step
 
-step "10/10 Campaign mode"
+step "10/11 sudo for the orchestrator: fault.sh, wan-counter.sh and cpu-governor.sh only"
+FIELD_SUDOERS="/etc/sudoers.d/agri-field"
+if [ -z "$ORCHESTRATOR_USER" ]; then
+  info "no --orchestrator-user, $FIELD_SUDOERS not written"
+else
+  [[ "$FIELD_DIR" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "error: the repository path $FIELD_DIR has characters a sudoers rule cannot hold, clone it under a plain path" >&2; exit 2; }
+  for script in fault.sh wan-counter.sh cpu-governor.sh; do
+    [ -x "$FIELD_DIR/$script" ] || run chmod 0755 "$FIELD_DIR/$script"
+  done
+  printf '%s ALL=(root) NOPASSWD: %s, %s, %s\n' "$ORCHESTRATOR_USER" "$FIELD_DIR/fault.sh" "$FIELD_DIR/wan-counter.sh" "$FIELD_DIR/cpu-governor.sh" > "$WORK/sudoers-field"
+  sed 's/^/    rule: /' "$WORK/sudoers-field"
+  run visudo -c -q -f "$WORK/sudoers-field"
+  install_if_changed "$WORK/sudoers-field" "$FIELD_SUDOERS" 0440 || true
+  info "the orchestrator calls these paths; hub_repo_dir in env-field.yml must point to $REPO_DIR"
+fi
+
+step "11/11 Campaign mode"
 campaign_mode_step "$CAMPAIGN_MODE" "$WORK"
 
 step "done"
