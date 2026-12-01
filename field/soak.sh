@@ -5,6 +5,7 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/common.sh"
 usage() {
   cat >&2 <<'USAGE'
 usage: soak.sh [--hours 8-10] [--interval-s 60] [--out DIR] [--mqtt-host IP] [--mqtt-port PORT] [--mqtt-user NAME] --mqtt-password-file FILE [--no-ap] [--dry-run]
+The defaults subscribe as monitor to the monitor listener 10.30.0.2:1883, the only listener whose user may read agri/status/+.
 Idle soak test on the hub: node heartbeats, chrony offset, MikroTik reachability and hub power, then a one-page report.
 USAGE
 }
@@ -12,9 +13,9 @@ USAGE
 HOURS=9
 INTERVAL_S=60
 OUT_DIR=""
-MQTT_HOST=127.0.0.1
+MQTT_HOST=10.30.0.2
 MQTT_PORT=1883
-MQTT_USER=hub
+MQTT_USER=monitor
 MQTT_PASSWORD_FILE=""
 CHECK_AP=1
 DRY_RUN=0

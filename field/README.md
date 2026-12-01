@@ -199,10 +199,10 @@ python3 field/hub-power.py battery | sources
 ## soak.sh
 
 ```
-bash field/soak.sh --hours 9 --mqtt-password-file <file> [--mqtt-host 127.0.0.1] [--mqtt-port 1883] [--mqtt-user hub] [--interval-s 60] [--no-ap] [--out DIR]
+bash field/soak.sh --hours 9 --mqtt-password-file <file> [--mqtt-host 10.30.0.2] [--mqtt-port 1883] [--mqtt-user monitor] [--interval-s 60] [--no-ap] [--out DIR]
 ```
 
-Night test with the containers up and no run: subscribes to `agri/status/+`, records the hub power for the whole night, and every minute the chrony offset, `ap-mikrotik.sh ready` and the station count. In the morning `soak_report.py` writes `report.md`: disconnects (heartbeat gap above 30 s) and reconnects, `link_lost` events, reboots, the longest gap and `wifi_ps` per node; clock offset and drift; unreachable MikroTik samples; missing hub power samples. The first line says `PASS` or `CHECK` with the reasons.
+Night test with the containers up and no run: subscribes to `agri/status/+` as `monitor` on the monitor listener (the field user `hub` may only write), records the hub power for the whole night, and every minute the chrony offset, `ap-mikrotik.sh ready` and the station count. In the morning `soak_report.py` writes `report.md`: disconnects (heartbeat gap above 30 s) and reconnects, `link_lost` events, reboots, the longest gap and `wifi_ps` per node; clock offset and drift; unreachable MikroTik samples; missing hub power samples. The first line says `PASS` or `CHECK` with the reasons.
 
 ## check-firewall.sh
 

@@ -69,7 +69,7 @@ Once, before the first campaign. Each step ends with a check; stop at the first 
 | 12 | `infra/compose/hub/.env` from the example, `UPSTREAM_MQTT_HOST` the public NSX address | Hub | `field/switch-mode.sh fog --dry-run` shows no missing variable |
 | 13 | `/etc/agri/mikrotik.conf` from `field/mikrotik/mikrotik.conf.example`, then `bash field/ap-mikrotik.sh ready` and `stations` as the orchestrator user | Hub | `wlan_running=true`; two `mac-address=` lines |
 | 14 | Orchestrator on Monitoring: `env-field.yml` from `env-field-mikrotik.example.yml` with `field_if`, `node_macs`, `node_ips`, `weak_method: physical`; SSH key on hub and Cloud; `~/.agri-exp/hub-monitor.pass`; `sudo -n` on the hub for `fault.sh`, `wan-counter.sh`, `cpu-governor.sh`, `pkill` | Monitoring | `python run.py matrices/field-f1.yml --dry-run` prints 27 runs and the `ap-mikrotik.sh` commands |
-| 15 | Soak test: `bash field/soak.sh --hours 9 --mqtt-password-file <file>` overnight with both nodes on | Hub | `report.md` starts with `PASS` |
+| 15 | Soak test: `bash field/soak.sh --hours 9 --mqtt-password-file <file with the password of the hub broker user monitor>` overnight with both nodes on | Hub | `report.md` starts with `PASS` |
 
 `prepare-hub.sh` with `--campaign-mode on` stops unattended upgrades and automatic reboots for the campaign. Turn it off afterwards with `--campaign-mode off`.
 

@@ -84,6 +84,7 @@ def test_soak_dry_run_and_arguments(lab):
     result = lab.run("soak.sh", "--hours", "9", "--dry-run")
     assert result.rc == 0, result.err
     assert "for 32400 s, one sample every 60 s" in result.out and "ap-mikrotik.sh stations" in result.out and "soak_report.py" in result.out
+    assert "mosquitto_sub -h 10.30.0.2 -p 1883 -u monitor -t agri/status/+" in result.out
     for args in (["--hours", "0"], ["--hours", "25"], ["--interval-s", "1"], ["--mqtt-host", "hub.local"], ["--bogus"]):
         assert lab.run("soak.sh", *args, "--dry-run").rc == 2
     assert lab.run("soak.sh", "--hours", "1").rc == 2
