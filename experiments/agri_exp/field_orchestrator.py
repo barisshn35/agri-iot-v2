@@ -147,6 +147,8 @@ class FieldCommands:
         return RemoteCmd(HUB, (f"{self.local}/field/fault.sh", kind, str(seconds), *extra), f"fault {kind} {seconds} s", sudo=True, timeout_s=seconds + FAULT_GRACE_S, check=False)
 
     def fault_stop(self) -> RemoteCmd:
+        if self.env.lan_ap:
+            return RemoteCmd(HUB, (f"{self.local}/field/fault.sh", "stop"), "stop fault", sudo=True, timeout_s=30, check=False)
         return RemoteCmd(HUB, ("pkill", "-TERM", "-x", "fault.sh"), "stop fault", sudo=True, timeout_s=30, check=False)
 
     def wifi_counters(self) -> RemoteCmd:

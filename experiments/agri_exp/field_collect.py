@@ -25,7 +25,7 @@ ACTUATOR_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "action", "reason", "
 EVENT_COLUMNS = ["run_id", "ts", "node", "event", "target"]
 WAN_COUNTER_COLUMNS = ["run_id", "start_ts", "stop_ts", "cloud_address", "cloud_port", "cloud_tx_bytes", "cloud_rx_bytes", "cloud_tx_packets", "cloud_rx_packets", "messages", "mgmt_bytes"]
 NODE_COUNTER_COLUMNS = ["node_tx_bytes", "node_rx_bytes", "node_tx_packets", "node_rx_packets"]
-VERIFY_LINE = re.compile(r"^verify moment=(down|up) cloud_tcp=(blocked|open|unknown) nodes=([a-z0-9,]*)\s*$")
+VERIFY_LINE = re.compile(r"^verify moment=(down|mid|up) cloud_tcp=(blocked|open|unknown) nodes=([a-z0-9,]*)(?: wg=(up|down|unknown))?\s*$")
 INDEX_COLUMNS = ["run_id", "experiment", "rep", "seed", "arch", "tls", "fault", "fault_s", "status", "window_start", "window_end", "results", "gaps", "warnings", "wifi"]
 FAULT_TARGETS = {"wan": "hub", "hub": "hub", "node": CLIMATE_NODE}
 READING_INTERVAL_S = {ENERGY_NODE: 5.0, CLIMATE_NODE: 10.0}
@@ -78,19 +78,22 @@ def parse_fault_verify(text: str, nodes: Sequence[str] = ("n1", "n2")) -> dict[s
     for line in text.splitlines():
         match = VERIFY_LINE.match(line.strip())
         if match:
-            seen[match.group(1)] = {"cloud_tcp": match.group(2), "nodes": [node for node in match.group(3).split(",") if node]}
+            seen[match.group(1)] = {"cloud_tcp": match.group(2), "nodes": [node for node in match.group(3).split(",") if node], "wg": match.group(4)}
     problems = []
-    for moment, wanted in (("down", "blocked"), ("up", "open")):
+    for moment, wanted in (("down", "blocked"), ("mid", "blocked"), ("up", "open")):
         entry = seen.get(moment)
         if entry is None:
-            problems.append(f"no verify line at {moment}")
+            if moment != "mid":
+                problems.append(f"no verify line at {moment}")
             continue
         if entry["cloud_tcp"] != wanted:
             problems.append(f"cloud_tcp {entry['cloud_tcp']} at {moment}, wanted {wanted}")
         missing = [node for node in nodes if node not in entry["nodes"]]
         if missing:
             problems.append(f"{', '.join(missing)} not connected to the hub broker at {moment}")
-    return {"down": seen.get("down"), "up": seen.get("up"), "ok": not problems, "detail": "; ".join(problems)}
+        if entry["wg"] != "up":
+            problems.append(f"WireGuard {entry['wg'] or 'not reported'} at {moment}, no handshake in the last 180 s")
+    return {"down": seen.get("down"), "mid": seen.get("mid"), "up": seen.get("up"), "ok": not problems, "detail": "; ".join(problems)}
 
 
 def parse_wifi(text: str) -> dict[str, int] | None:

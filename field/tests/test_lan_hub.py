@@ -238,26 +238,92 @@ def test_wan_counter_node_values_are_checked(lab, value):
     assert lab.run("wan-counter.sh", "start", "r1", "--node", value, "--dry-run").rc == 2
 
 
-def test_block_all_drops_every_packet_of_the_cloud(lab):
+FAKE_WG = LOGGER + r"""
+case "${2:-} ${3:-}" in
+  "wg0 endpoints") cat "$FAKE_DIR/wg-endpoint.txt" 2>/dev/null ;;
+  "wg0 latest-handshakes")
+    age=$(cat "$FAKE_DIR/wg-age.txt" 2>/dev/null || echo 20)
+    printf 'peerkey=\t%s\n' "$(( $(date +%s) - age ))" ;;
+esac
+"""
+
+
+def wireguard(lab, endpoint="203.0.113.10:51820", age=20):
+    lab.tool("wg", FAKE_WG)
+    (lab.tmp / "wg-endpoint.txt").write_text(f"peerkey=\t{endpoint}\n" if endpoint else "", encoding="utf-8")
+    (lab.tmp / "wg-age.txt").write_text(f"{age}\n", encoding="utf-8")
+
+
+def chain(rules, name):
+    return rules.split(f"chain {name} {{", 1)[1].split("\n  }", 1)[0]
+
+
+def test_block_all_keeps_wireguard_when_the_endpoint_is_the_cloud(lab):
     lan_tools(lab)
+    wireguard(lab)
     (lab.tmp / "conntrack.txt").write_text("tcp 6 431999 ESTABLISHED src=192.168.50.10 dst=192.168.50.1 sport=5000 dport=8883 \ntcp 6 431999 ESTABLISHED src=192.168.50.11 dst=192.168.50.1 sport=5001 dport=1883 \n", encoding="utf-8")
     result = lab.run("fault.sh", "wan", "30", "--block-all", "--verify", *NODES)
     assert result.rc == 0, result.err
     rules = lab.rules()
-    assert "ip daddr 203.0.113.10 drop" in rules and "ip saddr 203.0.113.10 drop" in rules
-    assert "tcp dport" not in rules
+    output, inbound, forward = chain(rules, "output"), chain(rules, "input"), chain(rules, "forward")
+    assert output.index("ip daddr 203.0.113.10 udp dport 51820 accept") < output.index("ip daddr 203.0.113.10 meta l4proto { tcp, icmp } drop")
+    assert inbound.index("ip saddr 203.0.113.10 udp sport 51820 accept") < inbound.index("ip saddr 203.0.113.10 meta l4proto { tcp, icmp } drop")
+    assert "ip daddr 203.0.113.10 udp dport 51820 accept" in forward
+    assert "ip daddr 203.0.113.10 drop" not in rules and "ip saddr 203.0.113.10 drop" not in rules
+    assert "udp" not in rules.replace("udp dport 51820 accept", "").replace("udp sport 51820 accept", "")
+    assert "its UDP stays open, only TCP and ICMP to the Cloud are dropped" in result.err
     lines = [line for line in result.out.splitlines() if line.startswith("verify")]
-    assert lines == ["verify moment=down cloud_tcp=blocked nodes=n1,n2", "verify moment=up cloud_tcp=blocked nodes=n1,n2"]
+    assert lines == ["verify moment=down cloud_tcp=blocked nodes=n1,n2 wg=up", "verify moment=mid cloud_tcp=blocked nodes=n1,n2 wg=up",
+                     "verify moment=up cloud_tcp=blocked nodes=n1,n2 wg=up"]
+
+
+def test_block_all_with_another_endpoint_drops_tcp_and_icmp_only(lab):
+    lan_tools(lab)
+    wireguard(lab, endpoint="198.51.100.7:51820")
+    assert lab.run("fault.sh", "wan", "30", "--block-all", "--verify", *NODES).rc == 0
+    rules = lab.rules()
+    assert "accept" not in rules.split("policy accept;", 1)[1].replace("policy accept;", "")
+    assert "ip daddr 203.0.113.10 meta l4proto { tcp, icmp } drop" in rules
+
+
+def test_endpoint_comes_from_wg0_conf_when_wg_show_is_empty(lab):
+    lan_tools(lab)
+    wireguard(lab, endpoint="")
+    conf = lab.tmp / "wg0.conf"
+    conf.write_text("[Interface]\nAddress = 10.30.0.2/32\n\n[Peer]\nEndpoint = 203.0.113.10:51820\n", encoding="utf-8", newline="\n")
+    result = lab.run("fault.sh", "wan", "30", "--block-all", env={"FAULT_WG_CONF": posix(conf)})
+    assert result.rc == 0, result.err
+    assert "ip daddr 203.0.113.10 udp dport 51820 accept" in lab.rules()
+
+
+def test_an_old_handshake_shows_wireguard_down(lab):
+    lan_tools(lab)
+    wireguard(lab, age=400)
+    result = lab.run("fault.sh", "wan", "30", "--block-all", "--verify", *NODES)
+    assert [line.rsplit(" ", 1)[1] for line in result.out.splitlines() if line.startswith("verify")] == ["wg=down"] * 3
 
 
 def test_verify_sees_the_cloud_open_after_the_fault(lab):
     lan_tools(lab)
+    wireguard(lab)
     (lab.tmp / "conntrack.txt").write_text("tcp 6 1 ESTABLISHED src=192.168.50.10 dst=192.168.50.1 sport=5000 dport=1883 \n", encoding="utf-8")
     lab.tool("nft", (lab.bin / "nft").read_text(encoding="utf-8").replace('case "${1:-} ${2:-}" in', 'if [[ ${1:-} == delete ]]; then echo 0 > "$FAKE_DIR/cloud_tcp_rc"; fi\ncase "${1:-} ${2:-}" in'))
     result = lab.run("fault.sh", "wan", "30", "--block-all", "--verify", *NODES)
     assert result.rc == 0, result.err
     lines = [line for line in result.out.splitlines() if line.startswith("verify")]
-    assert lines == ["verify moment=down cloud_tcp=blocked nodes=n1", "verify moment=up cloud_tcp=open nodes=n1"]
+    assert lines == ["verify moment=down cloud_tcp=blocked nodes=n1 wg=up", "verify moment=mid cloud_tcp=blocked nodes=n1 wg=up", "verify moment=up cloud_tcp=open nodes=n1 wg=up"]
+
+
+def test_stop_signals_the_active_fault(lab):
+    lan_tools(lab)
+    (lab.tmp / "run").mkdir()
+    (lab.tmp / "run" / "fault").write_text("pid=999999\nfault=wan\n", encoding="utf-8")
+    result = lab.run("fault.sh", "stop")
+    assert result.rc == 0, result.err
+    assert "fault.sh pid 999999 is not running" in result.out
+    (lab.tmp / "run" / "fault").unlink()
+    assert lab.run("fault.sh", "stop").out.strip() == "no active fault"
+    assert lab.run("fault.sh", "stop", "30").rc == 2
 
 
 @pytest.mark.parametrize("args", [["hub", "30", "--verify", *NODES], ["wan", "30", "--verify"], ["node", "30", "--block-all"], ["wan", "30", "--node", "n1=nope"]])

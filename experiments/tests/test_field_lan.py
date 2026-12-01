@@ -47,6 +47,8 @@ def lan_data(tmp_path, field_ap="mikrotik", **changes):
     return data
 
 
+GOOD_VERIFY = "verify moment=down cloud_tcp=blocked nodes=n1,n2 wg=up\nverify moment=mid cloud_tcp=blocked nodes=n1,n2 wg=up\nverify moment=up cloud_tcp=open nodes=n1,n2 wg=up\n"
+
 class LanBed(Bed):
     def __init__(self, brokers):
         super().__init__(brokers)
@@ -57,7 +59,7 @@ class LanBed(Bed):
         self.ready_text = "identity=agri-ap\nwlan_running=true\nwlan_disabled=false\n"
         self.leases = LEASES
         self.station_failures = []
-        self.verify_text = "verify moment=down cloud_tcp=blocked nodes=n1,n2\nverify moment=up cloud_tcp=open nodes=n1,n2\n"
+        self.verify_text = GOOD_VERIFY
         self.counting_nodes = False
         self.governor = "schedutil"
         self.governor_rc = 0
@@ -380,13 +382,16 @@ def test_wan_fault_on_one_nic_blocks_the_cloud_and_is_verified(tmp_path):
     command = next(text for text in texts(rig) if "fault.sh wan" in text)
     assert command.endswith("fault.sh wan 60 --block-all --verify --node n1=192.168.50.10 --node n2=192.168.50.11")
     verify = meta["fault"]["verify"]
-    assert verify["ok"] is True and verify["down"] == {"cloud_tcp": "blocked", "nodes": ["n1", "n2"]}
+    assert verify["ok"] is True and verify["down"] == {"cloud_tcp": "blocked", "nodes": ["n1", "n2"], "wg": "up"}
+    assert verify["mid"] == {"cloud_tcp": "blocked", "nodes": ["n1", "n2"], "wg": "up"}
 
 
 @pytest.mark.parametrize("text,detail", [
-    ("verify moment=down cloud_tcp=open nodes=n1,n2\nverify moment=up cloud_tcp=open nodes=n1,n2\n", "cloud_tcp open at down, wanted blocked"),
-    ("verify moment=down cloud_tcp=blocked nodes=n1\nverify moment=up cloud_tcp=open nodes=n1,n2\n", "n2 not connected to the hub broker at down"),
-    ("verify moment=down cloud_tcp=blocked nodes=n1,n2\n", "no verify line at up"),
+    ("verify moment=down cloud_tcp=open nodes=n1,n2 wg=up\nverify moment=up cloud_tcp=open nodes=n1,n2 wg=up\n", "cloud_tcp open at down, wanted blocked"),
+    ("verify moment=down cloud_tcp=blocked nodes=n1 wg=up\nverify moment=up cloud_tcp=open nodes=n1,n2 wg=up\n", "n2 not connected to the hub broker at down"),
+    ("verify moment=down cloud_tcp=blocked nodes=n1,n2 wg=up\n", "no verify line at up"),
+    ("verify moment=down cloud_tcp=blocked nodes=n1,n2 wg=up\nverify moment=mid cloud_tcp=blocked nodes=n1,n2 wg=down\nverify moment=up cloud_tcp=open nodes=n1,n2 wg=up\n", "WireGuard down at mid, no handshake in the last 180 s"),
+    ("verify moment=down cloud_tcp=blocked nodes=n1,n2\nverify moment=up cloud_tcp=open nodes=n1,n2 wg=up\n", "WireGuard not reported at down"),
 ])
 def test_failed_fault_verification_makes_the_run_invalid(tmp_path, text, detail):
     rig = LanRig(tmp_path)
@@ -406,7 +411,7 @@ def test_hub_and_node_faults_take_no_verify_arguments(tmp_path):
 
 
 def test_fault_verify_parser():
-    good = parse_fault_verify("fault=wan state=down ts=1.0\nverify moment=down cloud_tcp=blocked nodes=n1,n2\nverify moment=up cloud_tcp=open nodes=n2,n1\n")
+    good = parse_fault_verify("fault=wan state=down ts=1.0\n" + GOOD_VERIFY)
     assert good["ok"] and good["detail"] == ""
     assert parse_fault_verify("")["detail"] == "no verify line at down; no verify line at up"
 

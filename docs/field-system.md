@@ -47,7 +47,7 @@ Nodes connect only to the hub broker in every mode.
 
 | Fault | One-NIC hub (`mikrotik`, `external`) | hostapd |
 |---|---|---|
-| `wan` | Every packet to and from the Cloud address dropped by nftables, ICMP included; the field LAN, the tunnel and SSH stay up. `--verify` records `cloud_tcp=blocked` and the nodes connected to the hub broker at the start, `cloud_tcp=open` at the end, in `meta.json` `fault.verify`; a mismatch makes the run invalid | Cloud address and port, TCP |
+| `wan` | TCP and ICMP to and from the Cloud address dropped by nftables; WireGuard UDP stays open, also when its endpoint is the Cloud address, so the field LAN, the tunnel and SSH stay up. `--verify` records `cloud_tcp`, the nodes connected to the hub broker and `wg` (handshake in the last 180 s) at the start, halfway and at the end, in `meta.json` `fault.verify`; a mismatch or `wg` not up makes the run invalid | Cloud address and port, TCP |
 | `hub` | The hub stack stops. The access point stays up, so the nodes keep Wi-Fi and lose only the broker | The same |
 | `node` | The operator cuts N2 | The same |
 

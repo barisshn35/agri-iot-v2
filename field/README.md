@@ -129,9 +129,12 @@ Publishes a retained QoS 1 message on `field/config/<device>` to 127.0.0.1:1883 
 
 ```
 sudo field/fault.sh <wan|hub|node> <seconds|30s|2m|10m> [--cloud-address ADDR] [--cloud-port PORT] [--block-all] [--verify --node NAME=IP...] [--log FILE] [--dry-run]
+sudo field/fault.sh stop [--dry-run]
 ```
 
-On a one-NIC hub the orchestrator adds `--block-all --verify --node n1=<ip> --node n2=<ip>` to the WAN fault: every packet to and from the Cloud address is dropped, ICMP included, and two lines record the check, `verify moment=down cloud_tcp=blocked nodes=n1,n2` after the cut and `verify moment=up cloud_tcp=open nodes=n1,n2` after the restore. `cloud_tcp` is a 4 s TCP connect to the Cloud broker from the hub; `nodes` are the node addresses with an established `conntrack` entry to 1883 or 8883. The field LAN is never cut.
+On a one-NIC hub the orchestrator adds `--block-all --verify --node n1=<ip> --node n2=<ip>` to the WAN fault: TCP and ICMP to and from the Cloud address are dropped. UDP to the Cloud is not dropped, so the WireGuard tunnel to Monitoring stays up even when its endpoint is the Cloud address. The endpoint comes from `wg show wg0 endpoints`, or from the `Endpoint` line of `/etc/wireguard/wg0.conf` when the tunnel shows none; when it is the Cloud address, explicit `udp dport`/`udp sport` accept rules for that address and port come before the drops. Three lines record the check: `verify moment=down` after the cut, `verify moment=mid` halfway, `verify moment=up` after the restore, each with `cloud_tcp=<blocked|open> nodes=n1,n2 wg=<up|down|unknown>`. `cloud_tcp` is a 4 s TCP connect to the Cloud broker from the hub; `nodes` are the node addresses with an established `conntrack` entry to 1883 or 8883; `wg=up` means a WireGuard handshake in the last 180 s. The run is invalid unless `cloud_tcp` is blocked at down and mid and open at up, both nodes are connected and `wg=up` at every moment. The analysis also flags `monitoring_lost_hub` when the Monitoring capture of the hub broker disconnected during a WAN fault. The field LAN is never cut.
+
+`fault.sh stop` sends TERM to the fault named in `/run/agri-iot/fault`; the orchestrator uses it when a fault does not end in time, so the sudoers rule needs no `pkill`.
 
 | Fault | Action | Status message |
 |---|---|---|

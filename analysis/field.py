@@ -478,6 +478,19 @@ def _first_after(events: pd.DataFrame, name: str, moment: float) -> float:
     return float(times.min() - moment) if not times.empty else np.nan
 
 
+CAPTURE_COLUMNS = ["hub_capture_disconnects", "hub_capture_kept"]
+
+
+def capture_values(ds: Dataset, run: Run) -> dict[str, Any]:
+    hub = _section(_section(run.meta, "brokers"), "hub")
+    disconnects = _number(hub.get("disconnects"))
+    kept = bool(hub.get("connected_at_stop")) and disconnects == 0 if hub else None
+    if run.fault == "wan" and hub and not kept:
+        ds.issue(run, "warning", "monitoring_lost_hub",
+                 f"the Monitoring capture of the hub broker dropped {disconnects:g} times or was not connected at the end during a WAN fault: the tunnel was hit, not only the Cloud")
+    return {"hub_capture_disconnects": disconnects, "hub_capture_kept": kept}
+
+
 def _f2_row(ds: Dataset, run: Run) -> dict[str, Any] | None:
     fault = ds.read(run, "fault.csv", GROUP_F2)
     actuator = ds.read(run, "actuator.csv", GROUP_F2)
@@ -519,12 +532,12 @@ def _f2_row(ds: Dataset, run: Run) -> dict[str, Any] | None:
         link_lost = NOT_APPLICABLE
     return {"run_id": run.run_id, "fault": run.fault, "fault_s": run.fault_s, "arch": run.arch, "rep": run.rep, "stimulus": stimulus_run(run), "start_ts": start, "end_ts": end, "decisions_during_fault": int((~safety).sum()),
             "safety_events": int(safety.sum()), "link_lost_close": link_lost, "pump_state_at_end": state, "pump_open_s": opened, "lost_readings": lost, "loss_pct": loss,
-            "detection_s": detection, "recovery_s": _first_after(events, up, end), **outage_values(run), **wifi_ps_values(ds, run)}
+            "detection_s": detection, "recovery_s": _first_after(events, up, end), **capture_values(ds, run), **outage_values(run), **wifi_ps_values(ds, run)}
 
 
 def f2_tables(ds: Dataset, params: Params, runs_in: list[Run] | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     rows = [row for row in (_f2_row(ds, run) for run in (ds.included("f2") if runs_in is None else runs_in)) if row is not None]
-    columns = ["run_id", "fault", "fault_s", "arch", "rep", "stimulus", "start_ts", "end_ts", "decisions_during_fault", "safety_events", "link_lost_close", "pump_state_at_end", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s", *OUTAGE_COLUMNS, *WIFI_PS_COLUMNS]
+    columns = ["run_id", "fault", "fault_s", "arch", "rep", "stimulus", "start_ts", "end_ts", "decisions_during_fault", "safety_events", "link_lost_close", "pump_state_at_end", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s", *CAPTURE_COLUMNS, *OUTAGE_COLUMNS, *WIFI_PS_COLUMNS]
     runs = pd.DataFrame(rows, columns=columns)
     runs = sort_frame(runs, ["fault", "fault_s", "arch", "rep"])
     aggregated = []

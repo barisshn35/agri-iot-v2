@@ -86,7 +86,7 @@ Things the tests do not prove. Do them once on the real hardware before the firs
 | Power save | Serial port of each node after a Wi-Fi drop: unplug the MikroTik for 10 s | `wifi ps none` after every join; the first heartbeat has `"wifi_ps":"none"` |
 | Nodes have no internet | On the MikroTik: `/ip firewall filter print stats` while N1 runs | `agri-nodes-no-internet` counts packets only when a node tries an outside address; `agri-hub-out` counts the hub |
 | WireGuard | `sudo wg show`, `chronyc sources` | Handshake under 2 min, 10.20.0.10 selected with `*` |
-| WAN fault | `sudo field/fault.sh wan 30s --block-all --verify --node n1=192.168.50.10 --node n2=192.168.50.11` during a fog run | `verify moment=down cloud_tcp=blocked nodes=n1,n2`, `verify moment=up cloud_tcp=open nodes=n1,n2`; SSH and the tunnel stay up |
+| WAN fault | `sudo field/fault.sh wan 30s --block-all --verify --node n1=192.168.50.10 --node n2=192.168.50.11` during a fog run | `verify moment=down cloud_tcp=blocked nodes=n1,n2 wg=up`, `verify moment=mid cloud_tcp=blocked nodes=n1,n2 wg=up`, `verify moment=up cloud_tcp=open nodes=n1,n2 wg=up`; SSH and the tunnel stay up |
 | WAN counter | `sudo field/wan-counter.sh start pilot --node n1=192.168.50.10 --node n2=192.168.50.11` and `stop pilot` in cloud mode | `cloud_tx_bytes`, `mgmt_bytes`, `node_tx_bytes` and `node_rx_bytes` above 0 |
 | Hub power | `python3 field/hub-power.py sources` as the orchestrator user | Desktop: `"sources": ["rapl"]`; laptop: `["battery", "rapl"]` |
 

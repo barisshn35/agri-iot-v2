@@ -14,6 +14,7 @@ RESTORE_ATTEMPTS=3
 usage() {
   cat >&2 <<'USAGE'
 usage: fault.sh <wan|hub|node> <seconds|30s|2m|10m> [--cloud-address ADDR] [--cloud-port PORT] [--block-all] [--verify --node NAME=IP...] [--log FILE] [--dry-run]
+       fault.sh stop [--dry-run]
 exit codes: 0 done, 1 runtime failure, 2 invalid arguments, 3 fault active, 4 not restored, 129 HUP, 130 INT, 131 QUIT, 143 TERM
 USAGE
 }
@@ -37,6 +38,9 @@ BLOCK_ALL=0
 VERIFY=0
 NODES=()
 VERIFY_TIMEOUT_S="${FAULT_VERIFY_TIMEOUT_S:-4}"
+WG_IF="${FAULT_WG_IF:-wg0}"
+WG_CONF="${FAULT_WG_CONF:-/etc/wireguard/$WG_IF.conf}"
+WG_HANDSHAKE_MAX_S=180
 LOG_FILE="${FAULT_LOG:-/var/log/agri-iot/fault.log}"
 STATE_DIR="${FAULT_STATE_DIR:-/run/agri-iot}"
 while [ $# -gt 0 ]; do
@@ -67,9 +71,31 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+if [ "$KIND" = stop ]; then
+  [ -z "$DURATION_ARG" ] || { usage; exit "$EXIT_USAGE"; }
+  ACTIVE="$STATE_DIR/fault"
+  if [ ! -f "$ACTIVE" ]; then
+    echo "no active fault"
+    exit 0
+  fi
+  PID="$(sed -n 's/^pid=//p' "$ACTIVE")"
+  [[ "$PID" =~ ^[0-9]+$ ]] || { echo "error: $ACTIVE holds no pid" >&2; exit "$EXIT_RUNTIME"; }
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '  would run: kill -TERM %s\n' "$PID"
+    exit 0
+  fi
+  require_root
+  if kill -0 "$PID" 2>/dev/null; then
+    kill -TERM "$PID"
+    echo "sent TERM to fault.sh pid $PID"
+  else
+    echo "fault.sh pid $PID is not running"
+  fi
+  exit 0
+fi
 case "$KIND" in
   wan|hub|node) ;;
-  *) echo "error: fault must be wan, hub or node" >&2; usage; exit "$EXIT_USAGE" ;;
+  *) echo "error: fault must be wan, hub, node or stop" >&2; usage; exit "$EXIT_USAGE" ;;
 esac
 DURATION="$(parse_duration "$DURATION_ARG")"
 if [ "$VERIFY" -eq 1 ] || [ "$BLOCK_ALL" -eq 1 ]; then
@@ -86,6 +112,36 @@ if [ "$KIND" = wan ]; then
   CLOUD_PORT="$(resolve_cloud_port "$CLOUD_PORT_ARG")"
 fi
 [ "$DRY_RUN" -eq 1 ] || require_root
+
+wg_endpoint() {
+  local endpoint=""
+  endpoint="$(wg show "$WG_IF" endpoints 2>/dev/null | awk 'NF >= 2 && $2 != "(none)" {print $2; exit}')" || true
+  if [ -z "$endpoint" ] && [ -r "$WG_CONF" ]; then
+    endpoint="$(sed -n 's/^[[:space:]]*Endpoint[[:space:]]*=[[:space:]]*//p' "$WG_CONF" | tr -d '\r' | head -n 1)"
+  fi
+  printf '%s\n' "$endpoint"
+}
+
+WG_ENDPOINT_IP=""
+WG_ENDPOINT_PORT=""
+if [ "$BLOCK_ALL" -eq 1 ]; then
+  WG_ENDPOINT="$(wg_endpoint)"
+  if [[ "$WG_ENDPOINT" =~ ^([0-9.]+):([0-9]+)$ ]]; then
+    WG_ENDPOINT_IP="${BASH_REMATCH[1]}"
+    WG_ENDPOINT_PORT="${BASH_REMATCH[2]}"
+  fi
+  if [ -n "$WG_ENDPOINT_IP" ] && [[ "$WG_ENDPOINT_IP" =~ $RE_IPV4 ]]; then
+    if [ "$WG_ENDPOINT_IP" = "$CLOUD_ADDRESS" ]; then
+      echo "WireGuard endpoint $WG_ENDPOINT is the Cloud address: its UDP stays open, only TCP and ICMP to the Cloud are dropped" >&2
+    fi
+  elif [ -n "$WG_ENDPOINT" ]; then
+    WG_ENDPOINT_IP=""
+    WG_ENDPOINT_PORT=""
+    echo "warning: WireGuard endpoint '$WG_ENDPOINT' is not IPv4:port; only TCP and ICMP to the Cloud are dropped, UDP stays open" >&2
+  else
+    echo "warning: no WireGuard endpoint in 'wg show $WG_IF endpoints' or $WG_CONF; only TCP and ICMP to the Cloud are dropped" >&2
+  fi
+fi
 
 MARKER="$STATE_DIR/fault"
 CUT_STARTED=0
@@ -121,11 +177,26 @@ connected_nodes() {
   printf '%s\n' "${found[*]}"
 }
 
+wg_state() {
+  local newest now
+  newest="$(wg show "$WG_IF" latest-handshakes 2>/dev/null | awk '$2 ~ /^[0-9]+$/ && $2 > max {max = $2} END {print max + 0}')" || true
+  if [ -z "$newest" ] || [ "$newest" -eq 0 ]; then
+    printf 'unknown\n'
+    return 0
+  fi
+  now="$(date +%s)"
+  if [ $(( now - newest )) -le "$WG_HANDSHAKE_MAX_S" ]; then
+    printf 'up\n'
+  else
+    printf 'down\n'
+  fi
+}
+
 verify() {
   local moment="$1" wanted="$2" state attempt
   [ "$VERIFY" -eq 1 ] || return 0
   if [ "$DRY_RUN" -eq 1 ]; then
-    show verify "$moment" "cloud_tcp=$wanted" "$CLOUD_ADDRESS:$CLOUD_PORT" "${NODES[@]}"
+    show verify "$moment" "cloud_tcp=$wanted" "$CLOUD_ADDRESS:$CLOUD_PORT" "${NODES[@]}" "wg=up"
     return 0
   fi
   state="$(cloud_tcp_state)"
@@ -134,25 +205,35 @@ verify() {
     sleep 1
     state="$(cloud_tcp_state)"
   done
-  printf 'verify moment=%s cloud_tcp=%s nodes=%s\n' "$moment" "$state" "$(connected_nodes)" || true
+  printf 'verify moment=%s cloud_tcp=%s nodes=%s wg=%s\n' "$moment" "$state" "$(connected_nodes)" "$(wg_state)" || true
 }
 
 wan_ruleset() {
   if [ "$BLOCK_ALL" -eq 1 ]; then
+    local keep_forward="" keep_output="" keep_input=""
+    if [ -n "$WG_ENDPOINT_IP" ] && [ "$WG_ENDPOINT_IP" = "$CLOUD_ADDRESS" ]; then
+      keep_forward="
+    ip daddr $WG_ENDPOINT_IP udp dport $WG_ENDPOINT_PORT accept
+    ip saddr $WG_ENDPOINT_IP udp sport $WG_ENDPOINT_PORT accept"
+      keep_output="
+    ip daddr $WG_ENDPOINT_IP udp dport $WG_ENDPOINT_PORT accept"
+      keep_input="
+    ip saddr $WG_ENDPOINT_IP udp sport $WG_ENDPOINT_PORT accept"
+    fi
     cat <<RULES
 table inet $NFT_TABLE {
   chain forward {
-    type filter hook forward priority -20; policy accept;
-    ip daddr $CLOUD_ADDRESS drop
-    ip saddr $CLOUD_ADDRESS drop
+    type filter hook forward priority -20; policy accept;$keep_forward
+    ip daddr $CLOUD_ADDRESS meta l4proto { tcp, icmp } drop
+    ip saddr $CLOUD_ADDRESS meta l4proto { tcp, icmp } drop
   }
   chain output {
-    type filter hook output priority -20; policy accept;
-    ip daddr $CLOUD_ADDRESS drop
+    type filter hook output priority -20; policy accept;$keep_output
+    ip daddr $CLOUD_ADDRESS meta l4proto { tcp, icmp } drop
   }
   chain input {
-    type filter hook input priority -20; policy accept;
-    ip saddr $CLOUD_ADDRESS drop
+    type filter hook input priority -20; policy accept;$keep_input
+    ip saddr $CLOUD_ADDRESS meta l4proto { tcp, icmp } drop
   }
 }
 RULES
@@ -364,12 +445,23 @@ if [ "$KIND" != hub ]; then
     PUBLISH_PID=$!
   fi
 fi
-if [ "$DRY_RUN" -eq 1 ]; then
-  show sleep "$DURATION"
+pause() {
+  if [ "$DRY_RUN" -eq 1 ]; then
+    show sleep "$1"
+  else
+    sleep "$1" &
+    SLEEP_PID=$!
+    wait "$SLEEP_PID" || true
+    SLEEP_PID=""
+  fi
+}
+
+if [ "$VERIFY" -eq 1 ]; then
+  HALF=$(( DURATION / 2 ))
+  pause "$HALF"
+  verify mid blocked
+  pause $(( DURATION - HALF ))
 else
-  sleep "$DURATION" &
-  SLEEP_PID=$!
-  wait "$SLEEP_PID" || true
-  SLEEP_PID=""
+  pause "$DURATION"
 fi
 finish 0

@@ -458,3 +458,30 @@ def test_outage_values_come_from_the_meta():
     assert (values["n1_link_lost"], values["n1_down_total_s"], values["n1_down_max_s"]) == (3.0, 21.5, 12.0)
     assert np.isnan(values["n2_down_total_s"])
     assert "link_lost.ts" in field.OUTAGE_NOTE and "rx_ts" in field.OUTAGE_NOTE and "noticed" in field.OUTAGE_NOTE
+
+
+class _Issues:
+    def __init__(self):
+        self.issues = []
+
+    def issue(self, run, level, code, detail):
+        self.issues.append((level, code, detail))
+
+
+@pytest.mark.parametrize("hub,kept,codes", [
+    ({"disconnects": 0, "connected_at_stop": True}, True, []),
+    ({"disconnects": 2, "connected_at_stop": True}, False, ["monitoring_lost_hub"]),
+    ({"disconnects": 0, "connected_at_stop": False}, False, ["monitoring_lost_hub"]),
+])
+def test_a_wan_fault_that_drops_the_hub_capture_is_flagged(hub, kept, codes):
+    sink = _Issues()
+    values = field.capture_values(sink, SimpleNamespace(meta={"brokers": {"hub": hub}}, fault="wan"))
+    assert values["hub_capture_kept"] is kept and values["hub_capture_disconnects"] == hub["disconnects"]
+    assert [code for _, code, _ in sink.issues] == codes
+
+
+def test_hub_capture_is_only_checked_on_wan_faults():
+    sink = _Issues()
+    values = field.capture_values(sink, SimpleNamespace(meta={"brokers": {"hub": {"disconnects": 1, "connected_at_stop": True}}}, fault="hub"))
+    assert values["hub_capture_kept"] is False and sink.issues == []
+    assert field.capture_values(sink, SimpleNamespace(meta={}, fault="wan"))["hub_capture_kept"] is None
