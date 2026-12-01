@@ -1,13 +1,14 @@
 import { useI18n } from "../i18n";
 import { DASH } from "../lib/fieldfmt";
 import { fmtDateTime, fmtDuration } from "../lib/format";
-import { alertLabel } from "../lib/labels";
-import { useApi } from "../lib/time";
+import { alertLabel, rangeLabel } from "../lib/labels";
+import { useApi, useTime } from "../lib/time";
+import { NoDataNote, SourceTag } from "../components/ChartParts";
 import { ServiceNotices, type StatusResp } from "../components/StatusParts";
-import { EmptyState, ErrorState, Mono, Panel, Skeleton, StatusBadge, SCROLL_FOCUS, scrollable } from "../components/ui";
+import { EmptyState, ErrorState, Mono, Panel, Sep, Skeleton, StatusBadge, SCROLL_FOCUS, scrollable } from "../components/ui";
 
 interface HistoryItem { name: string; severity: string; vm: string; subject: string; start: number; end: number | null; folded: boolean }
-interface HistoryResp { available: boolean; items: HistoryItem[]; window_s: number; ts: number }
+interface HistoryResp { available: boolean; items: HistoryItem[]; window_s: number; source?: string; no_data_before?: number | null; ts: number }
 
 function tone(severity: string): "critical" | "warning" | "neutral" {
   return severity === "critical" ? "critical" : severity === "warning" ? "warning" : "neutral";
@@ -16,14 +17,17 @@ function tone(severity: string): "critical" | "warning" | "neutral" {
 export function AlertsView() {
   const { t, locale } = useI18n();
   const status = useApi<StatusResp>("/api/status");
-  const history = useApi<HistoryResp>("/api/alerts/history");
+  const { range } = useTime();
+  const history = useApi<HistoryResp>("/api/alerts/history", { range });
   const h = history.data;
   return (
     <div className="grid gap-4 xl:grid-cols-[400px_minmax(0,1fr)]">
       <div className="xl:sticky xl:top-20 xl:self-start">
         <ServiceNotices data={status.data} />
       </div>
-      <Panel title={t("alerts_page.history_title")} meta={t("alerts_page.history_meta")}>
+      <Panel title={t("alerts_page.history_title")}
+        meta={<>{rangeLabel(t, range)}{h?.source && <><Sep /><SourceTag source={h.source} /></>}</>}>
+        {h?.no_data_before ? <NoDataNote before={h.no_data_before} /> : null}
         {history.error ? (
           <ErrorState error={history.error} onRetry={history.reload} />
         ) : !h ? (

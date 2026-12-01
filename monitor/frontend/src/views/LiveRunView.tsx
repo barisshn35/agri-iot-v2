@@ -8,7 +8,8 @@ import { useApi } from "../lib/time";
 import { PhaseCalendar } from "../components/PhaseCalendar";
 import { IndicativeBadge, RunStateNote, type RunCurrent } from "../components/RunParts";
 import { Plot, type PlotBand, type Row } from "../components/RunCharts";
-import { EmptyState, ErrorState, Mono, Skeleton } from "../components/ui";
+import { EmptyState, ErrorState, Mono, Panel, Skeleton } from "../components/ui";
+import { CheckList, EtaFacts, ProgressBands, RecentRuns, StepTimeline } from "../components/RunProgress";
 
 interface Live {
   run_id: string | null;
@@ -72,6 +73,7 @@ export function LiveRunView() {
   const anomalies = live.data?.anomalies;
   const outageCount = live.data?.outages.length ?? 0;
   const placement = c.condition.arch ?? c.placement;
+  const now = live.data?.ts ?? c.ts ?? c.updated_at ?? 0;
 
   const chart = (key: string, title: string, series: { key: string; label: string; color: string; dash?: string }[], kind: "line" | "bar", yFormat: (v: number) => string) => (
     <section key={key} aria-label={title} className="rounded-xl border border-line bg-surface p-4">
@@ -85,6 +87,7 @@ export function LiveRunView() {
     <div className="space-y-4">
       <IndicativeBadge hint />
       <RunStateNote current={c} />
+      <ProgressBands current={c} now={now} />
       {!c.active ? (
         <div className="rounded-xl border border-line bg-surface p-4"><EmptyState title={t("run.idle")} hint={t("run.idle_hint")} /></div>
       ) : (
@@ -132,7 +135,22 @@ export function LiveRunView() {
             <Kpi label={t("run.missing")} value={show(lastMissing, count)} tone={lastMissing ? "critical" : "neutral"}
               note={t("run.outages_count", { count: outageCount })} />
           </dl>
-          <p className="text-sm text-muted">{t("run.phase_now", { phase: phaseLabel(t, c.phase) })}</p>
+          <Panel title={t("steps.title")} meta={t("run.phase_now", { phase: phaseLabel(t, c.phase) })}>
+            <div className="space-y-5">
+              <EtaFacts current={c} now={now} />
+              {c.progress?.available && c.progress.steps?.length ? (
+                <>
+                  <StepTimeline steps={c.progress.steps} title={t("steps.title")} />
+                  <section aria-label={t("checks.title")}>
+                    <h3 className="mb-2 text-sm font-semibold text-ink">{t("checks.title")}</h3>
+                    <CheckList checks={c.progress.checks ?? []} />
+                  </section>
+                </>
+              ) : (
+                <EmptyState title={t("steps.unavailable")} hint={t("steps.unavailable_hint")} />
+              )}
+            </div>
+          </Panel>
         </>
       )}
       {live.error ? (
@@ -150,6 +168,9 @@ export function LiveRunView() {
           {chart("missing", t("run.missing_title"), [{ key: "missing", label: t("run.missing"), color: "var(--s8)" }], "bar", count)}
         </div>
       )}
+      <Panel title={t("recent.title")} actions={<a className="text-sm text-ink underline" href="#/campaign">{t("recent.to_campaign")}</a>}>
+        <RecentRuns />
+      </Panel>
     </div>
   );
 }

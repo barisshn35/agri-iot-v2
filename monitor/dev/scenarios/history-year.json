@@ -1,0 +1,34 @@
+{
+  "description": "Idle with a year of field history in the panel database (one sample every 10 min) and 400 days of 5 min summaries",
+  "current": null,
+  "placement_running": null,
+  "hub": {
+    "up": true,
+    "history": true
+  },
+  "down": [],
+  "alerts": [],
+  "field": {
+    "backfill": "365d",
+    "step": 600
+  },
+  "nodewatch": {
+    "n1": {
+      "up": 1,
+      "age_s": 6
+    },
+    "n2": {
+      "up": 1,
+      "age_s": 9
+    }
+  },
+  "expect": {
+    "mode": "idle",
+    "hub": "up",
+    "alerts": []
+  },
+  "first_days": {
+    "raw": 30,
+    "summary": 365
+  }
+}

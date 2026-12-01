@@ -1,0 +1,92 @@
+{
+  "description": "Fog run measuring while the network profile check failed: the router shows another profile than the run expects",
+  "current": {
+    "phase": "measure",
+    "placement": "fog",
+    "run_id": "latency-fog-rural-r1",
+    "family": "latency",
+    "profile": "rural",
+    "wan_state": "up",
+    "round": 1,
+    "done": 7,
+    "total": 36,
+    "phase_duration_s": 600
+  },
+  "placement_running": "fog",
+  "hub": {
+    "up": false,
+    "history": false
+  },
+  "down": [],
+  "alerts": [],
+  "expect": {
+    "mode": "run",
+    "hub": "not_provisioned",
+    "alerts": []
+  },
+  "progress": {
+    "target": "virtual",
+    "run_id": "latency-fog-rural-r1",
+    "planned": [
+      "versions",
+      "profile",
+      "reset",
+      "services",
+      "capture",
+      "fleet",
+      "warmup",
+      "measure",
+      "outage",
+      "recovery",
+      "fleet_stop",
+      "drain",
+      "capture_stop",
+      "teardown",
+      "collect"
+    ],
+    "meta": {
+      "status": "running",
+      "phases": {
+        "versions": -900,
+        "profile": -880,
+        "reset": -860,
+        "services": -800,
+        "capture": -700,
+        "fleet": -690,
+        "warmup": -680,
+        "measure": -200
+      },
+      "profile_check": {
+        "status": "fail",
+        "detail": "profile poor: wan-a delay 120 ms, expected 300 ms"
+      },
+      "infra_check": {
+        "status": "pass",
+        "problems": []
+      },
+      "session_purge": {
+        "status": "pass",
+        "problems": []
+      },
+      "placement_check": {
+        "status": "pass",
+        "problems": []
+      },
+      "panel_check": {
+        "status": "clear"
+      }
+    },
+    "eta": {
+      "phase_end": 400,
+      "run_end": 700,
+      "campaign_end": 36000,
+      "remaining_runs": 23,
+      "ratio": 1.04
+    },
+    "campaign": {
+      "matrix": "full",
+      "done": 12,
+      "total": 36
+    }
+  }
+}

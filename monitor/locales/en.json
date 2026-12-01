@@ -60,7 +60,10 @@
     "12h": "Last 12 hours",
     "24h": "Last 24 hours",
     "2d": "Last 2 days",
-    "7d": "Last 7 days"
+    "7d": "Last 7 days",
+    "30d": "Last 30 days",
+    "90d": "Last 90 days",
+    "365d": "Last year"
   },
   "refresh": {
     "off": "Off",
@@ -106,7 +109,14 @@
     "step": "step {step}",
     "rate_window": "rate window {window}",
     "gap": "no data",
-    "wan_band": "WAN down – {node}"
+    "wan_band": "WAN down – {node}",
+    "source_raw": "raw",
+    "source_summary": "5 min summary",
+    "source_db": "database, bucket summary",
+    "no_data_before": "No data before this date (first record: {date})",
+    "agg": "Summary",
+    "agg_avg": "Average",
+    "agg_max": "Maximum"
   },
   "units": {
     "per_second": "{value} {unit}/s",
@@ -220,7 +230,8 @@
     "tls": "TLS",
     "tls_on": "on",
     "tls_off": "off",
-    "tls_band": "TLS on interval"
+    "tls_band": "TLS on interval",
+    "limited": "The energy summary covers at most 30 days; longer ranges show the power chart only."
   },
   "export": {
     "label": "Export CSV",
@@ -366,7 +377,9 @@
     "fleet_stop": "Fleet stop",
     "collect": "Collect",
     "drain": "Drain",
-    "capture_stop": "Capture stop"
+    "capture_stop": "Capture stop",
+    "firmware": "Firmware",
+    "teardown": "Teardown"
   },
   "run": {
     "indicative": "Indicative values, not results",
@@ -438,7 +451,19 @@
     "sf_check": "Store-and-forward check",
     "duration": "Duration",
     "passed": "passed",
-    "not_passed": "not passed"
+    "not_passed": "not passed",
+    "failed_step": "Failed at",
+    "since": "Date",
+    "since_24h": "Last 24 hours",
+    "since_7d": "Last 7 days",
+    "since_30d": "Last 30 days",
+    "since_90d": "Last 90 days",
+    "since_365d": "Last year",
+    "since_all": "All",
+    "pages": "Pages",
+    "prev": "Previous",
+    "next": "Next",
+    "page_of": "Page {page} of {pages}"
   },
   "compare": {
     "title": "Analysis output",
@@ -639,7 +664,6 @@
   },
   "alerts_page": {
     "history_title": "Last 24 hours",
-    "history_meta": "Prometheus rule alerts, newest first",
     "history_empty": "No rule alert fired in the last 24 hours.",
     "col_alert": "Alert",
     "col_where": "Where",
@@ -689,5 +713,62 @@
     "placement": "Placement check failed",
     "fault_script": "The fault script ended with an error",
     "stopped": "Stopped by the operator"
+  },
+  "operator": {
+    "waiting_title": "Waiting for the operator: the campaign is paused",
+    "since": "Waiting since {time} ({wait})",
+    "cut_n2": "Cut the power of N2 and press Enter at the same moment",
+    "restore_n2": "Restore the power of N2 and press Enter",
+    "n1_weak": "Move N1 to the weak Wi-Fi position and press Enter",
+    "n1_back": "Move N1 back to its normal position and press Enter",
+    "reflash": "Reflash both nodes and press Enter",
+    "error_title": "The campaign stopped with an error",
+    "stopped_title": "The campaign was stopped by the operator",
+    "stale_title": "No word from the orchestrator",
+    "stale_hint": "The state file has not changed since {time}; the orchestrator may have crashed or hung."
+  },
+  "steps": {
+    "title": "Steps",
+    "none": "No steps",
+    "unavailable": "No step details",
+    "unavailable_hint": "The orchestrator does not write progress.json; only the phase is shown.",
+    "pending": "Pending",
+    "running": "Running",
+    "done": "Done",
+    "warn": "Warning",
+    "fail": "Failed",
+    "skipped": "Skipped"
+  },
+  "checks": {
+    "title": "Checks",
+    "status_pass": "Passed",
+    "status_warn": "Warning",
+    "status_fail": "Failed",
+    "status_pending": "Pending",
+    "profile": "Network profile",
+    "infra": "Infrastructure",
+    "sessions": "Broker sessions",
+    "placement": "Placement",
+    "panel": "Panel connection",
+    "clock": "Clock window",
+    "store_forward": "Store-and-forward",
+    "sync": "Upstream sync",
+    "anomaly_mode": "Anomaly mode",
+    "firmware": "Firmware",
+    "config": "Configuration heartbeat (cfg, arch, tls)",
+    "wifi_txpower": "Wi-Fi transmit power",
+    "rssi_band": "RSSI band"
+  },
+  "eta": {
+    "phase": "Phase ends in",
+    "run": "Run ends in",
+    "campaign": "Campaign ends at",
+    "remaining_runs": "Runs left",
+    "ratio": "actual/planned {ratio}"
+  },
+  "recent": {
+    "title": "Recent runs",
+    "none": "No finished run yet",
+    "to_campaign": "Open the campaign page"
   }
 }

@@ -254,6 +254,10 @@ The panel must hold no broker connection during a run, because an extra subscrib
 
 Indicative only, for the panel. Statistics come from `analysis/`. The panel mounts `state/` read only. Files are written to a temporary file in the same folder and renamed, mode 0644. A write failure only warns and never stops a run. `state/.gitignore` keeps the folder in the repository and the outputs out of it.
 
+### state/progress.json
+
+Written next to `current.json` by both orchestrators, never in a dry run, so the dry-run output stays the same. The panel reads it for the step timeline, checks, operator wait, last error and ETA; `docs/monitoring.md`, section State files, has the fields. `agri_exp.progress.Progress` writes it atomically and only logs a failure.
+
 ### state/current.json
 
 ```

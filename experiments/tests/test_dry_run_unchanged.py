@@ -23,9 +23,10 @@ def test_virtual_dry_run_is_byte_for_byte_the_output_of_main(tmp_path, name):
     assert not list(tmp_path.iterdir())
 
 
-def test_field_f2_dry_run_is_byte_for_byte_the_output_of_main(tmp_path):
-    expected = (GOLDEN / "field-f2.txt").read_bytes().replace(b"\r\n", b"\n")
-    assert dry_run_text("field-f2", tmp_path, "all", "env-field.example.yml").encode() == expected
+@pytest.mark.parametrize("name", ["field-f1", "field-f2"])
+def test_field_dry_run_is_byte_for_byte_the_output_of_main(tmp_path, name):
+    expected = (GOLDEN / f"{name}.txt").read_bytes().replace(b"\r\n", b"\n")
+    assert dry_run_text(name, tmp_path, "all", "env-field.example.yml").encode() == expected
     assert not list(tmp_path.iterdir())
 
 

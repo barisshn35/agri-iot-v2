@@ -15,6 +15,7 @@ services:
     env_file: .env
     environment:
       PROMETHEUS_URL: http://prometheus:9090
+      PROMETHEUS_LT_URL: http://prometheus-lt:9090
       DB_PATH: /data/monitor.db
       EXPERIMENT_STATE_DIR: /experiments/state
       RUN_DATA_DIR: /experiments/data
@@ -51,7 +52,8 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION_TIME:-30d}
+      - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-12GB}
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
@@ -100,6 +102,36 @@ services:
     depends_on:
       - monitor
 
+  prometheus-lt:
+    image: prom/prometheus:v3.5.0
+    user: "65534:65534"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_LT_RETENTION_TIME:-400d}
+      - --storage.tsdb.retention.size=${PROMETHEUS_LT_RETENTION_SIZE:-1GB}
+      - --query.lookback-delta=15m
+    ports:
+      - "127.0.0.1:9092:9090"
+    volumes:
+      - ./prometheus/prometheus-lt.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-lt-data:/prometheus
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      backend:
+        ipv4_address: 172.28.0.31
+    depends_on:
+      - prometheus
+
 networks:
   backend:
     driver: bridge
@@ -110,3 +142,4 @@ networks:
 volumes:
   monitor-data:
   prometheus-data:
+  prometheus-lt-data:

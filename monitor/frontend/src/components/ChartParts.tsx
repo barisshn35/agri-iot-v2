@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useI18n } from "../i18n";
-import { fmtDuration } from "../lib/format";
+import { fmtDateTime, fmtDuration } from "../lib/format";
 import { LineSwatch } from "./TimeChart";
-import { Sep } from "./ui";
+import { Segmented, Sep } from "./ui";
 
 const MIN_CHART_WIDTH = 150;
 
@@ -27,14 +27,46 @@ export function useChartWidth(): [RefObject<HTMLDivElement | null>, number] {
   return [ref, w];
 }
 
-export function StepNote({ step, rateWindow }: { step?: number; rateWindow?: number }) {
+export type Agg = "avg" | "max";
+const SOURCE_KEY: Record<string, string> = { raw: "chart.source_raw", summary: "chart.source_summary", db: "chart.source_db" };
+
+export function StepNote({ step, rateWindow, source }: { step?: number; rateWindow?: number; source?: string }) {
   const { t, locale } = useI18n();
   if (!step) return null;
   return (
     <span className="num">
       {t("chart.step", { step: fmtDuration(t, locale, step) })}
       {rateWindow ? <><Sep />{t("chart.rate_window", { window: fmtDuration(t, locale, rateWindow) })}</> : null}
+      {source && SOURCE_KEY[source] ? <><Sep /><SourceTag source={source} /></> : null}
     </span>
+  );
+}
+
+export function SourceTag({ source }: { source?: string }) {
+  const { t } = useI18n();
+  if (!source || !SOURCE_KEY[source]) return null;
+  return <span className="rounded-sm border border-line-strong px-1.5 py-px text-xs text-ink-2">{t(SOURCE_KEY[source])}</span>;
+}
+
+export function NoDataNote({ before }: { before?: number | null }) {
+  const { t, locale } = useI18n();
+  if (!before) return null;
+  return (
+    <p role="note" className="mb-2 rounded-md border border-dashed border-line-strong px-3 py-1.5 text-sm text-ink-2">
+      {t("chart.no_data_before", { date: fmtDateTime(locale, before, false) })}
+    </p>
+  );
+}
+
+export function aggregated(step?: number): boolean {
+  return (step ?? 0) > 60;
+}
+
+export function AggToggle({ value, onChange }: { value: Agg; onChange: (value: Agg) => void }) {
+  const { t } = useI18n();
+  return (
+    <Segmented<Agg> label={t("chart.agg")} hideLabel value={value} onChange={onChange}
+      options={[{ value: "avg", label: t("chart.agg_avg") }, { value: "max", label: t("chart.agg_max") }]} />
   );
 }
 

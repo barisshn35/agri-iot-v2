@@ -179,11 +179,22 @@ def wan_intervals(db: Database, window: Window) -> list[dict]:
     return out
 
 
+FIRST_TABLES = ("sensor_readings", "power_readings", "actuator_events", "node_status")
+ENERGY_LIMIT_S = 30 * 86400
+
+
+def first_record(db: Database, table: str) -> float | None:
+    if table not in FIRST_TABLES:
+        raise ValueError(table)
+    row = db.query(f"SELECT MIN(ts) AS t FROM {table}")
+    return row[0]["t"] if row and row[0]["t"] is not None else None
+
+
 def sensor_series(db: Database, metric: str, window: Window, arch: str | None,
-                  devices: Sequence[str]) -> dict[str, Any]:
+                  devices: Sequence[str], agg: str = "avg") -> dict[str, Any]:
     col = SENSOR_METRICS[metric]
     where, params = _filters(arch, devices)
-    buckets = _bucketed(db, "sensor_readings", col, window, where, params)
+    buckets = _bucketed(db, "sensor_readings", col, window, where, params, agg=agg.upper())
     ids, truncated = _limit_ids(list(buckets))
     series = [{"name": d, "points": mark_gaps(buckets[d], window.step, floor_s=15)} for d in ids]
     arch_rows = db.query(
@@ -241,10 +252,10 @@ def irrigation_events(db: Database, window: Window, arch: str | None, devices: S
 
 
 def power_series(db: Database, metric: str, window: Window, arch: str | None, devices: Sequence[str],
-                 max_gap_s: float) -> dict[str, Any]:
+                 max_gap_s: float, agg: str = "avg") -> dict[str, Any]:
     col = POWER_METRICS[metric]
     where, params = _filters(arch, devices)
-    buckets = _bucketed(db, "power_readings", col, window, where, params)
+    buckets = _bucketed(db, "power_readings", col, window, where, params, agg=agg.upper())
     ids, truncated = _limit_ids(list(buckets))
     series = [{"name": d, "points": mark_gaps(buckets[d], window.step, floor_s=15)} for d in ids]
 
@@ -261,6 +272,9 @@ def power_series(db: Database, metric: str, window: Window, arch: str | None, de
                            "energy_mwh": round(acc["energy_mwh"], 4), "seconds": round(acc["seconds"], 1),
                            "avg_mw": round(acc["avg_mw"], 3)})
 
+    if window.range_s > ENERGY_LIMIT_S:
+        return {"series": series, "truncated": truncated, "tls": [], "energy": None, "energy_limited": True,
+                "wan": wan_intervals(db, window)}
     device = None
     cursor = db.conn().execute(
         "SELECT device_id, ts, power_mw, arch, tls FROM power_readings WHERE ts >= ? AND ts < ?" + where +
@@ -280,7 +294,7 @@ def power_series(db: Database, metric: str, window: Window, arch: str | None, de
             segments.append(current)
     if device is not None:
         flush(device)
-    return {"series": series, "truncated": truncated, "tls": segments, "energy": energy,
+    return {"series": series, "truncated": truncated, "tls": segments, "energy": energy, "energy_limited": False,
             "wan": wan_intervals(db, window)}
 
 

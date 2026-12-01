@@ -1,0 +1,139 @@
+rule_files:
+  - ../rules/lt.yml
+
+evaluation_interval: 5s
+
+tests:
+  - interval: 5s
+    input_series:
+      - series: 'node_cpu_seconds_total{job="node",mode="idle",vm="fog",instance="fog:9100"}'
+        values: "0+5x60 300 300+5x420"
+      - series: 'node_cpu_seconds_total{job="node",mode="user",vm="fog",instance="fog:9100"}'
+        values: "0+0x60 5 5+0x420"
+    promql_expr_test:
+      - expr: agri_lt:vm_cpu:max5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'agri_lt:vm_cpu:max5m{instance="fog:9100",vm="fog"}'
+            value: 100
+      - expr: agri_lt:vm_cpu:max5m
+        eval_time: 20m
+        exp_samples:
+          - labels: 'agri_lt:vm_cpu:max5m{instance="fog:9100",vm="fog"}'
+            value: 0
+      - expr: max_over_time(agri_lt:vm_cpu:max5m[30m])
+        eval_time: 30m
+        exp_samples:
+          - labels: '{instance="fog:9100",vm="fog"}'
+            value: 100
+      - expr: max_over_time(agri_lt:vm_cpu:avg5m[30m]) < bool 5
+        eval_time: 30m
+        exp_samples:
+          - labels: '{instance="fog:9100",vm="fog"}'
+            value: 1
+      - expr: count(agri_lt:vm_cpu:avg5m)
+        eval_time: 30m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+  - interval: 5s
+    input_series:
+      - series: 'node_cpu_seconds_total{job="node",mode="idle",vm="steady",instance="steady:9100"}'
+        values: "0+2.9x420"
+      - series: 'node_cpu_seconds_total{job="node",mode="user",vm="steady",instance="steady:9100"}'
+        values: "0+2.1x420"
+    promql_expr_test:
+      - expr: round(agri_lt:vm_cpu:avg5m)
+        eval_time: 10m
+        exp_samples:
+          - labels: '{instance="steady:9100",vm="steady"}'
+            value: 42
+      - expr: round(agri_lt:vm_cpu:avg5m)
+        eval_time: 30m
+        exp_samples:
+          - labels: '{instance="steady:9100",vm="steady"}'
+            value: 42
+      - expr: abs(agri_lt:vm_cpu:avg5m - 42) < bool 1e-9
+        eval_time: 10m
+        exp_samples:
+          - labels: '{instance="steady:9100",vm="steady"}'
+            value: 1
+      - expr: abs(agri_lt:vm_cpu:avg5m - 42) < bool 1e-9
+        eval_time: 30m
+        exp_samples:
+          - labels: '{instance="steady:9100",vm="steady"}'
+            value: 1
+      - expr: round(agri_lt:vm_cpu:max5m)
+        eval_time: 30m
+        exp_samples:
+          - labels: '{instance="steady:9100",vm="steady"}'
+            value: 42
+  - interval: 5s
+    input_series:
+      - series: 'node_cpu_seconds_total{job="node",mode="idle",vm="fresh",instance="fresh:9100"}'
+        values: "1000+2.9x400"
+      - series: 'node_cpu_seconds_total{job="node",mode="user",vm="fresh",instance="fresh:9100"}'
+        values: "800+2.1x400"
+      - series: 'node_cpu_seconds_total{job="node",mode="idle",vm="reset",instance="reset:9100"}'
+        values: "1000+2.9x60 0+2.9x300"
+      - series: 'node_cpu_seconds_total{job="node",mode="user",vm="reset",instance="reset:9100"}'
+        values: "800+2.1x60 0+2.1x300"
+      - series: 'node_cpu_seconds_total{job="node",mode="idle",vm="restart",instance="restart:9100"}'
+        values: "1000+2.9x60 _x24 1246.5+2.9x300"
+      - series: 'node_cpu_seconds_total{job="node",mode="user",vm="restart",instance="restart:9100"}'
+        values: "800+2.1x60 _x24 978.5+2.1x300"
+    promql_expr_test:
+      - expr: max_over_time(agri_lt:vm_cpu:avg5m{vm="fresh"}[5m]) < bool 43
+        eval_time: 5m
+        exp_samples:
+          - labels: '{instance="fresh:9100",vm="fresh"}'
+            value: 1
+      - expr: min_over_time(agri_lt:vm_cpu:avg5m{vm="fresh"}[5m]) > bool 41
+        eval_time: 5m
+        exp_samples:
+          - labels: '{instance="fresh:9100",vm="fresh"}'
+            value: 1
+      - expr: max_over_time(agri_lt:vm_cpu:max5m{vm="fresh"}[5m]) < bool 43
+        eval_time: 5m
+        exp_samples:
+          - labels: '{instance="fresh:9100",vm="fresh"}'
+            value: 1
+      - expr: max_over_time(agri_lt:vm_cpu:avg5m{vm=~"reset|restart"}[30m]) < bool 43
+        eval_time: 30m
+        exp_samples:
+          - labels: '{instance="reset:9100",vm="reset"}'
+            value: 1
+          - labels: '{instance="restart:9100",vm="restart"}'
+            value: 1
+      - expr: min_over_time(agri_lt:vm_cpu:avg5m{vm=~"reset|restart"}[30m]) > bool 41
+        eval_time: 30m
+        exp_samples:
+          - labels: '{instance="reset:9100",vm="reset"}'
+            value: 1
+          - labels: '{instance="restart:9100",vm="restart"}'
+            value: 1
+      - expr: max_over_time(agri_lt:vm_cpu:max5m{vm=~"reset|restart"}[30m]) < bool 43
+        eval_time: 30m
+        exp_samples:
+          - labels: '{instance="reset:9100",vm="reset"}'
+            value: 1
+          - labels: '{instance="restart:9100",vm="restart"}'
+            value: 1
+  - interval: 5s
+    input_series:
+      - series: 'node_cpu_seconds_total{job="node",mode="idle",vm="frozen",instance="frozen:9100"}'
+        values: "100+0x120"
+      - series: 'node_cpu_seconds_total{job="node",mode="user",vm="frozen",instance="frozen:9100"}'
+        values: "50+0x120"
+    promql_expr_test:
+      - expr: agri_lt:vm_cpu:avg5m
+        eval_time: 5m
+        exp_samples: []
+      - expr: agri_lt:vm_cpu:max5m
+        eval_time: 5m
+        exp_samples: []
+      - expr: count(agri_lt:vm_cpu:avg5m) or vector(0)
+        eval_time: 9m
+        exp_samples:
+          - labels: '{}'
+            value: 0

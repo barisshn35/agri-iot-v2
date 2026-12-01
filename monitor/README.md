@@ -62,7 +62,10 @@ The panel connects out to Fog 1884 and Cloud 8883, and Prometheus to the metrics
 | `PROMETHEUS_TARGETS_DIR` | `../infra/prometheus/targets` | Host folder mounted read only at `/etc/prometheus/targets` |
 | `SCRAPE_INTERVAL` | 5 | Seconds; the lower limit of a chart step, and the base of the rate window |
 | `DB_PATH` | `monitor.db`, `/data/monitor.db` in the image | SQLite file |
-| `RETENTION_DAYS` | 30 | Older rows are removed at start and once a day |
+| `RETENTION_DAYS` | 400 | Older rows are removed at start and once a day |
+| `PROMETHEUS_LT_URL` | empty | Long-term Prometheus for the 90 day and 1 year ranges, `http://prometheus-lt:9090` in compose |
+| `PROMETHEUS_RETENTION_TIME`, `PROMETHEUS_RETENTION_SIZE` | `30d`, `12GB` | Main Prometheus, read by compose |
+| `PROMETHEUS_LT_RETENTION_TIME`, `PROMETHEUS_LT_RETENTION_SIZE` | `400d`, `1GB` | `prometheus-lt`, read by compose |
 | `STALE_AFTER` | 60 | Seconds until a device or node is marked stale |
 | `FUTURE_TS_TOLERANCE` | 300 | Newer timestamps are rejected |
 | `SESSION_HOURS` | 8 | Session length |

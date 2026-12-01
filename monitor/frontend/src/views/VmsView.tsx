@@ -6,7 +6,7 @@ import { useApi, useTime } from "../lib/time";
 import { rangeLabel } from "../lib/labels";
 import { prefs } from "../lib/prefs";
 import { TimeChart, type ChartSeries, type Point } from "../components/TimeChart";
-import { Legend, StepNote, swatches, useChartWidth } from "../components/ChartParts";
+import { AggToggle, Legend, NoDataNote, StepNote, aggregated, swatches, useChartWidth, type Agg } from "../components/ChartParts";
 import { BrokersPanel, ContainersPanel } from "./InfraParts";
 import { IngestView } from "./IngestView";
 import { RunStateNote, type RunCurrent } from "../components/RunParts";
@@ -14,7 +14,7 @@ import { EmptyState, ErrorState, Meter, Mono, Panel, Segmented, Skeleton, Status
 
 interface VmRow { vm: string; up: boolean | null; cpu: number | null; ram: number | null; net_tx: number | null; net_rx: number | null; offset_ms: number | null; disk: number | null; steal: number | null; freq_ppm: number | null }
 interface JobRow { job: string; up: number; total: number }
-interface SeriesResp { step: number; rate_window: number; start: number; end: number; series: { name: string; points: Point[] }[] }
+interface SeriesResp { step: number; rate_window: number; start: number; end: number; source?: string; no_data_before?: number | null; series: { name: string; points: Point[] }[] }
 type Metric = "cpu" | "ram" | "net_tx" | "net_rx" | "offset_ms" | "freq_ppm" | "disk" | "steal";
 const METRICS: Metric[] = ["cpu", "ram", "net_tx", "net_rx", "offset_ms", "freq_ppm", "disk", "steal"];
 const METRIC_KEY: Record<Metric, string> = { cpu: "vm.cpu", ram: "vm.ram", net_tx: "vm.net_tx", net_rx: "vm.net_rx", offset_ms: "vm.offset", freq_ppm: "vm.freq", disk: "vm.disk", steal: "vm.steal" };
@@ -35,7 +35,8 @@ export function VmsView() {
     prefs.set("vmMetric", m);
   };
   const [chartRef, width] = useChartWidth();
-  const series = useApi<SeriesResp>(width ? "/api/vm/series" : null, { metric, range, points: width });
+  const [agg, setAgg] = useState<Agg>("avg");
+  const series = useApi<SeriesResp>(width ? "/api/vm/series" : null, { metric, range, points: width, agg });
   const targets = useApi<{ jobs: JobRow[] }>("/api/targets");
   const run = useApi<RunCurrent>("/api/run/current");
 
@@ -155,19 +156,23 @@ export function VmsView() {
             {series.data && (
               <>
                 <Sep />
-                <StepNote step={series.data.step} rateWindow={metric === "ram" || metric === "disk" || metric === "offset_ms" || metric === "freq_ppm" ? undefined : series.data.rate_window} />
+                <StepNote step={series.data.step} source={series.data.source}
+                  rateWindow={metric === "ram" || metric === "disk" || metric === "offset_ms" || metric === "freq_ppm" || series.data.source === "summary" ? undefined : series.data.rate_window} />
               </>
             )}
           </>
         }
         actions={
-          <Segmented<Metric>
-            label={t("vm.metric")}
-            hideLabel
-            value={metric}
-            onChange={setMetric}
-            options={METRICS.map((m) => ({ value: m, label: t(METRIC_KEY[m]) }))}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {aggregated(series.data?.step) && <AggToggle value={agg} onChange={setAgg} />}
+            <Segmented<Metric>
+              label={t("vm.metric")}
+              hideLabel
+              value={metric}
+              onChange={setMetric}
+              options={METRICS.map((m) => ({ value: m, label: t(METRIC_KEY[m]) }))}
+            />
+          </div>
         }
       >
         <div ref={chartRef}>
@@ -177,6 +182,7 @@ export function VmsView() {
             <Skeleton height={280} />
           ) : (
             <>
+              <NoDataNote before={series.data.no_data_before} />
               <TimeChart
                 series={chartSeries}
                 xMin={series.data.start}

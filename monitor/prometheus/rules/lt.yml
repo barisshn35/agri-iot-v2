@@ -1,0 +1,42 @@
+groups:
+- name: agri_long_term
+  interval: 5m
+  rules:
+  - record: agri_lt:vm_cpu:avg5m
+    expr: 100 * (1 - sum by (vm, instance) (rate(node_cpu_seconds_total{job="node",mode="idle"}[300s])) / (sum by (vm, instance) (rate(node_cpu_seconds_total{job="node"}[300s])) > 0))
+  - record: agri_lt:vm_cpu:max5m
+    expr: max_over_time((100 * (1 - sum by (vm, instance) (irate(node_cpu_seconds_total{job="node",mode="idle"}[15s])) / (sum by (vm, instance) (irate(node_cpu_seconds_total{job="node"}[15s])) > 0)))[5m:5s])
+  - record: agri_lt:vm_ram:avg5m
+    expr: avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"}))[5m:15s])
+  - record: agri_lt:vm_ram:max5m
+    expr: max_over_time((100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"}))[5m:15s])
+  - record: agri_lt:vm_net_tx:avg5m
+    expr: sum by (vm, instance) (rate(node_network_transmit_bytes_total{job="node",device!~"lo|veth.*|docker.*|br-.*|virbr.*"}[300s]))
+  - record: agri_lt:vm_net_tx:max5m
+    expr: max_over_time((sum by (vm, instance) (irate(node_network_transmit_bytes_total{job="node",device!~"lo|veth.*|docker.*|br-.*|virbr.*"}[15s])))[5m:5s])
+  - record: agri_lt:vm_net_rx:avg5m
+    expr: sum by (vm, instance) (rate(node_network_receive_bytes_total{job="node",device!~"lo|veth.*|docker.*|br-.*|virbr.*"}[300s]))
+  - record: agri_lt:vm_net_rx:max5m
+    expr: max_over_time((sum by (vm, instance) (irate(node_network_receive_bytes_total{job="node",device!~"lo|veth.*|docker.*|br-.*|virbr.*"}[15s])))[5m:5s])
+  - record: agri_lt:vm_offset_ms:avg5m
+    expr: avg_over_time((1000 * max by (vm, instance) (node_timex_offset_seconds{job="node"}))[5m:15s])
+  - record: agri_lt:vm_offset_ms:max5m
+    expr: max_over_time((1000 * max by (vm, instance) (node_timex_offset_seconds{job="node"}))[5m:15s])
+  - record: agri_lt:vm_disk:avg5m
+    expr: avg_over_time((100 * max by (vm, instance) (1 - node_filesystem_avail_bytes{job="node",fstype!~"tmpfs|devtmpfs|overlay|squashfs|ramfs|nsfs"} / node_filesystem_size_bytes{job="node",fstype!~"tmpfs|devtmpfs|overlay|squashfs|ramfs|nsfs"}))[5m:15s])
+  - record: agri_lt:vm_disk:max5m
+    expr: max_over_time((100 * max by (vm, instance) (1 - node_filesystem_avail_bytes{job="node",fstype!~"tmpfs|devtmpfs|overlay|squashfs|ramfs|nsfs"} / node_filesystem_size_bytes{job="node",fstype!~"tmpfs|devtmpfs|overlay|squashfs|ramfs|nsfs"}))[5m:15s])
+  - record: agri_lt:vm_steal:avg5m
+    expr: 100 * avg by (vm, instance) (rate(node_cpu_seconds_total{job="node",mode="steal"}[300s]))
+  - record: agri_lt:vm_steal:max5m
+    expr: max_over_time((100 * avg by (vm, instance) (irate(node_cpu_seconds_total{job="node",mode="steal"}[15s])))[5m:5s])
+  - record: agri_lt:vm_freq_ppm:avg5m
+    expr: avg_over_time((1000000 * max by (vm, instance) (node_timex_frequency_adjustment_ratio{job="node"}))[5m:15s])
+  - record: agri_lt:vm_freq_ppm:max5m
+    expr: max_over_time((1000000 * max by (vm, instance) (node_timex_frequency_adjustment_ratio{job="node"}))[5m:15s])
+  - record: agri_lt:wan:avg5m
+    expr: label_replace(rate(agri_wan_tx_bytes_total[5m]), "direction", "tx", "", "") or label_replace(rate(agri_wan_rx_bytes_total[5m]), "direction", "rx", "", "")
+  - record: agri_lt:wan:max5m
+    expr: max_over_time((label_replace(irate(agri_wan_tx_bytes_total[15s]), "direction", "tx", "", "") or label_replace(irate(agri_wan_rx_bytes_total[15s]), "direction", "rx", "", ""))[5m:5s])
+  - record: agri_lt:alerts_firing:max5m
+    expr: max by (alertname, severity, vm, job, role) (max_over_time(ALERTS{alertstate="firing"}[5m]))

@@ -13,6 +13,7 @@ from .capture import Capture, sync_topics, topics_for
 from .envconfig import MONITORING, Env
 from .live import LiveMonitor, StatePublisher
 from .matrix import Condition, Matrix
+from .progress import EtaTracker, Progress
 from .remote import TIMEOUT_RC, CommandError, Commands, Executor, Result, split_devices
 from .state import FAILED, INCOMPLETE, INTERRUPTED, INVALID, OK, RUNNING, StateFile
 
@@ -108,6 +109,7 @@ class Orchestrator:
         panel_get: Callable[[str], str] = prom.quick_http_get,
         live_interval_s: float = 5.0,
         purge: sessions.SessionPurge | None = None,
+        progress: Progress | None = None,
     ):
         self.env = env
         self.matrix = matrix
@@ -138,14 +140,21 @@ class Orchestrator:
         self._active_profile: str | None = None
         self._wan_state: str | None = None
         self._run_started = 0.0
+        self.progress = progress
+        self._eta = EtaTracker()
         self.purge = purge or sessions.SessionPurge(env, client_factory=getattr(capture, "client_factory", sessions.MqttClient))
 
     def run(self, run_ids: list[str]) -> CampaignReport:
         self.publish_idle()
+        if self.progress:
+            self.progress.start_heartbeat()
         try:
             return self._run_campaign(run_ids)
         finally:
             self.publish_idle()
+            if self.progress:
+                self.progress.stop_heartbeat()
+                self.progress.idle(self._campaign_progress())
 
     def _run_campaign(self, run_ids: list[str]) -> CampaignReport:
         report = CampaignReport()
@@ -160,17 +169,24 @@ class Orchestrator:
             except KeyboardInterrupt:
                 report.statuses[run_id] = INTERRUPTED
                 report.interrupted = run_id
+                if self.progress:
+                    self.progress.fail(f"{run_id}: stopped by the operator", kind="interrupted")
                 return report
             except CampaignAbort as error:
                 report.statuses[run_id] = FAILED
                 report.aborted = str(error)
                 self.out(f"campaign stopped: {error}")
+                if self.progress:
+                    self.progress.fail(f"{run_id}: {error}")
                 return report
+            self._eta.record(self.clock.now() - self._run_started, conditions[run_id].estimate_s())
             report.statuses[run_id] = status
             consecutive = consecutive + 1 if status == FAILED else 0
             if consecutive >= self.max_consecutive_failures:
                 report.aborted = f"{consecutive} runs failed in a row"
                 self.out(f"campaign stopped: {report.aborted}")
+                if self.progress:
+                    self.progress.fail(report.aborted)
                 self.reset_testbed()
                 return report
         if run_ids and not self.dry:
@@ -249,6 +265,8 @@ class Orchestrator:
         meta = self._new_meta(condition, plan_index, attempt)
         self._current_meta = meta
         self._run_started = self.clock.now()
+        if self.progress:
+            self.progress.start_run(condition.run_id, PHASES)
         if self.state:
             self.state.mark(condition.run_id, RUNNING, self.clock.now())
         try:
@@ -337,6 +355,17 @@ class Orchestrator:
             self.state.mark_phase(condition.run_id, phase, moment)
         if self.on_phase:
             self.on_phase(condition.run_id, phase, moment)
+        self._progress_update(condition, meta, None if duration_s is None else moment + duration_s)
+
+    def _campaign_progress(self) -> dict[str, Any]:
+        return {"matrix": self.matrix.name, "done": self._done_count(), "total": len(self.matrix.conditions)}
+
+    def _progress_update(self, condition: Condition, meta: dict[str, Any], phase_end: float | None) -> None:
+        if not self.progress:
+            return
+        now = self.clock.now()
+        eta = self._eta.eta(now, self._run_started, condition.estimate_s(), [item.estimate_s() for item in self._remaining], phase_end)
+        self.progress.update(meta, eta, self._campaign_progress())
 
     def _lifecycle(self, condition: Condition, run_dir: Path, meta: dict[str, Any]) -> None:
         timing = condition.timing
@@ -922,6 +951,7 @@ class Orchestrator:
         meta["phases"]["finished"] = self.clock.now()
         self._current_meta = None
         self._finished.add(condition.run_id)
+        self._progress_update(condition, meta, None)
         if self.dry:
             return
         collect.write_json(run_dir / "meta.json", meta)
