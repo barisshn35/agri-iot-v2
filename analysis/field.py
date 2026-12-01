@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -294,8 +296,8 @@ def _note_block(ds: Dataset, runs: pd.DataFrame, by_id: dict[str, Run]) -> None:
                  f"{len(block)} weak runs ran as one block after the normal runs (physical method): the Wi-Fi effect is not separated from an order or time effect")
 
 
-def f1_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
-    included = ds.included("f1")
+def f1_tables(ds: Dataset, params: Params, runs_in: list[Run] | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    included = ds.included("f1") if runs_in is None else runs_in
     rows = [row for row in (_f1_row(ds, run, params) for run in included) if row is not None]
     runs = sort_frame(pd.DataFrame(rows, columns=F1_RUN_COLUMNS[:-len(LOWERED_COLUMNS)]), ["arch", "tls", "wifi", "rep"])
     by_id = {run.run_id: run for run in included}
@@ -343,6 +345,104 @@ def f1_wifi_table(runs: pd.DataFrame, params: Params) -> pd.DataFrame:
             row.update({"p_exact": test["p"], "p_method": test["method"], "cliffs_delta": delta, "effect": stats.cliffs_label(delta)})
             rows.append(row)
     return pd.DataFrame(rows, columns=WIFI_COLUMNS)
+
+
+IDLE_DIR = "_idle"
+HUB_POWER_FILE = "hub_power.csv"
+HUB_POWER_SOURCES = ("battery", "rapl")
+HUB_POWER_RUN_COLUMNS = ["run_id", "matrix", "hub_label", "hub_profile", "arch", "tls", "rep", "source", "samples", "missing_ratio", "mean_w", "idle_w", "net_w",
+                         "battery_start_pct", "battery_end_pct", "governor"]
+HUB_POWER_COLUMNS = ["hub_label", "hub_profile", "arch", "source", "n_runs", "mean_w", "mean_w_lo", "mean_w_hi", "idle_w", "n_idle", "net_w", "net_w_lo", "net_w_hi"]
+
+
+def window_watts(frame: pd.DataFrame, source: str, start: float, end: float) -> tuple[float, int]:
+    times = pd.to_numeric(frame["ts"], errors="coerce")
+    part = frame[(times >= start) & (times <= end)]
+    if source == "battery":
+        values = stats.clean(pd.to_numeric(part["battery_w"], errors="coerce"))
+        return (float(values.mean()) if values.size else np.nan), int(values.size)
+    joules = pd.to_numeric(part["rapl_j"], errors="coerce")
+    moments = pd.to_numeric(part["ts"], errors="coerce")
+    valid = joules.notna() & moments.notna()
+    if valid.sum() < 2:
+        return np.nan, int(valid.sum())
+    joules, moments = joules[valid], moments[valid]
+    span = float(moments.iloc[-1] - moments.iloc[0])
+    return (float(joules.iloc[-1] - joules.iloc[0]) / span if span > 0 else np.nan), int(valid.sum())
+
+
+def _read_power(path: Path) -> pd.DataFrame | None:
+    try:
+        frame = pd.read_csv(path, dtype=str, keep_default_na=False)
+    except (OSError, ValueError, pd.errors.EmptyDataError):
+        return None
+    return frame if {"ts", "battery_w", "rapl_j"} <= set(frame.columns) else None
+
+
+def idle_references(root: Path) -> pd.DataFrame:
+    rows = []
+    folder = root / IDLE_DIR
+    for record_path in sorted(folder.glob("*/*/idle.json")) if folder.is_dir() else []:
+        try:
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        frame = _read_power(record_path.parent / HUB_POWER_FILE)
+        window = record.get("window") or {}
+        if frame is None:
+            continue
+        for source in HUB_POWER_SOURCES:
+            watts, samples = window_watts(frame, source, float(window.get("start", -np.inf)), float(window.get("end", np.inf)))
+            if np.isfinite(watts):
+                rows.append({"hub_label": record.get("hub_label", "desktop"), "hub_profile": record.get("hub_profile", "full"), "source": source, "idle_w": watts, "samples": samples,
+                             "folder": record_path.parent.relative_to(root).as_posix()})
+    return pd.DataFrame(rows, columns=["hub_label", "hub_profile", "source", "idle_w", "samples", "folder"])
+
+
+def hub_power_runs(ds: Dataset) -> pd.DataFrame:
+    idle = idle_references(ds.root)
+    rows = []
+    for run in ds.field_runs():
+        summary = _section(run.meta, "hub_power")
+        if not summary:
+            continue
+        frame = ds.read(run, HUB_POWER_FILE, GROUP_F1 if run.kind == "f1" else GROUP_F2, required=False)
+        if frame is None or "battery_w" not in frame.columns:
+            ds.issue(run, "warning", "hub_power_missing", "meta.json has hub_power but the run has no hub_power.csv")
+            continue
+        governor = _section(run.meta, "cpu_governor").get("applied") or ""
+        for source in HUB_POWER_SOURCES:
+            if source not in (summary.get("sources") or []):
+                continue
+            watts, samples = window_watts(frame, source, run.window_start, run.window_end)
+            if not np.isfinite(watts):
+                continue
+            match = idle[(idle["hub_label"] == run.hub_label) & (idle["hub_profile"] == run.hub_profile) & (idle["source"] == source)]
+            idle_w = float(match["idle_w"].mean()) if not match.empty else np.nan
+            rows.append({"run_id": run.run_id, "matrix": run.matrix, "hub_label": run.hub_label, "hub_profile": run.hub_profile, "arch": run.arch, "tls": run.tls, "rep": run.rep,
+                         "source": source, "samples": samples, "missing_ratio": summary.get("missing_ratio"), "mean_w": watts, "idle_w": idle_w, "net_w": watts - idle_w,
+                         "battery_start_pct": summary.get("battery_start_pct"), "battery_end_pct": summary.get("battery_end_pct"), "governor": governor})
+        if not summary.get("sources"):
+            ds.issue(run, "info", "hub_power_no_source", "; ".join(f"{key}: {value}" for key, value in (summary.get("absent") or {}).items()))
+    frame = pd.DataFrame(rows, columns=HUB_POWER_RUN_COLUMNS)
+    return sort_frame(frame, ["hub_label", "hub_profile", "source", "arch", "rep"]) if not frame.empty else frame
+
+
+def hub_power_table(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
+    runs = hub_power_runs(ds)
+    idle = idle_references(ds.root)
+    rows = []
+    for (label, profile, source, arch), part in runs.groupby(["hub_label", "hub_profile", "source", "arch"], sort=True):
+        mean, low, high = stats.bootstrap_mean_ci(part["mean_w"], seed=params.seed, key=("hub_power", label, profile, source, arch), ci=params.ci, n_boot=params.n_boot)
+        net, net_low, net_high = stats.bootstrap_mean_ci(part["net_w"], seed=params.seed, key=("hub_power_net", label, profile, source, arch), ci=params.ci, n_boot=params.n_boot)
+        match = idle[(idle["hub_label"] == label) & (idle["hub_profile"] == profile) & (idle["source"] == source)]
+        rows.append({"hub_label": label, "hub_profile": profile, "arch": arch, "source": source, "n_runs": len(part), "mean_w": mean, "mean_w_lo": low, "mean_w_hi": high,
+                     "idle_w": float(match["idle_w"].mean()) if not match.empty else np.nan, "n_idle": len(match), "net_w": net, "net_w_lo": net_low, "net_w_hi": net_high})
+    return runs, pd.DataFrame(rows, columns=HUB_POWER_COLUMNS)
+
+
+def variant_name(label: str, profile: str) -> str:
+    return f"{label}_{profile}" if profile != "full" else label
 
 
 def f1_chart(table: pd.DataFrame) -> dict[str, Any]:
@@ -422,8 +522,8 @@ def _f2_row(ds: Dataset, run: Run) -> dict[str, Any] | None:
             "detection_s": detection, "recovery_s": _first_after(events, up, end), **outage_values(run), **wifi_ps_values(ds, run)}
 
 
-def f2_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
-    rows = [row for row in (_f2_row(ds, run) for run in ds.included("f2")) if row is not None]
+def f2_tables(ds: Dataset, params: Params, runs_in: list[Run] | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    rows = [row for row in (_f2_row(ds, run) for run in (ds.included("f2") if runs_in is None else runs_in)) if row is not None]
     columns = ["run_id", "fault", "fault_s", "arch", "rep", "stimulus", "start_ts", "end_ts", "decisions_during_fault", "safety_events", "link_lost_close", "pump_state_at_end", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s", *OUTAGE_COLUMNS, *WIFI_PS_COLUMNS]
     runs = pd.DataFrame(rows, columns=columns)
     runs = sort_frame(runs, ["fault", "fault_s", "arch", "rep"])

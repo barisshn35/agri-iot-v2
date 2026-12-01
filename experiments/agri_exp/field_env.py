@@ -18,7 +18,12 @@ CLOUD = "cloud"
 MONITORING = "monitoring"
 DEFAULT_ENV_NAME = "env-field.yml"
 TOP_KEYS = {"inventory", "data_dir", "wifi_if", "panel_internal_url", "ssh", "paths", "brokers", "weak_method", "weak_txpower_mbm", "weak_rssi_dbm",
-            "field_ap", "field_if", "node_macs", "node_ips"}
+            "field_ap", "field_if", "node_macs", "node_ips", "hub_label", "hub_power", "battery_gate", "battery_min_pct", "cpu_governor", "hub_profile"}
+HUB_LABEL_DEFAULT = "desktop"
+HUB_PROFILES = ("full", "constrained")
+SWITCHES = ("auto", "on", "off")
+RE_LABEL = re.compile(r"[a-z][a-z0-9_-]{0,15}")
+DEFAULT_BATTERY_MIN_PCT = 40
 FIELD_AP_HOSTAPD = "hostapd"
 FIELD_AP_MIKROTIK = "mikrotik"
 FIELD_AP_EXTERNAL = "external"
@@ -57,6 +62,34 @@ class FieldEnv:
     field_ip: str = ""
     field_cidr: str = ""
     dhcp_pool: tuple[str, str] = ("", "")
+    hub_label: str = HUB_LABEL_DEFAULT
+    hub_label_given: bool = False
+    hub_power: str = "auto"
+    battery_gate: str = "auto"
+    battery_min_pct: int = DEFAULT_BATTERY_MIN_PCT
+    cpu_governor: str = "auto"
+    hub_profile: str = "full"
+    hub_profile_given: bool = False
+
+    @property
+    def label_folders(self) -> bool:
+        return self.lan_ap or self.hub_label_given
+
+    @property
+    def power_on(self) -> bool:
+        return self.hub_power == "on" or (self.hub_power == "auto" and self.lan_ap)
+
+    @property
+    def gate_on(self) -> bool:
+        return self.battery_gate == "on" or (self.battery_gate == "auto" and self.hub_label == "laptop")
+
+    @property
+    def governor_on(self) -> bool:
+        return self.cpu_governor == "on" or (self.cpu_governor == "auto" and self.lan_ap)
+
+    @property
+    def profile_on(self) -> bool:
+        return self.hub_profile_given
 
     @property
     def lan_ap(self) -> bool:
@@ -152,6 +185,33 @@ def _lan_settings(data: dict, hub_values: Mapping[str, str]) -> dict[str, Any]:
     return settings
 
 
+def _hub_settings(data: dict) -> dict[str, Any]:
+    settings: dict[str, Any] = {}
+    if "hub_label" in data:
+        label = str(data["hub_label"])
+        if not RE_LABEL.fullmatch(label):
+            raise EnvError(f"hub_label must be lower-case letters, digits, '_' or '-', at most 16, got {label!r}")
+        settings.update(hub_label=label, hub_label_given=True)
+    for key in ("hub_power", "battery_gate", "cpu_governor"):
+        if key in data:
+            value = data[key]
+            value = {True: "on", False: "off"}.get(value, value) if isinstance(value, bool) else str(value)
+            if value not in SWITCHES:
+                raise EnvError(f"{key} must be one of {list(SWITCHES)}, got {value!r}")
+            settings[key] = value
+    if "battery_min_pct" in data:
+        value = data["battery_min_pct"]
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 100:
+            raise EnvError(f"battery_min_pct must be a whole percent from 1 to 100, got {value!r}")
+        settings["battery_min_pct"] = value
+    if "hub_profile" in data:
+        profile = str(data["hub_profile"])
+        if profile not in HUB_PROFILES:
+            raise EnvError(f"hub_profile must be one of {list(HUB_PROFILES)}, got {profile!r}")
+        settings.update(hub_profile=profile, hub_profile_given=True)
+    return settings
+
+
 def build_field_env(data: Any, base_dir: Path = EXPERIMENTS_DIR) -> FieldEnv:
     if not isinstance(data, dict):
         raise EnvError("the environment file must be a YAML mapping")
@@ -211,6 +271,7 @@ def build_field_env(data: Any, base_dir: Path = EXPERIMENTS_DIR) -> FieldEnv:
         weak_txpower_mbm=weak_txpower_mbm,
         weak_rssi_dbm=weak_rssi_dbm,
         **lan,
+        **_hub_settings(data),
     )
 
 

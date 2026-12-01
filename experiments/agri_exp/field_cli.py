@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
+import re
 import signal
+import time
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -34,7 +37,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--list", action="store_true", help="print the plan and exit")
     parser.add_argument("--config-channel", choices=CONFIG_CHANNELS, default="mqtt", help="mqtt: mode, TLS and stimulus through the retained hub topic; flash: reflash prompt whenever mode or TLS changes")
     parser.add_argument("--operator-last", action="store_true", help="runs that need the operator (N2 power cut) after all others, each group in plan order")
+    parser.add_argument("--hub-label", help="which machine is the hub, for example desktop or laptop; data goes to <data>/<matrix>/<hub_label>")
+    parser.add_argument("--block-size", type=int, help="run at most this many runs, then stop so the hub battery can be charged; run the same command again to go on")
     return parser
+
+
+def with_hub_label(env: FieldEnv, label: str | None) -> FieldEnv:
+    if label is None:
+        return env
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,15}", label):
+        raise EnvError(f"--hub-label must be lower-case letters, digits, '_' or '-', at most 16, got {label!r}")
+    return dataclasses.replace(env, hub_label=label, hub_label_given=True)
+
+
+def campaign_folder(data_root: Path, matrix_name: str, env: FieldEnv) -> Path:
+    folder = data_root / matrix_name
+    return folder / env.hub_label if env.label_folders else folder
 
 
 def operator_last(conditions):
@@ -57,6 +75,64 @@ def list_method(env_path: Path) -> str:
         return load_field_env(env_path).weak_method
     except (OSError, EnvError):
         return WEAK_TXPOWER
+
+
+IDLE_DIR = "_idle"
+
+
+def hub_idle_main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = print, executor_factory=None, clock: Clock | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="run.py hub-idle", description="Hub power with the containers stopped, the idle reference of the hub energy")
+    parser.add_argument("--env", default=str(EXPERIMENTS_DIR / DEFAULT_ENV_NAME))
+    parser.add_argument("--minutes", type=float, default=10.0)
+    parser.add_argument("--hub-label")
+    parser.add_argument("--data", help="data root, default data_dir of the environment file")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    if not 1 <= args.minutes <= 240:
+        out("error: --minutes must be 1 to 240")
+        return 2
+    try:
+        env = with_hub_label(load_field_env(Path(args.env)), args.hub_label)
+    except (OSError, EnvError) as error:
+        out(f"environment error: {error}")
+        return 2
+    run_clock = clock or (VirtualClock(out=out) if args.dry_run else Clock())
+    stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime(run_clock.now()))
+    run_id = f"idle-{env.hub_label}-{stamp}"
+    data_root = Path(args.data or env.data_dir)
+    if not data_root.is_absolute():
+        data_root = EXPERIMENTS_DIR / data_root
+    folder = data_root / IDLE_DIR / env.hub_label / stamp
+    executor = DryRunExecutor(env, out) if args.dry_run else (executor_factory(env) if executor_factory else SshExecutor(env))
+    commands = FieldCommands(env)
+    out(f"hub idle: {args.minutes:g} min with the containers stopped, hub_label {env.hub_label}, data {folder}")
+    executor.run(commands.hub_stop())
+    governor = None
+    if env.governor_on:
+        governor = executor.run(commands.governor("performance")).stdout.strip()
+    started = run_clock.now()
+    handle = executor.start(commands.power_start(run_id))
+    try:
+        run_clock.sleep(args.minutes * 60)
+    finally:
+        executor.run(commands.power_stop())
+        handle.wait(60)
+        if governor and "previous=" in governor:
+            previous = governor.split("previous=", 1)[1].split()[0] if governor.split("previous=", 1)[1].split() else ""
+            if previous and previous != "performance":
+                executor.run(commands.governor(previous))
+    result = executor.run(commands.power_show(run_id))
+    if args.dry_run:
+        return 0
+    lines = result.stdout.splitlines()
+    summary_lines = [line for line in lines if line.startswith("summary=")]
+    summary = json.loads(summary_lines[-1][len("summary="):]) if summary_lines else {"sources": [], "absent": {"all": f"no summary, exit {result.rc}"}, "samples": 0}
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "hub_power.csv").write_text("\n".join(line for line in lines if not line.startswith("summary=")) + "\n", encoding="utf-8")
+    collect.write_json(folder / "idle.json", {"format": 1, "kind": "hub_idle", "run_id": run_id, "hub_label": env.hub_label, "hub_profile": env.hub_profile,
+                                             "window": {"start": started, "end": run_clock.now()}, "minutes": args.minutes, "cpu_governor": governor, "hub_power": summary})
+    out(f"hub idle: mean {summary.get('mean_w')} W from {summary.get('preferred')}, {summary.get('samples', 0)} samples, written to {folder}")
+    return 0 if summary.get("sources") else 1
 
 
 def foreign_campaign(env: FieldEnv, executor, plan_ids: Sequence[str]) -> str | None:
@@ -107,9 +183,15 @@ def main(
         env_path = EXPERIMENTS_DIR / "env-field.example.yml"
         out(f"note: {args.env} not found, the dry run uses {env_path.name}")
     try:
-        env = load_field_env(env_path)
+        env = with_hub_label(load_field_env(env_path), args.hub_label)
     except (OSError, EnvError) as error:
         out(f"environment error: {error}")
+        return 2
+    if matrix.hub_label is not None and matrix.hub_label != env.hub_label:
+        out(f"matrix error: {matrix.name} is for hub_label {matrix.hub_label}, the environment says {env.hub_label}; give --hub-label {matrix.hub_label}")
+        return 2
+    if args.block_size is not None and args.block_size < 1:
+        out("error: --block-size must be at least 1")
         return 2
     plan = matrix.plan(env.weak_method)
     if matrix.has_weak() and env.weak_method == WEAK_TXPOWER:
@@ -122,7 +204,7 @@ def main(
     data_root = Path(args.data or env.data_dir)
     if not data_root.is_absolute():
         data_root = EXPERIMENTS_DIR / data_root
-    campaign_dir = data_root / matrix.name
+    campaign_dir = campaign_folder(data_root, matrix.name, env)
     state_path = campaign_dir / "state.json"
     plan_ids = [condition.run_id for condition in plan]
     state = None
@@ -155,6 +237,10 @@ def main(
         pending = [condition.run_id for condition in operator_last([by_id[run_id] for run_id in pending])]
     if args.limit is not None:
         pending = pending[: max(0, args.limit)]
+    block_left = 0
+    if args.block_size is not None:
+        block_left = max(0, len(pending) - args.block_size)
+        pending = pending[: args.block_size]
 
     conditions = matrix.by_run_id()
     todo = [conditions[run_id] for run_id in pending]
@@ -221,6 +307,8 @@ def main(
     for status in report.statuses.values():
         totals[status] = totals.get(status, 0) + 1
     out(f"finished: {totals}")
+    if block_left and not report.aborted and not report.interrupted:
+        out(f"battery block done, {block_left} runs left: charge the hub battery, unplug the charger, then run the same command again")
     if report.interrupted:
         out(f"run the same command again to resume, state: {state_path}")
         return 130

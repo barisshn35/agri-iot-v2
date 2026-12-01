@@ -452,6 +452,16 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
     out.table(RQ3, "field_f1_wifi", field.f1_wifi_table(f1_runs, params), group=field.GROUP_F1,
               description="Field F1 without TLS: weak against normal Wi-Fi per architecture, run-level permutation test and Cliff's delta. " + field.OUTAGE_NOTE)
     out.table(RQ3, "field_sensors", field.sensor_summary(ds), group=field.GROUP_SENSORS, description="Field sensor values, unmeasured fields stay empty")
+    for (label, profile), variant in ds.hub_variants("f1").items():
+        name = field.variant_name(label, profile)
+        variant_runs, variant_table = field.f1_tables(ds, params, variant)
+        out.table(RQ3, f"field_f1_{name}_runs", variant_runs, group=field.GROUP_F1, description=f"Field F1 with hub_label {label}, hub_profile {profile}: kept apart from the main campaign. " + field.OUTAGE_NOTE)
+        out.table(RQ3, f"field_f1_{name}", variant_table, group=field.GROUP_F1, description=f"Field F1 with hub_label {label}, hub_profile {profile}, by architecture")
+    hub_runs, hub_table = field.hub_power_table(ds, params)
+    if not hub_runs.empty:
+        out.table(RQ3, "field_hub_power_runs", hub_runs, group=field.GROUP_F1, description="Hub power per run in the measurement window, by source; idle_w from run.py hub-idle with the containers stopped")
+        out.table(RQ3, "field_hub_power", hub_table, group=field.GROUP_F1,
+                  description="Hub power by hub_label, hub_profile, architecture and source: mean and mean minus idle, bootstrap 95 % CI over runs")
     charts.append(field.f1_chart(f1_table))
     charts.append(_anomaly_validity_table(anomaly_table))
     return charts

@@ -118,5 +118,10 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
     f2_runs, f2_table = field.f2_tables(ds, params)
     out.table(RQ2, "field_f2_runs", f2_runs, group=field.GROUP_F2, description="Field F2, per run: decisions, pump state, data loss, detection, recovery and link outages. " + field.OUTAGE_NOTE)
     out.table(RQ2, "field_f2", f2_table, group=field.GROUP_F2, description="Field F2: fault by architecture, physical system only")
+    for (label, profile), variant in ds.hub_variants("f2").items():
+        name = field.variant_name(label, profile)
+        variant_runs, variant_table = field.f2_tables(ds, params, variant)
+        out.table(RQ2, f"field_f2_{name}_runs", variant_runs, group=field.GROUP_F2, description=f"Field F2 with hub_label {label}, hub_profile {profile}: kept apart from the main campaign. " + field.OUTAGE_NOTE)
+        out.table(RQ2, f"field_f2_{name}", variant_table, group=field.GROUP_F2, description=f"Field F2 with hub_label {label}, hub_profile {profile}, by fault and architecture")
     charts.append(field.f2_chart(f2_table))
     return charts

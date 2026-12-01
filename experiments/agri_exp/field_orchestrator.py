@@ -165,6 +165,24 @@ class FieldCommands:
     def node_macs(self) -> RemoteCmd:
         return RemoteCmd(HUB, ("cat", DHCP_CONF), "node MAC addresses", timeout_s=30, check=False)
 
+    def power_script(self, *arguments: str) -> tuple[str, ...]:
+        return ("python3", f"{self.local}/field/hub-power.py", *arguments)
+
+    def power_start(self, run_id: str) -> RemoteCmd:
+        return RemoteCmd(HUB, self.power_script("record", "--run-id", run_id), "hub power logger", timeout_s=172800, check=False)
+
+    def power_stop(self) -> RemoteCmd:
+        return RemoteCmd(HUB, ("pkill", "-TERM", "-f", "field/hub-power.py record"), "stop hub power logger", timeout_s=30, check=False)
+
+    def power_show(self, run_id: str) -> RemoteCmd:
+        return RemoteCmd(HUB, self.power_script("show", "--run-id", run_id), "hub power samples", timeout_s=120, check=False)
+
+    def battery(self) -> RemoteCmd:
+        return RemoteCmd(HUB, self.power_script("battery"), "hub battery state", timeout_s=30, check=False)
+
+    def governor(self, value: str) -> RemoteCmd:
+        return RemoteCmd(HUB, (f"{self.local}/field/cpu-governor.sh", "set", value), f"CPU governor {value}", sudo=True, timeout_s=30, check=False)
+
     def chrony(self, vm: str) -> RemoteCmd:
         return RemoteCmd(vm, ("chronyc", "-c", "tracking"), "clock offset", timeout_s=30, check=False)
 
@@ -242,6 +260,10 @@ class FieldOrchestrator:
         self._txpower_dirty = False
         self._macs: dict[str, str] | None = None
         self._leases_checked = False
+        self._power_handle: Any = None
+        self._power_run: str | None = None
+        self._governor_previous: str | None = None
+        self._gate_state: dict[str, Any] | None = None
         self._rssi_samples: list[tuple[str, float, float]] = []
         self._n1_weak = bool(self.state and self.state.data.get("n1_position") == POSITION_WEAK)
 
@@ -415,8 +437,95 @@ class FieldOrchestrator:
                     raise CampaignAbort("node_macs and node_ips do not match the MikroTik leases: " + "; ".join(problems))
         self._leases_checked = True
 
+    def battery_gate(self) -> dict[str, Any] | None:
+        if not self.env.gate_on:
+            return None
+        while True:
+            result = self._soft(self.commands.battery())
+            if self.dry:
+                self.out(f"    [operator] when the hub is not on battery or below {self.env.battery_min_pct} %: wait for the operator")
+                return None
+            try:
+                state = json.loads(result.stdout) if result.rc == 0 else {}
+            except ValueError:
+                state = {}
+            capacity = state.get("capacity_pct")
+            if not state:
+                problem = f"the hub battery state is unreadable, exit {result.rc}: {result.stderr.strip()[:200]}"
+            elif not state.get("present"):
+                problem = "the hub has no battery, this run measures the hub on battery"
+            elif state.get("status") != "Discharging":
+                problem = f"the hub battery is {state.get('status')}, not Discharging: unplug the charger"
+            elif not isinstance(capacity, int) or capacity < self.env.battery_min_pct:
+                problem = f"the hub battery is at {capacity} %, below {self.env.battery_min_pct} %: charge it, then unplug the charger"
+            else:
+                return state
+            self._say(f"Hub battery: {problem}. Press Enter to check again")
+
+    def _set_governor(self, meta: dict[str, Any]) -> None:
+        if not self.env.governor_on:
+            return
+        result = self.executor.run(self.commands.governor("performance"))
+        if self.dry:
+            return
+        values = dict(re.findall(r"(\w+)=(\S*)", result.stdout.split(" reason=")[0]))
+        reason = result.stdout.split(" reason=", 1)[1].strip() if " reason=" in result.stdout else ("" if result.rc == 0 else f"exit {result.rc}: {result.stderr.strip()[:200]}")
+        meta["cpu_governor"] = {"requested": "performance", "previous": values.get("previous") or None, "applied": values.get("applied") or None, "reason": reason, "restored": None}
+        previous = values.get("previous")
+        self._governor_previous = previous if previous and previous != values.get("applied") else None
+        if self._governor_previous is None:
+            meta["cpu_governor"]["restored"] = True
+
+    def _restore_governor(self, meta: dict[str, Any] | None) -> None:
+        previous, self._governor_previous = self._governor_previous, None
+        if previous is None:
+            return
+        result = self._soft(self.commands.governor(previous))
+        if meta is not None and isinstance(meta.get("cpu_governor"), dict):
+            meta["cpu_governor"]["restored"] = result.rc == 0
+        if result.rc != 0 and not self.dry:
+            self.out(f"  warning: the CPU governor did not go back to {previous}, run 'sudo {self.commands.local}/field/cpu-governor.sh set {previous}' on the hub")
+
+    def _start_power(self, condition: FieldCondition) -> None:
+        if not self.env.power_on:
+            return
+        self._power_handle = self.executor.start(self.commands.power_start(condition.run_id))
+        self._power_run = condition.run_id
+
+    def _stop_power(self, run_dir: Path | None, meta: dict[str, Any] | None) -> None:
+        handle, self._power_handle = self._power_handle, None
+        run_id, self._power_run = self._power_run, None
+        if handle is None or run_id is None:
+            return
+        self._soft(self.commands.power_stop())
+        try:
+            handle.wait(60)
+        except (Exception, KeyboardInterrupt) as error:
+            self.out(f"  warning: the hub power logger did not end: {error}")
+        if run_dir is None or meta is None:
+            return
+        result = self._soft(self.commands.power_show(run_id))
+        if self.dry:
+            return
+        lines = result.stdout.splitlines()
+        summary_lines = [line for line in lines if line.startswith("summary=")]
+        try:
+            summary = json.loads(summary_lines[-1][len("summary="):]) if summary_lines else None
+        except ValueError:
+            summary = None
+        if summary is None:
+            meta["hub_power"] = {"sources": [], "absent": {"all": f"hub-power.py show gave no summary, exit {result.rc}: {result.stderr.strip()[:200]}"}, "samples": 0}
+            meta["warnings"].append("hub_power: no samples from the hub")
+            return
+        csv_text = "\n".join(line for line in lines if not line.startswith("summary=")) + "\n"
+        (run_dir / "hub_power.csv").write_text(csv_text, encoding="utf-8")
+        meta["hub_power"] = summary
+        if not summary.get("sources"):
+            meta["warnings"].append("hub_power: no source on the hub: " + "; ".join(f"{key}: {value}" for key, value in (summary.get("absent") or {}).items()))
+
     def run_one(self, condition: FieldCondition, plan_index: int = 0) -> str:
         self.check_field_ap()
+        self._gate_state = self.battery_gate()
         run_dir = self.campaign_dir / condition.run_id
         attempt = self.state.attempts(condition.run_id) + 1 if self.state else 1
         if not self.dry:
@@ -502,6 +611,11 @@ class FieldOrchestrator:
             "expected_readings": None,
             "clock_offset": {"start": {}, "end": {}, "max_abs_offset_ms": None},
             "versions": {},
+            "hub_label": self.env.hub_label,
+            "hub_profile": self.env.hub_profile,
+            "hub_power": None,
+            "battery_gate": self._gate_state,
+            "cpu_governor": None,
             "wifi_link": {
                 "wifi": condition.wifi,
                 "method": self.weak_method if self.matrix.has_weak() else None,
@@ -679,6 +793,7 @@ class FieldOrchestrator:
             raise CampaignAbort(f"{self._power_text('is not back on auto', 'is not back on default')}, run '{self.ap.restore_hint()}' on the hub")
         self._phase(condition, meta, "versions")
         meta["versions"] = self._read_versions()
+        self._set_governor(meta)
         meta["clock_offset"]["start"] = self._read_clocks()
 
         self._phase(condition, meta, "firmware")
@@ -703,6 +818,7 @@ class FieldOrchestrator:
         self._phase(condition, meta, "capture")
         self.capture.start(run_dir, FIELD_TOPICS)
         self._capture_active = True
+        self._start_power(condition)
         counted = not condition.has_fault
         self._rssi_samples = []
         if counted:
@@ -752,9 +868,11 @@ class FieldOrchestrator:
         self._phase(condition, meta, "capture_stop")
         self._capture_status = dict(self.capture.stop())
         self._capture_active = False
+        self._stop_power(run_dir, meta)
 
         self._phase(condition, meta, "teardown")
         self._stop_stacks()
+        self._restore_governor(meta)
         if self._txpower_dirty and not self._restore_txpower(meta):
             raise CampaignAbort(f"{self._power_text('did not go back to auto', 'did not go back to default')}, run '{self.ap.restore_hint()}' on the hub")
         self.clock.sleep(timing.cooldown_s)
@@ -1005,7 +1123,9 @@ class FieldOrchestrator:
             except Exception as error:
                 self.out(f"  warning: capture did not stop cleanly: {error}")
             self._capture_active = False
+        self._stop_power(None, None)
         self._stop_stacks()
+        self._restore_governor(self._current_meta)
         if self._uses_txpower and not self._restore_txpower(self._current_meta):
             if self.env.lan_ap:
                 self.out(f"  warning: the {self.ap.name} transmit power is not back on default, run '{self.ap.restore_hint()}' on the hub")

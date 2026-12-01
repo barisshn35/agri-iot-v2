@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import signal
 from pathlib import Path
 from typing import Callable, Sequence
@@ -44,6 +45,9 @@ def main(
     panel_get=None,
     live_interval_s: float = 5.0,
 ) -> int:
+    items = list(sys.argv[1:] if argv is None else argv)
+    if items and items[0] == "hub-idle":
+        return field_cli.hub_idle_main(items[1:], out=out, executor_factory=executor_factory, clock=clock)
     parser = build_parser()
     args, unknown = parser.parse_known_args(argv)
     if field_cli.is_field_matrix(args.matrix):

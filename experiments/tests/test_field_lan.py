@@ -59,6 +59,15 @@ class LanBed(Bed):
         self.station_failures = []
         self.verify_text = "verify moment=down cloud_tcp=blocked nodes=n1,n2\nverify moment=up cloud_tcp=open nodes=n1,n2\n"
         self.counting_nodes = False
+        self.governor = "schedutil"
+        self.governor_rc = 0
+        self.governors = []
+        self.power_running = False
+        self.battery_states = [{"present": True, "status": "Discharging", "capacity_pct": 80, "watts": 21.5}]
+        summary = {"sources": ["battery", "rapl"], "absent": {}, "samples": 3, "battery_mean_w": 21.0, "battery_j": 63.0, "battery_start_pct": 80, "battery_end_pct": 79,
+                   "rapl_j": 30.0, "rapl_mean_w": 10.0, "mean_w": 21.0, "total_j": 63.0, "preferred": "battery", "missing_ratio": 0.0}
+        self.power_text = ("ts,battery_w,battery_status,battery_pct,rapl_j,rapl_w,missing\n1.0,21.0,Discharging,80,10.0,10.0,0\n2.0,21.0,Discharging,80,20.0,10.0,0\n"
+                           "3.0,21.0,Discharging,79,30.0,10.0,0\nsummary=" + json.dumps(summary) + "\n")
 
     def n1_rssi(self):
         return -55.0 if self.ap_txpower is None else -78.0
@@ -96,6 +105,19 @@ class LanBed(Bed):
             return self.mikrotik(argv)
         if argv[0] == "ip":
             return Result(0, "2: enp3s0    inet 192.168.50.1/24 brd 192.168.50.255 scope global enp3s0\n")
+        if argv[0].endswith("cpu-governor.sh"):
+            self.governors.append(argv[2])
+            previous = self.governor
+            self.governor = argv[2]
+            return Result(self.governor_rc, f"previous={previous} applied={argv[2]}\n")
+        if argv[0] == "python3" and argv[1].endswith("hub-power.py"):
+            if argv[2] == "battery":
+                return Result(0, json.dumps(self.battery_states.pop(0) if len(self.battery_states) > 1 else self.battery_states[0]))
+            if argv[2] == "show":
+                return Result(0, self.power_text)
+        if argv[0] == "pkill" and "hub-power.py record" in argv[-1]:
+            self.power_running = False
+            return Result(0)
         if "wan-counter.sh" in text and "start" in argv:
             self.counting_nodes = "--node" in argv
         if "wan-counter.sh" in text and "stop" in argv and self.wan_row:
@@ -110,6 +132,14 @@ class LanBed(Bed):
     def start(self, command):
         self.log.append(command)
         bed = self
+        if command.argv[0] == "python3" and "record" in command.argv:
+            self.power_running = True
+
+            class PowerHandle:
+                def wait(self, timeout_s):
+                    return Result(0, "summary={}\n")
+
+            return PowerHandle()
 
         class Handle(FaultHandle):
             def wait(self, timeout_s):

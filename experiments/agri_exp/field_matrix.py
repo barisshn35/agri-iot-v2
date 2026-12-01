@@ -16,7 +16,7 @@ TARGET = "field"
 FAULTS = ("wan", "hub", "node")
 FIELD_PROFILE = "clear"
 FIELD_DEVICES = 1
-TOP_KEYS = {"name", "target", "description", "seed", "randomize", "defaults", "experiments"}
+TOP_KEYS = {"name", "target", "description", "seed", "randomize", "defaults", "experiments", "hub_label"}
 DEFAULT_KEYS = {"repetitions", "timing"}
 EXPERIMENT_KEYS = {"name", "factors", "repetitions", "timing", "description"}
 FACTOR_KEYS = {"arch", "tls", "fault", "fault_s", "wifi"}
@@ -91,6 +91,7 @@ class FieldMatrix:
     conditions: list[FieldCondition]
     warnings: list[str] = field(default_factory=list)
     sha256: str = ""
+    hub_label: str | None = None
 
     def plan(self, weak_method: str = WEAK_TXPOWER) -> list[FieldCondition]:
         if weak_method not in WEAK_METHODS:
@@ -235,7 +236,10 @@ def build_field_matrix(data: Any) -> FieldMatrix:
     randomize = data.get("randomize", True)
     if not isinstance(randomize, bool):
         raise MatrixError("randomize must be true or false")
-    return FieldMatrix(str(data.get("name", "field")), seed, randomize, conditions)
+    hub_label = data.get("hub_label")
+    if hub_label is not None and not RE_NAME.fullmatch(str(hub_label)):
+        raise MatrixError(f"hub_label {hub_label!r}: lower-case letters, digits, '_', at most 16")
+    return FieldMatrix(str(data.get("name", "field")), seed, randomize, conditions, hub_label=None if hub_label is None else str(hub_label))
 
 
 def load_field_matrix(path: str | Path) -> FieldMatrix:
