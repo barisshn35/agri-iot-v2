@@ -277,7 +277,8 @@ def _f2_files(fault, arch, actuator_ids, events):
 
 
 def _f2_run(fault, arch, stimulus=True):
-    meta = {"expected_readings": {"n1": 1}, "config": {"channel": "mqtt", "stimulus": {"on": True, "epoch": 1}} if stimulus else {"channel": "flash"}}
+    meta = {"expected_readings": {"n1": 1}, "config": {"channel": "mqtt", "stimulus": {"on": True, "epoch": 1}} if stimulus else {"channel": "flash"},
+            "firmware_check": {"n1_wifi_ps": "none", "n2_wifi_ps": "none"}}
     return SimpleNamespace(run_id=f"{fault}-{arch}", matrix="field-f2", fault=fault, fault_s=120, arch=arch, rep=0, meta=meta, window_start=0.0, window_end=400.0)
 
 
@@ -376,3 +377,26 @@ def test_rssi_not_lowered_checks_each_direction_against_the_normal_median():
     assert flags.loc["w1", "downlink_lowered"] is False and pd.isna(flags.loc["w1", "uplink_lowered"])
     assert pd.isna(flags.loc["n0", "downlink_lowered"])
     assert dataset.issues == [("w1", "warning", "rssi_not_lowered"), ("w0", "warning", "rssi_not_lowered"), ("w1", "warning", "rssi_unknown"), ("w0", "info", "weak_block")]
+
+
+class _IssueSink:
+    def __init__(self):
+        self.issues = []
+
+    def issue(self, run, severity, code, detail):
+        self.issues.append((severity, code, detail))
+
+
+@pytest.mark.parametrize("check,ok,codes", [
+    ({"n1_wifi_ps": "none", "n2_wifi_ps": "none"}, True, []),
+    ({"n1_wifi_ps": "min_modem", "n2_wifi_ps": "none"}, False, ["wifi_ps_not_none"]),
+    ({"n1_wifi_ps": "none", "n2_wifi_ps": None}, None, ["wifi_ps_unknown"]),
+    ({}, None, ["wifi_ps_unknown"]),
+])
+def test_first_heartbeat_power_save_is_checked(check, ok, codes):
+    sink = _IssueSink()
+    values = field.wifi_ps_values(sink, SimpleNamespace(meta={"firmware_check": check}))
+    assert values["wifi_ps_ok"] is ok
+    assert [code for _, code, _ in sink.issues] == codes
+    if ok is False:
+        assert sink.issues[0][0] == "warning" and "n1 min_modem" in sink.issues[0][2]

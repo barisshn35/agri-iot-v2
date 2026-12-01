@@ -72,6 +72,14 @@
       "type": "string",
       "pattern": "^[0-9a-f]{12}$",
       "maxLength": 12
+    },
+    "wifi_ps": {
+      "type": "string",
+      "enum": [
+        "none",
+        "min_modem",
+        "max_modem"
+      ]
     }
   }
 }

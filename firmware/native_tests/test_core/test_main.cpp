@@ -1344,6 +1344,40 @@ void test_heartbeat_carries_arch_tls_and_the_config_id() {
     TEST_ASSERT_EQUAL_STRING(golden("status_node").c_str(), out);
 }
 
+void test_heartbeat_reports_the_wifi_power_save_mode_only_when_given() {
+    FakeHost host;
+    NodeCore core(host, identity(Role::Field, Mode::Fog), defaultNodeConfig());
+    core.begin();
+    char out[PAYLOAD_CAPACITY];
+    TEST_ASSERT_GREATER_THAN(0, core.buildHeartbeat(out, sizeof(out), 0, -50, "none"));
+    TEST_ASSERT_NOT_NULL(strstr(out, "\"wifi_ps\":\"none\""));
+    assertConforms("status", out);
+    const char* modes[] = {"min_modem", "max_modem"};
+    for (size_t i = 0; i < 2; ++i) {
+        TEST_ASSERT_GREATER_THAN(0, core.buildHeartbeat(out, sizeof(out), 0, -50, modes[i]));
+        TEST_ASSERT_EQUAL_STRING(modes[i], textField(out, "wifi_ps").c_str());
+        assertConforms("status", out);
+    }
+    TEST_ASSERT_GREATER_THAN(0, core.buildHeartbeat(out, sizeof(out), 0, -50));
+    TEST_ASSERT_FALSE(hasKey(out, "wifi_ps"));
+    assertConforms("status", out);
+    TEST_ASSERT_GREATER_THAN(0, core.buildHeartbeat(out, sizeof(out), 0, -50, ""));
+    TEST_ASSERT_FALSE(hasKey(out, "wifi_ps"));
+    TEST_ASSERT_GREATER_THAN(0, core.buildHeartbeat(out, sizeof(out), 0, -50, "unknown"));
+    TEST_ASSERT_FALSE(hasKey(out, "wifi_ps"));
+    assertConforms("status", out);
+    TEST_ASSERT_GREATER_THAN(0, encodeNodeStatus(out, sizeof(out), "n2", 1760000010000ULL, 3, 125.0, -61, Mode::Fog, false, "3f9a1c0e7b2d", "none"));
+    TEST_ASSERT_EQUAL_STRING(golden("status_node_ps").c_str(), out);
+    assertConforms("status", golden("status_node_ps"));
+    TEST_ASSERT_GREATER_THAN(0, encodeStatus(out, sizeof(out), "n2", 1760000010000ULL, 3, 125.0, -61));
+    TEST_ASSERT_EQUAL_STRING(golden("status").c_str(), out);
+    TEST_ASSERT_FALSE(hasKey(out, "wifi_ps"));
+    std::string longNode(64, 'n');
+    size_t length = encodeNodeStatus(out, sizeof(out), longNode.c_str(), 1760000010000ULL, 4294967295UL, 9999999999.9, -127, Mode::Cloud, true, "3f9a1c0e7b2d", "max_modem");
+    TEST_ASSERT_GREATER_THAN(0, length);
+    TEST_ASSERT_LESS_THAN(PAYLOAD_CAPACITY, length);
+}
+
 void test_stimulus_sensor_payload_matches_the_golden_file() {
     Reading reading;
     reading.set(Field::Soil, 20.0);
@@ -1445,6 +1479,7 @@ int main(int, char**) {
     RUN_TEST(test_stimulus_readings_carry_the_real_probe);
     RUN_TEST(test_stimulus_waits_for_the_clock_and_skips_the_climate_node);
     RUN_TEST(test_heartbeat_carries_arch_tls_and_the_config_id);
+    RUN_TEST(test_heartbeat_reports_the_wifi_power_save_mode_only_when_given);
     RUN_TEST(test_stimulus_sensor_payload_matches_the_golden_file);
     RUN_TEST(test_link_loss_is_reported_in_every_mode);
     return UNITY_END();

@@ -317,6 +317,10 @@ def firmware_check(messages: FieldMessages, arch: str, tls: bool) -> dict[str, A
         problems.append(f"n1 reports tls {energy_tls}, planned {tls}")
     if climate_arch and climate_arch != [arch]:
         problems.append(f"n2 reports arch {climate_arch}, planned {arch}")
+    wifi_ps = {}
+    for node in FIELD_NODES:
+        beats = sorted((row for row in messages.status.rows if row["node"] == node and "event" not in row), key=lambda row: float(row["ts"]))
+        wifi_ps[f"{node}_wifi_ps"] = beats[0].get("wifi_ps") if beats else None
     missing = []
     if not energy_arch:
         missing.append("no agri/power/n1")
@@ -330,6 +334,7 @@ def firmware_check(messages: FieldMessages, arch: str, tls: bool) -> dict[str, A
         "n1_tls": energy_tls,
         "n2_arch": climate_arch,
         "n2_tls_checked": False,
+        **wifi_ps,
         "detail": "; ".join(problems + missing),
     }
 

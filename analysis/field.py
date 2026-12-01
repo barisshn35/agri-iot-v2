@@ -29,9 +29,11 @@ WIFI_WEAK = "weak"
 WIFI_COMPARED = ("n1_mwh_per_h", "n1_mean_power_mw", "latency_p50_ms", "latency_p95_ms", "wifi_mb_per_h", "n1_downlink_rssi_dbm", "n1_uplink_rssi_dbm", "n1_link_lost")
 RSSI_DIRECTIONS = (("downlink", "n1_downlink_rssi_dbm"), ("uplink", "n1_uplink_rssi_dbm"))
 RSSI_LOWERED_DB = 6.0
+WIFI_PS_NONE = "none"
+WIFI_PS_COLUMNS = ["n1_wifi_ps", "n2_wifi_ps", "wifi_ps_ok"]
 F1_RUN_COLUMNS = ["run_id", "arch", "tls", "wifi", "rep", "stimulus", "method", "block", "power_samples", "covered_s", "gap_s", "n1_mwh_per_h", "n1_mean_power_mw", "n_results", "latency_p50_ms",
                   "latency_p95_ms", "field_exit_mb_per_h", "wan_rx_mb_per_h", "mgmt_mb_per_h", "wifi_mb_per_h", "wan_messages_per_h", "n1_downlink_rssi_dbm", "n2_downlink_rssi_dbm",
-                  "n1_uplink_rssi_dbm", "n2_uplink_rssi_dbm", "n1_link_lost", "n2_link_lost", "n1_tx_retries", "n1_tx_failed", "downlink_lowered", "uplink_lowered"]
+                  "n1_uplink_rssi_dbm", "n2_uplink_rssi_dbm", "n1_link_lost", "n2_link_lost", "n1_tx_retries", "n1_tx_failed", *WIFI_PS_COLUMNS, "downlink_lowered", "uplink_lowered"]
 WIFI_COLUMNS = ["arch", "metric", "n_normal", "n_weak", "normal", "normal_lo", "normal_hi", "weak", "weak_lo", "weak_hi", "weak_minus_normal", "p_exact", "p_method", "cliffs_delta", "effect"]
 F2_MEANS = ("decisions_during_fault", "safety_events", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s")
 
@@ -147,6 +149,26 @@ def link_values(run: Run) -> dict[str, Any]:
     return values
 
 
+def wifi_ps_values(ds: Dataset, run: Run) -> dict[str, Any]:
+    check = _section(run.meta, "firmware_check")
+    values: dict[str, Any] = {}
+    for node in ("n1", "n2"):
+        mode = check.get(f"{node}_wifi_ps")
+        values[f"{node}_wifi_ps"] = mode if isinstance(mode, str) and mode else ""
+    known = {node: values[f"{node}_wifi_ps"] for node in ("n1", "n2") if values[f"{node}_wifi_ps"]}
+    other = {node: mode for node, mode in known.items() if mode != WIFI_PS_NONE}
+    if other:
+        values["wifi_ps_ok"] = False
+        ds.issue(run, "warning", "wifi_ps_not_none", "first heartbeat reports power save " + ", ".join(f"{node} {mode}" for node, mode in sorted(other.items())) + ", wanted none")
+    elif len(known) < 2:
+        values["wifi_ps_ok"] = None
+        missing = sorted({"n1", "n2"} - set(known))
+        ds.issue(run, "info", "wifi_ps_unknown", f"no wifi_ps in the first heartbeat of {', '.join(missing)}, firmware before the field-mikrotik change")
+    else:
+        values["wifi_ps_ok"] = True
+    return values
+
+
 def _f1_row(ds: Dataset, run: Run, params: Params) -> dict[str, Any] | None:
     power = ds.read(run, "power.csv", GROUP_F1)
     traffic = ds.read(run, "traffic.csv", GROUP_F1)
@@ -169,7 +191,7 @@ def _f1_row(ds: Dataset, run: Run, params: Params) -> dict[str, Any] | None:
     hours = run.window_s / 3600.0
     megabytes = lambda column: float(pd.to_numeric(row[column], errors="coerce")) / 1e6 / hours  # noqa: E731
     wifi = (float(pd.to_numeric(row["wifi_tx_bytes"], errors="coerce")) + float(pd.to_numeric(row["wifi_rx_bytes"], errors="coerce"))) / 1e6 / hours
-    return {"run_id": run.run_id, "arch": run.arch, "tls": run.tls, "wifi": run.wifi, "rep": run.rep, "stimulus": stimulus_run(run), **link_values(run),
+    return {"run_id": run.run_id, "arch": run.arch, "tls": run.tls, "wifi": run.wifi, "rep": run.rep, "stimulus": stimulus_run(run), **link_values(run), **wifi_ps_values(ds, run),
             "power_samples": energy["n"], "covered_s": energy["covered_s"], "gap_s": energy["gap_s"],
             "n1_mwh_per_h": energy["energy_mwh"] / energy["covered_s"] * 3600 if energy["covered_s"] > 0 else np.nan, "n1_mean_power_mw": energy["mean_power_mw"],
             "n_results": latency.size, "latency_p50_ms": p50, "latency_p95_ms": p95, "field_exit_mb_per_h": megabytes("wan_tx_bytes"), "wan_rx_mb_per_h": megabytes("wan_rx_bytes"),
@@ -325,12 +347,12 @@ def _f2_row(ds: Dataset, run: Run) -> dict[str, Any] | None:
         link_lost = NOT_APPLICABLE
     return {"run_id": run.run_id, "fault": run.fault, "fault_s": run.fault_s, "arch": run.arch, "rep": run.rep, "stimulus": stimulus_run(run), "start_ts": start, "end_ts": end, "decisions_during_fault": int((~safety).sum()),
             "safety_events": int(safety.sum()), "link_lost_close": link_lost, "pump_state_at_end": state, "pump_open_s": opened, "lost_readings": lost, "loss_pct": loss,
-            "detection_s": detection, "recovery_s": _first_after(events, up, end)}
+            "detection_s": detection, "recovery_s": _first_after(events, up, end), **wifi_ps_values(ds, run)}
 
 
 def f2_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
     rows = [row for row in (_f2_row(ds, run) for run in ds.included("f2")) if row is not None]
-    columns = ["run_id", "fault", "fault_s", "arch", "rep", "stimulus", "start_ts", "end_ts", "decisions_during_fault", "safety_events", "link_lost_close", "pump_state_at_end", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s"]
+    columns = ["run_id", "fault", "fault_s", "arch", "rep", "stimulus", "start_ts", "end_ts", "decisions_during_fault", "safety_events", "link_lost_close", "pump_state_at_end", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s", *WIFI_PS_COLUMNS]
     runs = pd.DataFrame(rows, columns=columns)
     runs = sort_frame(runs, ["fault", "fault_s", "arch", "rep"])
     aggregated = []

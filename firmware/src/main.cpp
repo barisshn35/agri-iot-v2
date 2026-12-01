@@ -10,6 +10,7 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 #include <esp_sntp.h>
+#include <esp_wifi.h>
 #include <esp_task_wdt.h>
 #include <esp_timer.h>
 #include <sys/time.h>
@@ -122,6 +123,7 @@ Backoff wifiBackoff(RECONNECT_BASE_MS, RECONNECT_MAX_MS);
 Backoff mqttBackoff(RECONNECT_BASE_MS, RECONNECT_MAX_MS);
 bool linkUp = false;
 bool ntpStarted = false;
+bool wifiJoined = false;
 char commandTopic[TOPIC_BYTES];
 char configTopic[TOPIC_BYTES];
 RuntimeConfig runtime;
@@ -272,8 +274,32 @@ void beginClimateSensors() {
     if (!luxOk) Serial.println("warning: BH1750 not found at 0x23, lux is omitted");
 }
 
+const char* wifiPsName() {
+    wifi_ps_type_t ps;
+    if (esp_wifi_get_ps(&ps) != ESP_OK) return "unknown";
+    switch (ps) {
+        case WIFI_PS_NONE:
+            return "none";
+        case WIFI_PS_MIN_MODEM:
+            return "min_modem";
+        case WIFI_PS_MAX_MODEM:
+            return "max_modem";
+        default:
+            return "unknown";
+    }
+}
+
+bool wifiSecretsPresent() {
+    return secrets::WIFI_SSID[0] != '\0' && secrets::WIFI_PASSWORD[0] != '\0';
+}
+
 void serviceWifi(uint32_t nowMs) {
     if (WiFi.status() == WL_CONNECTED) {
+        if (!wifiJoined) {
+            wifiJoined = true;
+            esp_wifi_set_ps(WIFI_PS_NONE);
+            Serial.printf("wifi ps %s\n", wifiPsName());
+        }
         wifiBackoff.succeeded();
         if (!ntpStarted) {
             ntpStarted = true;
@@ -283,10 +309,11 @@ void serviceWifi(uint32_t nowMs) {
         }
         return;
     }
-    if (secrets::WIFI_PASSWORD[0] == '\0' || !wifiBackoff.ready(nowMs)) return;
+    wifiJoined = false;
+    if (!wifiSecretsPresent() || !wifiBackoff.ready(nowMs)) return;
     wifiBackoff.attempted(nowMs);
     WiFi.disconnect();
-    WiFi.begin(WIFI_SSID, secrets::WIFI_PASSWORD);
+    WiFi.begin(secrets::WIFI_SSID, secrets::WIFI_PASSWORD);
 }
 
 void setLink(bool up) {
@@ -399,7 +426,7 @@ void serviceSensors(uint32_t nowMs) {
 void publishHeartbeat(uint32_t nowMs) {
     if (!linkUp || nowMs - lastHeartbeatMs < HEARTBEAT_INTERVAL_MS) return;
     char json[PAYLOAD_CAPACITY];
-    size_t length = core->buildHeartbeat(json, sizeof(json), ring.count(), WiFi.RSSI());
+    size_t length = core->buildHeartbeat(json, sizeof(json), ring.count(), WiFi.RSSI(), wifiPsName());
     if (length == 0) return;
     lastHeartbeatMs = nowMs;
     char topic[TOPIC_BYTES];
@@ -456,7 +483,7 @@ void setup() {
     if (role == Role::Climate) pinMode(PIN_RELAY, INPUT);
 
     Serial.printf("node %s role %s mode %s tls %s boot %lu mac %s cfg %s\n", core->deviceId(), NODE_ROLE, modeName(mode), tlsEnabled ? "on" : "off", static_cast<unsigned long>(identity.boot), WiFi.macAddress().c_str(), runtime.cfg[0] != '\0' ? runtime.cfg : "build");
-    if (secrets::WIFI_PASSWORD[0] == '\0') Serial.println("error: secrets are empty, the node stays offline");
+    if (!wifiSecretsPresent()) Serial.println("error: secrets are empty, the node stays offline");
 
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
     analogReadResolution(12);
@@ -472,6 +499,7 @@ void setup() {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(false);
     WiFi.setSleep(false);
+    Serial.printf("wifi ps %s at boot\n", wifiPsName());
     mqtt.setOptions(MQTT_KEEPALIVE_S, true, MQTT_TIMEOUT_MS);
     mqtt.onMessageAdvanced(onMqttMessage);
     if (tlsEnabled) {

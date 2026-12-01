@@ -80,6 +80,7 @@ STIMULUS_SLIP_WARN_S = 5.0
 DHCP_CONF = "/etc/dnsmasq.d/agri-field.conf"
 TXPOWER_TOLERANCE_DBM = 0.01
 WIFI_BYTES_IFACE = "iface"
+WIFI_PS_NONE = "none"
 WIFI_BYTES_NFT = "nft"
 POSITION_WEAK = "weak"
 POSITION_NORMAL = "normal"
@@ -1024,6 +1025,10 @@ class FieldOrchestrator:
         messages = read_field_messages(run_dir, condition.run_id, condition.arch)
         meta["messages"] = messages.info()
         meta["firmware_check"] = firmware_check(messages, condition.arch, condition.tls)
+        for node in NODES:
+            mode = meta["firmware_check"].get(f"{node}_wifi_ps")
+            if mode is not None and mode != WIFI_PS_NONE:
+                meta["warnings"].append(f"wifi_ps: {node} reports power save {mode} in its first heartbeat, not none")
         config = meta.get("config") or {}
         if config.get("channel") == "mqtt":
             meta["config_check"] = config_check(messages, config["cfg"], condition.arch, condition.tls, meta["window"]["start"], meta["window"]["end"])

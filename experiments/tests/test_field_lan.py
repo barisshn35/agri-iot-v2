@@ -417,3 +417,21 @@ def test_meta_snapshot_of_a_lan_run_is_json(tmp_path):
     rig = LanRig(tmp_path)
     status, run_dir, meta = rig.run_single(matrix_of())
     assert json.loads((run_dir / "meta.json").read_text(encoding="utf-8"))["wifi_bytes_source"] == "nft"
+
+
+def test_first_heartbeat_power_save_reaches_the_meta(tmp_path):
+    rig = LanRig(tmp_path)
+    original = rig.bed.beat
+    modes = iter(["min_modem"] + ["none"] * 1000)
+
+    def beat(node, now, rssi):
+        message = original(node, now, rssi)
+        if node == "n1":
+            message["wifi_ps"] = next(modes)
+        return message
+
+    rig.bed.beat = beat
+    status, run_dir, meta = rig.run_single(matrix_of())
+    check = meta["firmware_check"]
+    assert check["n1_wifi_ps"] == "min_modem" and check["n2_wifi_ps"] is None
+    assert "wifi_ps: n1 reports power save min_modem in its first heartbeat, not none" in meta["warnings"]

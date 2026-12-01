@@ -448,7 +448,8 @@ def field_readings(run_id: str, start: float, end: float, rng: np.random.Generat
 
 def field_meta(run_id: str, matrix: str, condition: dict[str, Any], status: str, start: float, window_s: float) -> dict[str, Any]:
     return {"format": 1, "run_id": run_id, "status": status, "error": f"fake {status} run" if status != "ok" else None, "matrix": {"name": matrix}, "condition": condition,
-            "window": {"start": start, "end": start + window_s, "seconds": window_s}, "gaps": [], "warnings": []}
+            "window": {"start": start, "end": start + window_s, "seconds": window_s}, "gaps": [], "warnings": [],
+            "firmware_check": {"status": "pass", "n1_wifi_ps": "none", "n2_wifi_ps": "none"}}
 
 
 def write_f1_run(root: Path, condition: dict[str, Any], index: int, status: str, options: Options) -> None:

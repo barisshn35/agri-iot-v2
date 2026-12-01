@@ -20,7 +20,6 @@ const uint8_t I2C_BME280_LOW = 0x76;
 const uint8_t I2C_BME280_HIGH = 0x77;
 
 const char RAW_PREFIX[] = "raw/agri";
-const char WIFI_SSID[] = "agri-field";
 const char HUB_HOST[] = "192.168.50.1";
 const char HUB_TLS_NAME[] = "hub.agri-field";
 const uint16_t MQTT_PORT_PLAIN = 1883;

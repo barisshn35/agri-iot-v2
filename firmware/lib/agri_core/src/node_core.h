@@ -46,7 +46,7 @@ public:
     void onLinkChanged(bool up);
     void onPowerSample(double currentMa, double voltageV);
     void tick(uint32_t pulses, uint64_t firstPulseUs);
-    size_t buildHeartbeat(char* out, size_t capacity, size_t bufferLen, int wifiRssi);
+    size_t buildHeartbeat(char* out, size_t capacity, size_t bufferLen, int wifiRssi, const char* wifiPs = nullptr);
     const char* deviceId() const { return deviceId_; }
     bool relayOn() const { return relayOn_; }
     uint32_t withheldMessages() const { return withheld_; }

@@ -248,10 +248,10 @@ void NodeCore::tick(uint32_t pulses, uint64_t firstPulseUs) {
     applyEvent(pump_.tick(host_.monotonicUs(), pulses, firstPulseUs));
 }
 
-size_t NodeCore::buildHeartbeat(char* out, size_t capacity, size_t bufferLen, int wifiRssi) {
+size_t NodeCore::buildHeartbeat(char* out, size_t capacity, size_t bufferLen, int wifiRssi, const char* wifiPs) {
     uint64_t epochNow = host_.epochMs();
     if (epochNow == 0) return 0;
-    return encodeNodeStatus(out, capacity, deviceId_, epochNow, bufferLen, host_.monotonicUs() / 1000000.0, wifiRssi, identity_.mode, identity_.tls, identity_.cfg);
+    return encodeNodeStatus(out, capacity, deviceId_, epochNow, bufferLen, host_.monotonicUs() / 1000000.0, wifiRssi, identity_.mode, identity_.tls, identity_.cfg, wifiPs);
 }
 
 }
