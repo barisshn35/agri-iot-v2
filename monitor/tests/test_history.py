@@ -77,7 +77,8 @@ def test_queries_follow_the_step_instead_of_sampling():
     assert "avg_over_time" not in prom.series_query("ram", short) and "[" not in prom.series_query("ram", short)
     month = compute_window(RANGES["30d"], 400, 5, NOW)
     assert prom.series_query("ram", month).startswith(f"avg_over_time((100 * (1 - node_memory") and f"[{month.step}s:" in prom.series_query("ram", month)
-    assert prom.series_query("cpu", month).count(f"[{month.rate_window}s]") == 1
+    assert prom.series_query("cpu", month).count(f"[{month.rate_window}s]") == 2
+    assert prom.series_query("cpu", month).count("[") == 2
     peak = prom.series_query("cpu", month, "max")
     assert peak.startswith("max_over_time((") and "irate(node_cpu_seconds_total" in peak and f"[{month.step}s:" in peak
     year = compute_window(RANGES["365d"], 400, 5, NOW)
@@ -263,3 +264,11 @@ def test_finished_runs_list_only_recorded_checks_and_read_ok_flags():
     assert checks("virtual", meta) == [{"name": "profile", "status": "pass", "reason": ""}, {"name": "store_forward", "status": "fail", "reason": "queue on"}]
     running = checks("virtual", {"phases": {"versions": 1.0}})
     assert len(running) == 9 and {c["status"] for c in running} == {"pending"}
+
+
+def test_cpu_is_idle_over_all_modes_with_no_division_by_zero():
+    from app.prom import PEAK_QUERIES, QUERIES
+    for query, function in ((QUERIES["cpu"], "rate"), (PEAK_QUERIES["cpu"], "irate")):
+        assert query.startswith(f'100 * (1 - sum by (vm, instance) ({function}(node_cpu_seconds_total{{job="node",mode="idle"}}[{{w}}s]))')
+        assert query.endswith(f' / (sum by (vm, instance) ({function}(node_cpu_seconds_total{{job="node"}}[{{w}}s])) > 0))')
+        assert "avg by" not in query

@@ -3,9 +3,9 @@ groups:
   interval: 5m
   rules:
   - record: agri_lt:vm_cpu:avg5m
-    expr: 100 * (1 - avg by (vm, instance) (rate(node_cpu_seconds_total{job="node",mode="idle"}[300s])))
+    expr: 100 * (1 - sum by (vm, instance) (rate(node_cpu_seconds_total{job="node",mode="idle"}[300s])) / (sum by (vm, instance) (rate(node_cpu_seconds_total{job="node"}[300s])) > 0))
   - record: agri_lt:vm_cpu:max5m
-    expr: max_over_time((100 * (1 - avg by (vm, instance) (irate(node_cpu_seconds_total{job="node",mode="idle"}[15s]))))[5m:5s])
+    expr: max_over_time((100 * (1 - sum by (vm, instance) (irate(node_cpu_seconds_total{job="node",mode="idle"}[15s])) / (sum by (vm, instance) (irate(node_cpu_seconds_total{job="node"}[15s])) > 0)))[5m:5s])
   - record: agri_lt:vm_ram:avg5m
     expr: avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"}))[5m:15s])
   - record: agri_lt:vm_ram:max5m

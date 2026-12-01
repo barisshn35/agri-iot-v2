@@ -11,7 +11,8 @@ _NET_FILTER = 'job="node",device!~"lo|veth.*|docker.*|br-.*|virbr.*"'
 
 QUERIES: dict[str, str] = {
     "up": 'up{job="node"}',
-    "cpu": '100 * (1 - avg by (vm, instance) (rate(node_cpu_seconds_total{job="node",mode="idle"}[{w}s])))',
+    "cpu": ('100 * (1 - sum by (vm, instance) (rate(node_cpu_seconds_total{job="node",mode="idle"}[{w}s]))'
+            ' / (sum by (vm, instance) (rate(node_cpu_seconds_total{job="node"}[{w}s])) > 0))'),
     "ram": '100 * (1 - node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"})',
     "net_tx": "sum by (vm, instance) (rate(node_network_transmit_bytes_total{" + _NET_FILTER + "}[{w}s]))",
     "net_rx": "sum by (vm, instance) (rate(node_network_receive_bytes_total{" + _NET_FILTER + "}[{w}s]))",
@@ -25,7 +26,8 @@ QUERIES["freq_ppm"] = "1000000 * max by (vm, instance) (node_timex_frequency_adj
 SERIES_METRICS = ("cpu", "ram", "net_tx", "net_rx", "offset_ms", "disk", "steal", "freq_ppm")
 RATE_METRICS = ("cpu", "net_tx", "net_rx", "steal")
 PEAK_QUERIES: dict[str, str] = {
-    "cpu": '100 * (1 - avg by (vm, instance) (irate(node_cpu_seconds_total{job="node",mode="idle"}[{w}s])))',
+    "cpu": ('100 * (1 - sum by (vm, instance) (irate(node_cpu_seconds_total{job="node",mode="idle"}[{w}s]))'
+            ' / (sum by (vm, instance) (irate(node_cpu_seconds_total{job="node"}[{w}s])) > 0))'),
     "net_tx": "sum by (vm, instance) (irate(node_network_transmit_bytes_total{" + _NET_FILTER + "}[{w}s]))",
     "net_rx": "sum by (vm, instance) (irate(node_network_receive_bytes_total{" + _NET_FILTER + "}[{w}s]))",
     "steal": '100 * avg by (vm, instance) (irate(node_cpu_seconds_total{job="node",mode="steal"}[{w}s]))',
