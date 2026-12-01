@@ -79,3 +79,20 @@ def test_firmware_build_names_exist():
 def test_real_switch_placement_accepts_the_device_filter(lab):
     result = lab.shell(f"bash '{posix(REPO / 'infra' / 'compose' / 'switch-placement.sh')}' fog --vm hub --set DEVICE_FILTER=n1 --dry-run")
     assert result.rc == 0, result.err
+
+
+def test_hub_profile_is_written_for_the_compose_wrapper(lab):
+    env = {**fake_switch(lab), "HUB_ENV_FILE": posix(lab.hub_env)}
+    result = lab.run("switch-mode.sh", "fog", "--hub-profile", "constrained", env=env)
+    assert result.rc == 0, result.err
+    assert (lab.tmp / "compose" / "hub" / "profile.env").read_text(encoding="utf-8") == "HUB_PROFILE=constrained\n"
+    assert "cpus 0.5 and 512m" in result.out
+    back = lab.run("switch-mode.sh", "fog", "--hub-profile", "full", env=env)
+    assert back.rc == 0 and (lab.tmp / "compose" / "hub" / "profile.env").read_text(encoding="utf-8") == "HUB_PROFILE=full\n"
+    assert lab.run("switch-mode.sh", "fog", "--hub-profile", "tiny", "--dry-run").rc == 2
+
+
+def test_no_hub_profile_leaves_the_file_alone(lab):
+    env = {**fake_switch(lab), "HUB_ENV_FILE": posix(lab.hub_env)}
+    assert lab.run("switch-mode.sh", "fog", env=env).rc == 0
+    assert not (lab.tmp / "compose" / "hub" / "profile.env").exists()

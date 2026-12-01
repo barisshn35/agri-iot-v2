@@ -45,6 +45,7 @@ const OPERATOR_PROMPTS: [string, string][] = [
   ["The weak block is over", "operator.n1_back"],
   ["Move N1 back to its normal position", "operator.n1_back"],
   ["Reflash both nodes", "operator.reflash"],
+  ["Hub battery", "operator.hub_battery"],
 ];
 
 export function operatorLabel(t: T, text: string): string {

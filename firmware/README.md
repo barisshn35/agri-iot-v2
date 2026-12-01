@@ -85,7 +85,9 @@ A failed sensor is treated the same way: its field is left out and the rest of t
 
 ## Secrets
 
-Only `include/secrets.h.example` is committed, with empty values. If `include/secrets.h` is missing, `scripts/build_config.py` copies the example into the build folder, so `pio run` works in CI. Such a firmware stays offline and says so on the serial port. With TLS on and an empty CA it refuses to connect; verification is never skipped.
+Only `include/secrets.h.example` is committed, with empty values: `WIFI_SSID`, `WIFI_PASSWORD`, `MQTT_PASSWORD`, `MQTT_CA_PEM`. An older `secrets.h` without `WIFI_SSID` no longer compiles; add the line. An empty SSID or password keeps the node offline. `WIFI_SSID` is the SSID of the MikroTik (`render_rsc.py --ssid-file`), or, with the hostapd fallback, `FIELD_SSID` in `infra/compose/hub/.env`; the two must be the same.
+
+Wi-Fi power save is off: `WiFi.setSleep(false)` at boot, and `esp_wifi_set_ps(WIFI_PS_NONE)` on every join, because modem sleep delays the actuator. The node prints `wifi ps none` at boot and after every join, and its heartbeats carry `"wifi_ps":"none"`; the analysis checks the first heartbeat of every run. Reconnection is unchanged: Wi-Fi and MQTT back off from 1 s to 60 s, and MQTT uses a clean session. If `include/secrets.h` is missing, `scripts/build_config.py` copies the example into the build folder, so `pio run` works in CI. Such a firmware stays offline and says so on the serial port. With TLS on and an empty CA it refuses to connect; verification is never skipped.
 
 ## TLS
 
@@ -99,7 +101,7 @@ broker/gen-server-cert.sh hub --san hub.agri-field --san 192.168.50.1
 
 1. Install PlatformIO: `pip install platformio==6.1.18`.
 2. Create the hub users: `broker/add-user.sh hub n1 device` and `broker/add-user.sh hub n2 device`.
-3. `cp include/secrets.h.example include/secrets.h`, then fill in the Wi-Fi password, the MQTT password of that node, and for TLS the content of the broker `ca.crt` as a raw string, such as `R"PEM(...)PEM"`. Each node has its own MQTT password, so edit the file before each upload.
+3. `cp include/secrets.h.example include/secrets.h`, then fill in the Wi-Fi SSID and password of the MikroTik field network, the MQTT password of that node, and for TLS the content of the broker `ca.crt` as a raw string, such as `R"PEM(...)PEM"`. Each node has its own MQTT password, so edit the file before each upload.
 4. Calibrate: `cp include/calibration.h.example include/calibration.h`. N1 prints `raw soil10=<adc> soil30=<adc>` on the serial port at every reading (N2 prints `raw rain=<adc> do=<0|1>` when `RAIN_SENSOR` is true). Read the values with each probe in dry air and in water, then set `SOIL10_DRY_RAW`, `SOIL10_WET_RAW`, `SOIL30_DRY_RAW` and `SOIL30_WET_RAW`. `PULSES_PER_LITRE` is 5880 for the YF-S401; measure a known volume and adjust it. The example values are typical starting points, not measurements, and a build without `calibration.h` uses them with a warning. `calibration.h` is not committed.
 5. Upload once. Fill the CA in `secrets.h` even when the first runs use TLS off, so the node can switch to 8883 later. Linux:
 

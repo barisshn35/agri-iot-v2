@@ -1,0 +1,13 @@
+services:
+  mosquitto:
+    cpus: 0.5
+    mem_limit: 512m
+  gateway:
+    cpus: 0.5
+    mem_limit: 512m
+  decision:
+    cpus: 0.5
+    mem_limit: 512m
+  nodewatch:
+    cpus: 0.5
+    mem_limit: 512m

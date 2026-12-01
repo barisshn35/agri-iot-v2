@@ -1,0 +1,15 @@
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    @FIELD_IF@:
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      addresses: [@HUB_IP@/@PREFIX@]
+      routes:
+        - to: default
+          via: @GATEWAY@
+      nameservers:
+        addresses: [1.1.1.1, 9.9.9.9]

@@ -24,6 +24,8 @@ FAULT_COLUMNS = ["run_id", "fault", "target", "requested_s", "start_ts", "end_ts
 ACTUATOR_COLUMNS = ["run_id", "msg_id", "device_id", "ts", "action", "reason", "rx_ts"]
 EVENT_COLUMNS = ["run_id", "ts", "node", "event", "target"]
 WAN_COUNTER_COLUMNS = ["run_id", "start_ts", "stop_ts", "cloud_address", "cloud_port", "cloud_tx_bytes", "cloud_rx_bytes", "cloud_tx_packets", "cloud_rx_packets", "messages", "mgmt_bytes"]
+NODE_COUNTER_COLUMNS = ["node_tx_bytes", "node_rx_bytes", "node_tx_packets", "node_rx_packets"]
+VERIFY_LINE = re.compile(r"^verify moment=(down|mid|up) cloud_tcp=(blocked|open|unknown) nodes=([a-z0-9,]*)(?: wg=(up|down|unknown))?\s*$")
 INDEX_COLUMNS = ["run_id", "experiment", "rep", "seed", "arch", "tls", "fault", "fault_s", "status", "window_start", "window_end", "results", "gaps", "warnings", "wifi"]
 FAULT_TARGETS = {"wan": "hub", "hub": "hub", "node": CLIMATE_NODE}
 READING_INTERVAL_S = {ENERGY_NODE: 5.0, CLIMATE_NODE: 10.0}
@@ -63,11 +65,35 @@ def parse_fault_stdout(text: str) -> dict[str, float | None]:
 def parse_wan_row(text: str) -> dict[str, str] | None:
     lines = [line for line in text.splitlines() if line.strip()]
     for position, line in enumerate(lines):
-        if line.strip() == ",".join(WAN_COUNTER_COLUMNS) and position + 1 < len(lines):
+        header = line.strip().split(",")
+        if header[:len(WAN_COUNTER_COLUMNS)] == WAN_COUNTER_COLUMNS and set(header[len(WAN_COUNTER_COLUMNS):]) <= set(NODE_COUNTER_COLUMNS) and position + 1 < len(lines):
             rows = list(csv.DictReader(io.StringIO("\n".join(lines[position:position + 2]))))
             if rows and rows[0]["cloud_tx_bytes"] not in (None, ""):
                 return rows[0]
     return None
+
+
+def parse_fault_verify(text: str, nodes: Sequence[str] = ("n1", "n2")) -> dict[str, Any]:
+    seen: dict[str, dict[str, Any]] = {}
+    for line in text.splitlines():
+        match = VERIFY_LINE.match(line.strip())
+        if match:
+            seen[match.group(1)] = {"cloud_tcp": match.group(2), "nodes": [node for node in match.group(3).split(",") if node], "wg": match.group(4)}
+    problems = []
+    for moment, wanted in (("down", "blocked"), ("mid", "blocked"), ("up", "open")):
+        entry = seen.get(moment)
+        if entry is None:
+            if moment != "mid":
+                problems.append(f"no verify line at {moment}")
+            continue
+        if entry["cloud_tcp"] != wanted:
+            problems.append(f"cloud_tcp {entry['cloud_tcp']} at {moment}, wanted {wanted}")
+        missing = [node for node in nodes if node not in entry["nodes"]]
+        if missing:
+            problems.append(f"{', '.join(missing)} not connected to the hub broker at {moment}")
+        if entry["wg"] != "up":
+            problems.append(f"WireGuard {entry['wg'] or 'not reported'} at {moment}, no handshake in the last 180 s")
+    return {"down": seen.get("down"), "mid": seen.get("mid"), "up": seen.get("up"), "ok": not problems, "detail": "; ".join(problems)}
 
 
 def parse_wifi(text: str) -> dict[str, int] | None:
@@ -138,6 +164,26 @@ def link_summary(messages: "FieldMessages", start: float, end: float) -> dict[st
             "link_lost": sum(1 for row in rows if row.get("event") == LINK_LOST_SUFFIX),
         }
     return summary
+
+
+def link_outages(messages: "FieldMessages", start: float, end: float) -> dict[str, dict[str, Any]]:
+    outages = {}
+    for node in FIELD_NODES:
+        arrivals = sorted(float(row["rx_ts"]) for row in messages.status.rows if row["node"] == node)
+        for rows in (messages.readings.rows, messages.power.rows, messages.actuators.rows):
+            arrivals += [float(row["rx_ts"]) for row in rows if row.get("device_id") == node]
+        arrivals.sort()
+        losses = sorted(float(row["ts"]) for row in messages.status.rows if row["node"] == node and row.get("event") == LINK_LOST_SUFFIX and start <= float(row["ts"]) <= end)
+        durations = []
+        still_open = 0
+        for lost in losses:
+            back = next((moment for moment in arrivals if moment >= lost), None)
+            if back is None or back > end:
+                still_open += 1
+                back = end
+            durations.append(max(0.0, back - lost))
+        outages[node] = {"link_lost": len(losses), "down_total_s": round(sum(durations), 3), "down_max_s": round(max(durations), 3) if durations else 0.0, "open": still_open}
+    return outages
 
 
 def fault_row(run_id: str, record: Mapping[str, Any]) -> dict[str, Any]:
@@ -294,6 +340,10 @@ def firmware_check(messages: FieldMessages, arch: str, tls: bool) -> dict[str, A
         problems.append(f"n1 reports tls {energy_tls}, planned {tls}")
     if climate_arch and climate_arch != [arch]:
         problems.append(f"n2 reports arch {climate_arch}, planned {arch}")
+    wifi_ps = {}
+    for node in FIELD_NODES:
+        beats = sorted((row for row in messages.status.rows if row["node"] == node and "event" not in row), key=lambda row: float(row["ts"]))
+        wifi_ps[f"{node}_wifi_ps"] = beats[0].get("wifi_ps") if beats else None
     missing = []
     if not energy_arch:
         missing.append("no agri/power/n1")
@@ -307,6 +357,7 @@ def firmware_check(messages: FieldMessages, arch: str, tls: bool) -> dict[str, A
         "n1_tls": energy_tls,
         "n2_arch": climate_arch,
         "n2_tls_checked": False,
+        **wifi_ps,
         "detail": "; ".join(problems + missing),
     }
 

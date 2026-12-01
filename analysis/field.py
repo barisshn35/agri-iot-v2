@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -23,15 +25,28 @@ LINK_LOST_FAULTS = ("hub",)
 NOT_APPLICABLE = "n/a"
 ENERGY_NODE = "n1"
 F1_MEANS = ("n1_mwh_per_h", "n1_mean_power_mw", "latency_p50_ms", "latency_p95_ms", "field_exit_mb_per_h", "wan_rx_mb_per_h", "mgmt_mb_per_h", "wifi_mb_per_h", "wan_messages_per_h",
-            "n1_downlink_rssi_dbm", "n1_uplink_rssi_dbm", "n1_link_lost")
+            "n1_downlink_rssi_dbm", "n1_uplink_rssi_dbm", "n1_link_lost", "n1_down_total_s", "n1_down_max_s")
 WIFI_NORMAL = "normal"
 WIFI_WEAK = "weak"
-WIFI_COMPARED = ("n1_mwh_per_h", "n1_mean_power_mw", "latency_p50_ms", "latency_p95_ms", "wifi_mb_per_h", "n1_downlink_rssi_dbm", "n1_uplink_rssi_dbm", "n1_link_lost")
+WIFI_COMPARED = ("n1_mwh_per_h", "n1_mean_power_mw", "latency_p50_ms", "latency_p95_ms", "wifi_mb_per_h", "n1_downlink_rssi_dbm", "n1_uplink_rssi_dbm", "n1_link_lost",
+                 "n1_down_total_s", "n1_down_max_s")
+WEAKENED_TRUE = "true"
+WEAKENED_FALSE = "false"
+WEAKENED_UNKNOWN = "unknown"
+OUTAGE_NOTE = ("Outage: from link_lost.ts (node clock) to the next broker arrival rx_ts of that node (hub clock), both synced to the hub chrony; "
+               "it starts when the node noticed the loss, not when the link failed.")
 RSSI_DIRECTIONS = (("downlink", "n1_downlink_rssi_dbm"), ("uplink", "n1_uplink_rssi_dbm"))
 RSSI_LOWERED_DB = 6.0
+WIFI_PS_NONE = "none"
+WIFI_PS_COLUMNS = ["n1_wifi_ps", "n2_wifi_ps", "wifi_ps_ok"]
 F1_RUN_COLUMNS = ["run_id", "arch", "tls", "wifi", "rep", "stimulus", "method", "block", "power_samples", "covered_s", "gap_s", "n1_mwh_per_h", "n1_mean_power_mw", "n_results", "latency_p50_ms",
                   "latency_p95_ms", "field_exit_mb_per_h", "wan_rx_mb_per_h", "mgmt_mb_per_h", "wifi_mb_per_h", "wan_messages_per_h", "n1_downlink_rssi_dbm", "n2_downlink_rssi_dbm",
-                  "n1_uplink_rssi_dbm", "n2_uplink_rssi_dbm", "n1_link_lost", "n2_link_lost", "n1_tx_retries", "n1_tx_failed", "downlink_lowered", "uplink_lowered"]
+                  "n1_uplink_rssi_dbm", "n2_uplink_rssi_dbm", "n1_link_lost", "n2_link_lost", "n1_down_total_s", "n1_down_max_s", "n2_down_total_s", "n2_down_max_s",
+                  "n1_tx_retries", "n1_tx_failed", "uplink_state", *WIFI_PS_COLUMNS]
+LOWERED_COLUMNS = ["downlink_lowered", "uplink_lowered", "weakened", "weakened_reason"]
+F1_RUN_COLUMNS = F1_RUN_COLUMNS + LOWERED_COLUMNS
+WEAK_CHECK_COLUMNS = ["run_id", "arch", "rep", "method", "uplink_state", "n1_downlink_rssi_dbm", "n1_uplink_rssi_dbm", "downlink_lowered", "uplink_lowered", "weakened", "weakened_reason"]
+OUTAGE_COLUMNS = ["n1_link_lost", "n1_down_total_s", "n1_down_max_s", "n2_link_lost", "n2_down_total_s", "n2_down_max_s"]
 WIFI_COLUMNS = ["arch", "metric", "n_normal", "n_weak", "normal", "normal_lo", "normal_hi", "weak", "weak_lo", "weak_hi", "weak_minus_normal", "p_exact", "p_method", "cliffs_delta", "effect"]
 F2_MEANS = ("decisions_during_fault", "safety_events", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s")
 
@@ -133,17 +148,61 @@ def _station_delta(stations: dict[str, Any], node: str, key: str) -> float:
     return end - start if np.isfinite(start) and np.isfinite(end) else np.nan
 
 
+def outage_values(run: Run) -> dict[str, Any]:
+    outages = _section(run.meta, "link_outages")
+    values: dict[str, Any] = {}
+    for node in ("n1", "n2"):
+        part = _section(outages, node)
+        values[f"{node}_link_lost"] = _number(part.get("link_lost"))
+        values[f"{node}_down_total_s"] = _number(part.get("down_total_s"))
+        values[f"{node}_down_max_s"] = _number(part.get("down_max_s"))
+    return values
+
+
+def uplink_state(run: Run) -> str:
+    link = _section(run.meta, "wifi_link")
+    if link.get("uplink_measured") is False:
+        return "unmeasured"
+    stations = _section(link, "stations")
+    samples = [_section(_section(stations, moment), ENERGY_NODE) for moment in ("start", "end")]
+    present = [np.isfinite(_number(sample.get("signal_avg_dbm", sample.get("signal_dbm")))) for sample in samples]
+    return "complete" if all(present) else "incomplete"
+
+
 def link_values(run: Run) -> dict[str, Any]:
     link = _section(run.meta, "wifi_link")
     window = _section(link, "window")
     stations = _section(link, "stations")
-    values: dict[str, Any] = {"method": link.get("method") or "", "block": bool(link.get("block"))}
+    values: dict[str, Any] = {"method": link.get("method") or "", "block": bool(link.get("block")), "uplink_state": uplink_state(run)}
+    outages = outage_values(run)
     for node in ("n1", "n2"):
         values[f"{node}_downlink_rssi_dbm"] = _number(_section(window, node).get("rssi_dbm"))
         values[f"{node}_uplink_rssi_dbm"] = _uplink(stations, node)
-        values[f"{node}_link_lost"] = _number(_section(window, node).get("link_lost"))
+        values[f"{node}_link_lost"] = outages[f"{node}_link_lost"] if np.isfinite(outages[f"{node}_link_lost"]) else _number(_section(window, node).get("link_lost"))
+        values[f"{node}_down_total_s"] = outages[f"{node}_down_total_s"]
+        values[f"{node}_down_max_s"] = outages[f"{node}_down_max_s"]
     values["n1_tx_retries"] = _station_delta(stations, "n1", "tx_retries")
     values["n1_tx_failed"] = _station_delta(stations, "n1", "tx_failed")
+    return values
+
+
+def wifi_ps_values(ds: Dataset, run: Run) -> dict[str, Any]:
+    check = _section(run.meta, "firmware_check")
+    values: dict[str, Any] = {}
+    for node in ("n1", "n2"):
+        mode = check.get(f"{node}_wifi_ps")
+        values[f"{node}_wifi_ps"] = mode if isinstance(mode, str) and mode else ""
+    known = {node: values[f"{node}_wifi_ps"] for node in ("n1", "n2") if values[f"{node}_wifi_ps"]}
+    other = {node: mode for node, mode in known.items() if mode != WIFI_PS_NONE}
+    if other:
+        values["wifi_ps_ok"] = False
+        ds.issue(run, "warning", "wifi_ps_not_none", "first heartbeat reports power save " + ", ".join(f"{node} {mode}" for node, mode in sorted(other.items())) + ", wanted none")
+    elif len(known) < 2:
+        values["wifi_ps_ok"] = None
+        missing = sorted({"n1", "n2"} - set(known))
+        ds.issue(run, "info", "wifi_ps_unknown", f"no wifi_ps in the first heartbeat of {', '.join(missing)}, firmware before the field-mikrotik change")
+    else:
+        values["wifi_ps_ok"] = True
     return values
 
 
@@ -169,17 +228,53 @@ def _f1_row(ds: Dataset, run: Run, params: Params) -> dict[str, Any] | None:
     hours = run.window_s / 3600.0
     megabytes = lambda column: float(pd.to_numeric(row[column], errors="coerce")) / 1e6 / hours  # noqa: E731
     wifi = (float(pd.to_numeric(row["wifi_tx_bytes"], errors="coerce")) + float(pd.to_numeric(row["wifi_rx_bytes"], errors="coerce"))) / 1e6 / hours
-    return {"run_id": run.run_id, "arch": run.arch, "tls": run.tls, "wifi": run.wifi, "rep": run.rep, "stimulus": stimulus_run(run), **link_values(run),
+    return {"run_id": run.run_id, "arch": run.arch, "tls": run.tls, "wifi": run.wifi, "rep": run.rep, "stimulus": stimulus_run(run), **link_values(run), **wifi_ps_values(ds, run),
             "power_samples": energy["n"], "covered_s": energy["covered_s"], "gap_s": energy["gap_s"],
             "n1_mwh_per_h": energy["energy_mwh"] / energy["covered_s"] * 3600 if energy["covered_s"] > 0 else np.nan, "n1_mean_power_mw": energy["mean_power_mw"],
             "n_results": latency.size, "latency_p50_ms": p50, "latency_p95_ms": p95, "field_exit_mb_per_h": megabytes("wan_tx_bytes"), "wan_rx_mb_per_h": megabytes("wan_rx_bytes"),
             "mgmt_mb_per_h": megabytes("mgmt_bytes"), "wifi_mb_per_h": wifi, "wan_messages_per_h": float(pd.to_numeric(row["wan_messages"], errors="coerce")) / hours}
 
 
+def _mark_weakened(ds: Dataset, runs: pd.DataFrame, by_id: dict[str, Run]) -> None:
+    verdicts = pd.Series("", index=runs.index, dtype=object)
+    reasons = pd.Series("", index=runs.index, dtype=object)
+    for index, row in runs[runs["wifi"] == WIFI_WEAK].iterrows():
+        used = [("downlink", row["downlink_lowered"], "no downlink RSSI or no normal run to compare")]
+        if row["uplink_state"] == "unmeasured":
+            ds.issue(by_id.get(row["run_id"]), "info", "uplink_unmeasured", "the access point is not managed by the hub, the 6 dB check uses the downlink only")
+        elif row["uplink_state"] == "incomplete":
+            used.append(("uplink", None, "the station sample at the start or the end is missing"))
+        else:
+            used.append(("uplink", row["uplink_lowered"], "no uplink RSSI or no normal run to compare"))
+        known = {direction: flag for direction, flag, _ in used if isinstance(flag, (bool, np.bool_))}
+        unknown = [f"{direction}: {why}" for direction, flag, why in used if direction not in known]
+        if any(not bool(flag) for flag in known.values()):
+            verdicts[index] = WEAKENED_FALSE
+            reasons[index] = "less than 6 dB lower in " + ", ".join(direction for direction, flag in known.items() if not flag)
+        elif unknown:
+            verdicts[index] = WEAKENED_UNKNOWN
+            reasons[index] = "; ".join(unknown)
+            ds.issue(by_id.get(row["run_id"]), "warning", "weakened_unknown", reasons[index])
+        else:
+            verdicts[index] = WEAKENED_TRUE
+            reasons[index] = "6 dB or more lower in " + ", ".join(known)
+    runs["weakened"] = verdicts
+    runs["weakened_reason"] = reasons
+
+
+def f1_weak_check(runs: pd.DataFrame) -> pd.DataFrame:
+    weak = runs[runs["wifi"] == WIFI_WEAK]
+    order = {WEAKENED_UNKNOWN: 0, WEAKENED_FALSE: 1, WEAKENED_TRUE: 2}
+    weak = weak.assign(_order=weak["weakened"].map(order)).sort_values(["_order", "arch", "rep"], kind="mergesort")
+    return weak[WEAK_CHECK_COLUMNS].reset_index(drop=True)
+
+
 def _mark_lowered(ds: Dataset, runs: pd.DataFrame, by_id: dict[str, Run]) -> None:
     for direction, column in RSSI_DIRECTIONS:
         flags = pd.Series(np.nan, index=runs.index, dtype=object)
         for index, row in runs[runs["wifi"] == WIFI_WEAK].iterrows():
+            if direction == "uplink" and row["uplink_state"] == "unmeasured":
+                continue
             normal = runs[(runs["arch"] == row["arch"]) & (runs["wifi"] == WIFI_NORMAL) & (~runs["tls"].astype(bool))][column]
             normal = stats.clean(pd.to_numeric(normal, errors="coerce"))
             value = row[column]
@@ -201,12 +296,13 @@ def _note_block(ds: Dataset, runs: pd.DataFrame, by_id: dict[str, Run]) -> None:
                  f"{len(block)} weak runs ran as one block after the normal runs (physical method): the Wi-Fi effect is not separated from an order or time effect")
 
 
-def f1_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
-    included = ds.included("f1")
+def f1_tables(ds: Dataset, params: Params, runs_in: list[Run] | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    included = ds.included("f1") if runs_in is None else runs_in
     rows = [row for row in (_f1_row(ds, run, params) for run in included) if row is not None]
-    runs = sort_frame(pd.DataFrame(rows, columns=F1_RUN_COLUMNS[:-2]), ["arch", "tls", "wifi", "rep"])
+    runs = sort_frame(pd.DataFrame(rows, columns=F1_RUN_COLUMNS[:-len(LOWERED_COLUMNS)]), ["arch", "tls", "wifi", "rep"])
     by_id = {run.run_id: run for run in included}
     _mark_lowered(ds, runs, by_id)
+    _mark_weakened(ds, runs, by_id)
     _note_block(ds, runs, by_id)
     aggregated = []
     for (arch, tls, wifi), part in runs.groupby(["arch", "tls", "wifi"], sort=False):
@@ -251,6 +347,126 @@ def f1_wifi_table(runs: pd.DataFrame, params: Params) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=WIFI_COLUMNS)
 
 
+IDLE_DIR = "_idle"
+HUB_POWER_FILE = "hub_power.csv"
+HUB_POWER_SOURCES = ("battery", "rapl")
+HUB_POWER_RUN_COLUMNS = ["run_id", "matrix", "hub_label", "hub_profile", "arch", "tls", "rep", "block_index", "source", "samples", "missing_ratio", "mean_w", "idle_w", "net_w",
+                         "battery_start_pct", "battery_end_pct", "governor"]
+HUB_POWER_COLUMNS = ["hub_label", "hub_profile", "arch", "source", "n_runs", "mean_w", "mean_w_lo", "mean_w_hi", "idle_w", "n_idle", "net_w", "net_w_lo", "net_w_hi"]
+BLOCK_ARCHES = ("edge", "fog", "cloud")
+HUB_POWER_BLOCK_COLUMNS = ["hub_label", "hub_profile", "source", "block_index", "n_runs", "battery_start_pct", "battery_end_pct", "block_idle_w",
+                           *[f"mean_w_{arch}" for arch in BLOCK_ARCHES], "block_mean_w"]
+
+
+def window_watts(frame: pd.DataFrame, source: str, start: float, end: float) -> tuple[float, int]:
+    times = pd.to_numeric(frame["ts"], errors="coerce")
+    part = frame[(times >= start) & (times <= end)]
+    if source == "battery":
+        values = stats.clean(pd.to_numeric(part["battery_w"], errors="coerce"))
+        return (float(values.mean()) if values.size else np.nan), int(values.size)
+    joules = pd.to_numeric(part["rapl_j"], errors="coerce")
+    moments = pd.to_numeric(part["ts"], errors="coerce")
+    valid = joules.notna() & moments.notna()
+    if valid.sum() < 2:
+        return np.nan, int(valid.sum())
+    joules, moments = joules[valid], moments[valid]
+    span = float(moments.iloc[-1] - moments.iloc[0])
+    return (float(joules.iloc[-1] - joules.iloc[0]) / span if span > 0 else np.nan), int(valid.sum())
+
+
+def _read_power(path: Path) -> pd.DataFrame | None:
+    try:
+        frame = pd.read_csv(path, dtype=str, keep_default_na=False)
+    except (OSError, ValueError, pd.errors.EmptyDataError):
+        return None
+    return frame if {"ts", "battery_w", "rapl_j"} <= set(frame.columns) else None
+
+
+def idle_references(root: Path) -> pd.DataFrame:
+    rows = []
+    folder = root / IDLE_DIR
+    for record_path in sorted(folder.glob("*/*/idle.json")) if folder.is_dir() else []:
+        try:
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if record.get("valid") is False:
+            continue
+        frame = _read_power(record_path.parent / HUB_POWER_FILE)
+        window = record.get("window") or {}
+        if frame is None:
+            continue
+        for source in HUB_POWER_SOURCES:
+            watts, samples = window_watts(frame, source, float(window.get("start", -np.inf)), float(window.get("end", np.inf)))
+            if np.isfinite(watts):
+                rows.append({"hub_label": record.get("hub_label", "desktop"), "hub_profile": record.get("hub_profile", "full"), "source": source, "idle_w": watts, "samples": samples,
+                             "block_index": record.get("block_index"), "folder": record_path.parent.relative_to(root).as_posix()})
+    return pd.DataFrame(rows, columns=["hub_label", "hub_profile", "source", "idle_w", "samples", "block_index", "folder"])
+
+
+def hub_power_runs(ds: Dataset) -> pd.DataFrame:
+    idle = idle_references(ds.root)
+    rows = []
+    for run in ds.field_runs():
+        summary = _section(run.meta, "hub_power")
+        if not summary:
+            continue
+        frame = ds.read(run, HUB_POWER_FILE, GROUP_F1 if run.kind == "f1" else GROUP_F2, required=False)
+        if frame is None or "battery_w" not in frame.columns:
+            ds.issue(run, "warning", "hub_power_missing", "meta.json has hub_power but the run has no hub_power.csv")
+            continue
+        governor = _section(run.meta, "cpu_governor").get("applied") or ""
+        for source in HUB_POWER_SOURCES:
+            if source not in (summary.get("sources") or []):
+                continue
+            watts, samples = window_watts(frame, source, run.window_start, run.window_end)
+            if not np.isfinite(watts):
+                continue
+            match = idle[(idle["hub_label"] == run.hub_label) & (idle["hub_profile"] == run.hub_profile) & (idle["source"] == source)]
+            idle_w = float(match["idle_w"].mean()) if not match.empty else np.nan
+            rows.append({"run_id": run.run_id, "matrix": run.matrix, "hub_label": run.hub_label, "hub_profile": run.hub_profile, "arch": run.arch, "tls": run.tls, "rep": run.rep,
+                         "block_index": run.meta.get("block_index"), "source": source, "samples": samples, "missing_ratio": summary.get("missing_ratio"), "mean_w": watts, "idle_w": idle_w, "net_w": watts - idle_w,
+                         "battery_start_pct": summary.get("battery_start_pct"), "battery_end_pct": summary.get("battery_end_pct"), "governor": governor})
+        if not summary.get("sources"):
+            ds.issue(run, "info", "hub_power_no_source", "; ".join(f"{key}: {value}" for key, value in (summary.get("absent") or {}).items()))
+    frame = pd.DataFrame(rows, columns=HUB_POWER_RUN_COLUMNS)
+    return sort_frame(frame, ["hub_label", "hub_profile", "source", "arch", "rep"]) if not frame.empty else frame
+
+
+def hub_power_table(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
+    runs = hub_power_runs(ds)
+    idle = idle_references(ds.root)
+    rows = []
+    for (label, profile, source, arch), part in runs.groupby(["hub_label", "hub_profile", "source", "arch"], sort=True):
+        mean, low, high = stats.bootstrap_mean_ci(part["mean_w"], seed=params.seed, key=("hub_power", label, profile, source, arch), ci=params.ci, n_boot=params.n_boot)
+        net, net_low, net_high = stats.bootstrap_mean_ci(part["net_w"], seed=params.seed, key=("hub_power_net", label, profile, source, arch), ci=params.ci, n_boot=params.n_boot)
+        match = idle[(idle["hub_label"] == label) & (idle["hub_profile"] == profile) & (idle["source"] == source)]
+        rows.append({"hub_label": label, "hub_profile": profile, "arch": arch, "source": source, "n_runs": len(part), "mean_w": mean, "mean_w_lo": low, "mean_w_hi": high,
+                     "idle_w": float(match["idle_w"].mean()) if not match.empty else np.nan, "n_idle": len(match), "net_w": net, "net_w_lo": net_low, "net_w_hi": net_high})
+    return runs, pd.DataFrame(rows, columns=HUB_POWER_COLUMNS)
+
+
+def hub_power_blocks(runs: pd.DataFrame, idle: pd.DataFrame) -> pd.DataFrame:
+    blocked = runs[pd.to_numeric(runs["block_index"], errors="coerce").notna()] if not runs.empty else runs
+    rows = []
+    for (label, profile, source, block), part in blocked.groupby(["hub_label", "hub_profile", "source", "block_index"], sort=True):
+        starts = pd.to_numeric(part["battery_start_pct"], errors="coerce").dropna()
+        ends = pd.to_numeric(part["battery_end_pct"], errors="coerce").dropna()
+        match = idle[(idle["hub_label"] == label) & (idle["hub_profile"] == profile) & (idle["source"] == source) & (pd.to_numeric(idle["block_index"], errors="coerce") == block)]
+        row = {"hub_label": label, "hub_profile": profile, "source": source, "block_index": int(block), "n_runs": len(part),
+               "battery_start_pct": float(starts.max()) if not starts.empty else np.nan, "battery_end_pct": float(ends.min()) if not ends.empty else np.nan,
+               "block_idle_w": float(match["idle_w"].mean()) if not match.empty else np.nan, "block_mean_w": float(part["mean_w"].mean())}
+        for arch in BLOCK_ARCHES:
+            values = part.loc[part["arch"] == arch, "mean_w"]
+            row[f"mean_w_{arch}"] = float(values.mean()) if not values.empty else np.nan
+        rows.append(row)
+    return pd.DataFrame(rows, columns=HUB_POWER_BLOCK_COLUMNS)
+
+
+def variant_name(label: str, profile: str) -> str:
+    return f"{label}_{profile}" if profile != "full" else label
+
+
 def f1_chart(table: pd.DataFrame) -> dict[str, Any]:
     return panel.table_chart(
         "rq3_field_f1_table", panel.text("Field F1: node energy, TLS cost and data leaving the field", "Saha F1: düğüm enerjisi, TLS maliyeti ve sahadan çıkan veri"), "field_f1.csv", table,
@@ -282,6 +498,19 @@ def _first_after(events: pd.DataFrame, name: str, moment: float) -> float:
     times = pd.to_numeric(events.loc[events["event"] == name, "ts"], errors="coerce")
     times = times[times >= moment]
     return float(times.min() - moment) if not times.empty else np.nan
+
+
+CAPTURE_COLUMNS = ["hub_capture_disconnects", "hub_capture_kept"]
+
+
+def capture_values(ds: Dataset, run: Run) -> dict[str, Any]:
+    hub = _section(_section(run.meta, "brokers"), "hub")
+    disconnects = _number(hub.get("disconnects"))
+    kept = bool(hub.get("connected_at_stop")) and disconnects == 0 if hub else None
+    if run.fault == "wan" and hub and not kept:
+        ds.issue(run, "warning", "monitoring_lost_hub",
+                 f"the Monitoring capture of the hub broker dropped {disconnects:g} times or was not connected at the end during a WAN fault: the tunnel was hit, not only the Cloud")
+    return {"hub_capture_disconnects": disconnects, "hub_capture_kept": kept}
 
 
 def _f2_row(ds: Dataset, run: Run) -> dict[str, Any] | None:
@@ -325,12 +554,12 @@ def _f2_row(ds: Dataset, run: Run) -> dict[str, Any] | None:
         link_lost = NOT_APPLICABLE
     return {"run_id": run.run_id, "fault": run.fault, "fault_s": run.fault_s, "arch": run.arch, "rep": run.rep, "stimulus": stimulus_run(run), "start_ts": start, "end_ts": end, "decisions_during_fault": int((~safety).sum()),
             "safety_events": int(safety.sum()), "link_lost_close": link_lost, "pump_state_at_end": state, "pump_open_s": opened, "lost_readings": lost, "loss_pct": loss,
-            "detection_s": detection, "recovery_s": _first_after(events, up, end)}
+            "detection_s": detection, "recovery_s": _first_after(events, up, end), **capture_values(ds, run), **outage_values(run), **wifi_ps_values(ds, run)}
 
 
-def f2_tables(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataFrame]:
-    rows = [row for row in (_f2_row(ds, run) for run in ds.included("f2")) if row is not None]
-    columns = ["run_id", "fault", "fault_s", "arch", "rep", "stimulus", "start_ts", "end_ts", "decisions_during_fault", "safety_events", "link_lost_close", "pump_state_at_end", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s"]
+def f2_tables(ds: Dataset, params: Params, runs_in: list[Run] | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    rows = [row for row in (_f2_row(ds, run) for run in (ds.included("f2") if runs_in is None else runs_in)) if row is not None]
+    columns = ["run_id", "fault", "fault_s", "arch", "rep", "stimulus", "start_ts", "end_ts", "decisions_during_fault", "safety_events", "link_lost_close", "pump_state_at_end", "pump_open_s", "lost_readings", "loss_pct", "detection_s", "recovery_s", *CAPTURE_COLUMNS, *OUTAGE_COLUMNS, *WIFI_PS_COLUMNS]
     runs = pd.DataFrame(rows, columns=columns)
     runs = sort_frame(runs, ["fault", "fault_s", "arch", "rep"])
     aggregated = []

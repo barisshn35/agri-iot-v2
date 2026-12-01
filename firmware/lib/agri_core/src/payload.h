@@ -29,6 +29,6 @@ size_t encodeActuator(char* out, size_t capacity, const char* deviceId, Mode mod
 size_t encodePower(char* out, size_t capacity, const char* deviceId, Mode mode, uint64_t epochMs, bool tls, double currentMa, double voltageV, double powerMw, const char* msgId);
 size_t encodeStatus(char* out, size_t capacity, const char* node, uint64_t epochMs, size_t bufferLen, double uptimeS, int wifiRssi);
 size_t encodeLinkLost(char* out, size_t capacity, const char* node, uint64_t epochMs);
-size_t encodeNodeStatus(char* out, size_t capacity, const char* node, uint64_t epochMs, size_t bufferLen, double uptimeS, int wifiRssi, Mode mode, bool tls, const char* cfg);
+size_t encodeNodeStatus(char* out, size_t capacity, const char* node, uint64_t epochMs, size_t bufferLen, double uptimeS, int wifiRssi, Mode mode, bool tls, const char* cfg, const char* wifiPs = nullptr);
 
 }

@@ -1,0 +1,19 @@
+name: field-laptop-energy
+target: field
+description: Hub energy on the laptop from its battery, three architectures, TLS off, normal Wi-Fi
+seed: 20261202
+randomize: true
+hub_label: laptop
+defaults:
+  repetitions: 3
+  timing:
+    warmup_s: 120
+    measure_s: 15m
+    drain_s: 15
+    cooldown_s: 5
+    overhead_s: 420
+experiments:
+  - name: le
+    factors:
+      arch: [edge, fog, cloud]
+      tls: [false]

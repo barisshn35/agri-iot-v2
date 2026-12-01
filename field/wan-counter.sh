@@ -4,11 +4,12 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/common.sh"
 
 NFT_TABLE=agri_wan_counter
 HEADER="run_id,start_ts,stop_ts,cloud_address,cloud_port,cloud_tx_bytes,cloud_rx_bytes,cloud_tx_packets,cloud_rx_packets,messages,mgmt_bytes"
+NODE_HEADER="node_tx_bytes,node_rx_bytes,node_tx_packets,node_rx_packets"
 METRICS_READ='import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:9110/metrics", timeout=5).read().decode())'
 
 usage() {
   cat >&2 <<'USAGE'
-usage: wan-counter.sh start <run_id> [--force] [--cloud-address ADDR] [--cloud-port PORT] [--wg-port PORT] [--dir DIR] [--dry-run]
+usage: wan-counter.sh start <run_id> [--force] [--cloud-address ADDR] [--cloud-port PORT] [--wg-port PORT] [--node NAME=IP]... [--dir DIR] [--dry-run]
        wan-counter.sh stop <run_id> [--dir DIR] [--dry-run]
 USAGE
 }
@@ -21,6 +22,7 @@ CLOUD_PORT_ARG=""
 WG_PORT="${WG_PORT:-51820}"
 OUT_DIR="$FIELD_DATA_DIR/wan-counter"
 DRY_RUN=0
+NODES=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --force) FORCE=1; shift ;;
@@ -28,6 +30,11 @@ while [ $# -gt 0 ]; do
     --cloud-port) CLOUD_PORT_ARG="${2:?--cloud-port needs a value}"; shift 2 ;;
     --wg-port) WG_PORT="${2:?--wg-port needs a value}"; shift 2 ;;
     --dir) OUT_DIR="${2:?--dir needs a value}"; shift 2 ;;
+    --node)
+      [[ "${2:-}" =~ ^n[0-9]+=(.+)$ ]] && [[ "${BASH_REMATCH[1]}" =~ $RE_IPV4 ]] || { echo "error: --node needs NAME=IPv4, got '${2:-}'" >&2; exit 2; }
+      NODES+=("${2#*=}")
+      shift 2
+      ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "error: unknown option $1" >&2; usage; exit 2 ;;
@@ -53,26 +60,42 @@ esac
 ACTIVE_FILE="$OUT_DIR/.active"
 
 ruleset() {
+  local counters="" forward="" output="" input="" elements
+  if [ "${#NODES[@]}" -gt 0 ]; then
+    elements="$(printf '%s, ' "${NODES[@]}")"
+    elements="${elements%, }"
+    counters="
+  counter node_tx { }
+  counter node_rx { }
+  set field_nodes { type ipv4_addr; elements = { $elements } }"
+    forward="
+    ip daddr @field_nodes counter name node_tx
+    ip saddr @field_nodes counter name node_rx"
+    output="
+    ip daddr @field_nodes counter name node_tx"
+    input="
+    ip saddr @field_nodes counter name node_rx"
+  fi
   cat <<RULES
 table inet $NFT_TABLE {
   counter cloud_tx { }
   counter cloud_rx { }
   counter mgmt_tx { }
-  counter mgmt_rx { }
+  counter mgmt_rx { }$counters
   chain forward {
     type filter hook forward priority -10; policy accept;
     ip daddr $CLOUD_ADDRESS tcp dport $CLOUD_PORT counter name cloud_tx
-    ip saddr $CLOUD_ADDRESS tcp sport $CLOUD_PORT counter name cloud_rx
+    ip saddr $CLOUD_ADDRESS tcp sport $CLOUD_PORT counter name cloud_rx$forward
   }
   chain output {
     type filter hook output priority -10; policy accept;
     ip daddr $CLOUD_ADDRESS tcp dport $CLOUD_PORT counter name cloud_tx
-    udp dport $WG_PORT counter name mgmt_tx
+    udp dport $WG_PORT counter name mgmt_tx$output
   }
   chain input {
     type filter hook input priority -10; policy accept;
     ip saddr $CLOUD_ADDRESS tcp sport $CLOUD_PORT counter name cloud_rx
-    udp sport $WG_PORT counter name mgmt_rx
+    udp sport $WG_PORT counter name mgmt_rx$input
   }
 }
 RULES
@@ -121,9 +144,16 @@ start_counter() {
     echo "cloud_address=$CLOUD_ADDRESS"
     echo "cloud_port=$CLOUD_PORT"
     echo "messages=$(routed_messages)"
+    if [ "${#NODES[@]}" -gt 0 ]; then
+      echo "nodes=${NODES[*]}"
+    fi
   } > "$ACTIVE_FILE.tmp"
   mv "$ACTIVE_FILE.tmp" "$ACTIVE_FILE"
-  echo "counting Cloud $CLOUD_ADDRESS:$CLOUD_PORT and tunnel UDP $WG_PORT for $RUN_ID"
+  if [ "${#NODES[@]}" -gt 0 ]; then
+    echo "counting Cloud $CLOUD_ADDRESS:$CLOUD_PORT, tunnel UDP $WG_PORT and the field nodes ${NODES[*]} for $RUN_ID"
+  else
+    echo "counting Cloud $CLOUD_ADDRESS:$CLOUD_PORT and tunnel UDP $WG_PORT for $RUN_ID"
+  fi
 }
 
 stop_counter() {
@@ -151,15 +181,23 @@ stop_counter() {
   else
     echo "warning: the gateway counter went backwards or is unreadable, messages left empty" >&2
   fi
-  local row
+  local row header="$HEADER" counted_nodes
   row="$RUN_ID,$(env_value "$ACTIVE_FILE" start_ts),$stop_ts,$(env_value "$ACTIVE_FILE" cloud_address),$(env_value "$ACTIVE_FILE" cloud_port)"
   row="$row,${tx#* },${rx#* },${tx% *},${rx% *},$messages,$(( ${mgmt_tx#* } + ${mgmt_rx#* } ))"
-  printf '%s\n%s\n' "$HEADER" "$row" > "$OUT_DIR/$RUN_ID.csv.tmp"
+  counted_nodes="$(env_value "$ACTIVE_FILE" nodes)"
+  if [ -n "$counted_nodes" ]; then
+    local node_tx node_rx
+    node_tx="$(read_counter node_tx)"
+    node_rx="$(read_counter node_rx)"
+    header="$header,$NODE_HEADER"
+    row="$row,${node_tx#* },${node_rx#* },${node_tx% *},${node_rx% *}"
+  fi
+  printf '%s\n%s\n' "$header" "$row" > "$OUT_DIR/$RUN_ID.csv.tmp"
   chmod 0644 "$OUT_DIR/$RUN_ID.csv.tmp"
   mv "$OUT_DIR/$RUN_ID.csv.tmp" "$OUT_DIR/$RUN_ID.csv"
   nft delete table inet "$NFT_TABLE"
   rm -f "$ACTIVE_FILE"
-  printf '%s\n%s\n' "$HEADER" "$row"
+  printf '%s\n%s\n' "$header" "$row"
 }
 
 if [ "$COMMAND" = start ]; then

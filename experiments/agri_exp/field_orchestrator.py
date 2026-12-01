@@ -23,11 +23,10 @@ from .field_collect import (
     expected_readings,
     fault_row,
     firmware_check,
+    link_outages,
     link_summary,
-    parse_dhcp_hosts,
     parse_fault_stdout,
-    parse_station_dump,
-    parse_txpower,
+    parse_fault_verify,
     parse_wan_row,
     parse_wifi,
     read_field_messages,
@@ -36,6 +35,8 @@ from .field_collect import (
     write_f1_files,
     write_f2_files,
 )
+from .field_ap import STATIONS, TXPOWER, lease_problems, parse_leases
+from .field_ap import field_ap as make_field_ap
 from .field_env import CLOUD, HUB, MONITORING, FieldEnv
 from .field_matrix import FIELD_DEVICES, FIELD_PROFILE, WEAK_PHYSICAL, WEAK_TXPOWER, FieldCondition, FieldMatrix
 from .progress import EtaTracker, Progress
@@ -79,6 +80,10 @@ CONFIG_SETTLE_S = 30.0
 STIMULUS_SLIP_WARN_S = 5.0
 DHCP_CONF = "/etc/dnsmasq.d/agri-field.conf"
 TXPOWER_TOLERANCE_DBM = 0.01
+WIFI_BYTES_IFACE = "iface"
+WIFI_PS_NONE = "none"
+DRY_PREVIOUS_GOVERNOR = "<previous>"
+WIFI_BYTES_NFT = "nft"
 POSITION_WEAK = "weak"
 POSITION_NORMAL = "normal"
 CONFIG_LINE = re.compile(r"^device=(n[12]) cfg=([0-9a-f]{12})$", re.M)
@@ -101,6 +106,8 @@ class FieldCommands:
 
     def hub_up(self, arch: str, tls: bool, settings: dict[str, str]) -> RemoteCmd:
         arguments = ["bash", "field/switch-mode.sh", arch, "--tls", "on" if tls else "off", "--metrics"]
+        if self.env.profile_on:
+            arguments += ["--hub-profile", self.env.hub_profile]
         for key, value in settings.items():
             arguments += ["--set", f"{key}={value}"]
         arguments.append("--wait")
@@ -123,7 +130,8 @@ class FieldCommands:
         return RemoteCmd(CLOUD, ("bash", "stop-services.sh", "--vm", "cloud"), "stop cloud placement services", cwd=self.cloud_compose, timeout_s=300, check=False)
 
     def wan_start(self, run_id: str) -> RemoteCmd:
-        return RemoteCmd(HUB, (f"{self.local}/field/wan-counter.sh", "start", run_id, "--force"), "start WAN counter", sudo=True, timeout_s=60)
+        nodes = self.env.node_args() if self.env.lan_ap else ()
+        return RemoteCmd(HUB, (f"{self.local}/field/wan-counter.sh", "start", run_id, "--force", *nodes), "start WAN counter", sudo=True, timeout_s=60)
 
     def wan_stop(self, run_id: str) -> RemoteCmd:
         return RemoteCmd(HUB, (f"{self.local}/field/wan-counter.sh", "stop", run_id), "stop WAN counter", sudo=True, timeout_s=60, check=False)
@@ -135,9 +143,12 @@ class FieldCommands:
         return RemoteCmd(HUB, tuple(arguments), f"configure {device}", cwd=self.local, timeout_s=60)
 
     def fault(self, kind: str, seconds: int) -> RemoteCmd:
-        return RemoteCmd(HUB, (f"{self.local}/field/fault.sh", kind, str(seconds)), f"fault {kind} {seconds} s", sudo=True, timeout_s=seconds + FAULT_GRACE_S, check=False)
+        extra: tuple[str, ...] = ("--block-all", "--verify", *self.env.node_args()) if self.env.lan_ap and kind == "wan" else ()
+        return RemoteCmd(HUB, (f"{self.local}/field/fault.sh", kind, str(seconds), *extra), f"fault {kind} {seconds} s", sudo=True, timeout_s=seconds + FAULT_GRACE_S, check=False)
 
     def fault_stop(self) -> RemoteCmd:
+        if self.env.lan_ap:
+            return RemoteCmd(HUB, (f"{self.local}/field/fault.sh", "stop"), "stop fault", sudo=True, timeout_s=30, check=False)
         return RemoteCmd(HUB, ("pkill", "-TERM", "-x", "fault.sh"), "stop fault", sudo=True, timeout_s=30, check=False)
 
     def wifi_counters(self) -> RemoteCmd:
@@ -158,6 +169,24 @@ class FieldCommands:
 
     def node_macs(self) -> RemoteCmd:
         return RemoteCmd(HUB, ("cat", DHCP_CONF), "node MAC addresses", timeout_s=30, check=False)
+
+    def power_script(self, *arguments: str) -> tuple[str, ...]:
+        return ("python3", f"{self.local}/field/hub-power.py", *arguments)
+
+    def power_start(self, run_id: str) -> RemoteCmd:
+        return RemoteCmd(HUB, self.power_script("record", "--run-id", run_id), "hub power logger", timeout_s=172800, check=False)
+
+    def power_stop(self) -> RemoteCmd:
+        return RemoteCmd(HUB, ("pkill", "-TERM", "-f", "field/hub-power.py record"), "stop hub power logger", timeout_s=30, check=False)
+
+    def power_show(self, run_id: str) -> RemoteCmd:
+        return RemoteCmd(HUB, self.power_script("show", "--run-id", run_id), "hub power samples", timeout_s=120, check=False)
+
+    def battery(self) -> RemoteCmd:
+        return RemoteCmd(HUB, self.power_script("battery"), "hub battery state", timeout_s=30, check=False)
+
+    def governor(self, value: str) -> RemoteCmd:
+        return RemoteCmd(HUB, (f"{self.local}/field/cpu-governor.sh", "set", value), f"CPU governor {value}", sudo=True, timeout_s=30, check=False)
 
     def chrony(self, vm: str) -> RemoteCmd:
         return RemoteCmd(vm, ("chronyc", "-c", "tracking"), "clock offset", timeout_s=30, check=False)
@@ -197,6 +226,7 @@ class FieldOrchestrator:
         max_consecutive_failures: int = 3,
         config_channel: str = "mqtt",
         progress: Progress | None = None,
+        block_reps: int | None = None,
     ):
         if config_channel not in CONFIG_CHANNELS:
             raise ValueError(f"config channel must be one of {CONFIG_CHANNELS}")
@@ -212,6 +242,7 @@ class FieldOrchestrator:
         self.operator = operator
         self.max_consecutive_failures = max_consecutive_failures
         self.config_channel = config_channel
+        self.block_reps = block_reps
         self._heartbeats: dict[str, dict[str, Any]] = {}
         self.dry = executor.dry_run
         self._capture_active = False
@@ -230,8 +261,16 @@ class FieldOrchestrator:
         self.progress = progress
         self._eta = EtaTracker()
         self._uses_txpower = matrix.has_weak() and env.weak_method == WEAK_TXPOWER
+        self.ap = make_field_ap(env)
+        if self._uses_txpower:
+            self.ap.require(TXPOWER, "weak_method txpower")
         self._txpower_dirty = False
         self._macs: dict[str, str] | None = None
+        self._leases_checked = False
+        self._power_handle: Any = None
+        self._power_run: str | None = None
+        self._governor_previous: str | None = None
+        self._gate_state: dict[str, Any] | None = None
         self._rssi_samples: list[tuple[str, float, float]] = []
         self._n1_weak = bool(self.state and self.state.data.get("n1_position") == POSITION_WEAK)
 
@@ -329,7 +368,8 @@ class FieldOrchestrator:
         self._remaining = [conditions[run_id] for run_id in run_ids]
         try:
             if run_ids and self._uses_txpower and not self.dry and not self._restore_txpower():
-                report.aborted = f"the Wi-Fi transmit power of {self.env.wifi_if} is not on auto before the campaign, check 'iw dev {self.env.wifi_if} info' on the hub"
+                report.aborted = self._power_text("is not on auto before the campaign, check 'iw dev {wifi_if} info' on the hub",
+                                                  "is not on default before the campaign, check it with 'bash field/ap-mikrotik.sh txpower-get' on the hub")
                 self.out(f"campaign stopped: {report.aborted}")
                 if self.progress:
                     self.progress.fail(report.aborted)
@@ -370,12 +410,133 @@ class FieldOrchestrator:
                 self.leave_weak_position()
             return report
         finally:
+            if self._txpower_dirty and not self.dry and not self._restore_txpower(self._current_meta):
+                self.out(f"  warning: {self._power_text('is not back on auto', 'is not back on default')}, run '{self.ap.restore_hint()}' on the hub")
             self.publish_idle()
             if self.progress:
                 self.progress.stop_heartbeat()
                 self.progress.idle(self._campaign_progress())
 
+    def _power_text(self, hostapd: str, other: str) -> str:
+        if self.env.lan_ap:
+            return f"the {self.ap.name} transmit power {other}"
+        return f"the Wi-Fi transmit power of {self.env.wifi_if} " + hostapd.format(wifi_if=self.env.wifi_if)
+
+    def check_field_ap(self) -> None:
+        command = self.ap.ready_cmd()
+        if command is None:
+            return
+        result = self._soft(command)
+        if not self.dry:
+            problem = self.ap.ready_problem(result)
+            if problem:
+                raise CampaignAbort(f"field AP not ready, the run did not start: {problem}")
+        if self._leases_checked:
+            return
+        leases = self.ap.leases_cmd()
+        if leases is not None:
+            answer = self._soft(leases)
+            if not self.dry:
+                if answer.rc != 0:
+                    raise CampaignAbort(f"cannot read the MikroTik static leases, exit {answer.rc}: {answer.stderr.strip()[:200]}")
+                problems = lease_problems(parse_leases(answer.stdout), self.env.node_macs, self.env.node_ips)
+                if problems:
+                    raise CampaignAbort("node_macs and node_ips do not match the MikroTik leases: " + "; ".join(problems))
+        self._leases_checked = True
+
+    def block_index(self, condition: FieldCondition) -> int | None:
+        return None if self.block_reps is None else condition.rep // self.block_reps + 1
+
+    def battery_gate(self) -> dict[str, Any] | None:
+        if not self.env.gate_on:
+            return None
+        while True:
+            result = self._soft(self.commands.battery())
+            if self.dry:
+                self.out(f"    [operator] when the hub is not on battery or below {self.env.battery_min_pct} %: wait for the operator")
+                return None
+            try:
+                state = json.loads(result.stdout) if result.rc == 0 else {}
+            except ValueError:
+                state = {}
+            capacity = state.get("capacity_pct")
+            if not state:
+                problem = f"the hub battery state is unreadable, exit {result.rc}: {result.stderr.strip()[:200]}"
+            elif not state.get("present"):
+                problem = "the hub has no battery, this run measures the hub on battery"
+            elif state.get("status") != "Discharging":
+                problem = f"the hub battery is {state.get('status')}, not Discharging: unplug the charger"
+            elif not isinstance(capacity, int) or capacity < self.env.battery_min_pct:
+                problem = f"the hub battery is at {capacity} %, below {self.env.battery_min_pct} %: charge it, then unplug the charger"
+            else:
+                return state
+            self._say(f"Hub battery: {problem}. Press Enter to check again")
+
+    def _set_governor(self, meta: dict[str, Any]) -> None:
+        if not self.env.governor_on:
+            return
+        result = self.executor.run(self.commands.governor("performance"))
+        if self.dry:
+            self._governor_previous = DRY_PREVIOUS_GOVERNOR
+            return
+        values = dict(re.findall(r"(\w+)=(\S*)", result.stdout.split(" reason=")[0]))
+        reason = result.stdout.split(" reason=", 1)[1].strip() if " reason=" in result.stdout else ("" if result.rc == 0 else f"exit {result.rc}: {result.stderr.strip()[:200]}")
+        meta["cpu_governor"] = {"requested": "performance", "previous": values.get("previous") or None, "applied": values.get("applied") or None, "reason": reason, "restored": None}
+        previous = values.get("previous")
+        self._governor_previous = previous if previous and previous != values.get("applied") else None
+        if self._governor_previous is None:
+            meta["cpu_governor"]["restored"] = True
+
+    def _restore_governor(self, meta: dict[str, Any] | None) -> None:
+        previous, self._governor_previous = self._governor_previous, None
+        if previous is None:
+            return
+        result = self._soft(self.commands.governor(previous))
+        if meta is not None and isinstance(meta.get("cpu_governor"), dict):
+            meta["cpu_governor"]["restored"] = result.rc == 0
+        if result.rc != 0 and not self.dry:
+            self.out(f"  warning: the CPU governor did not go back to {previous}, run 'sudo {self.commands.local}/field/cpu-governor.sh set {previous}' on the hub")
+
+    def _start_power(self, condition: FieldCondition) -> None:
+        if not self.env.power_on:
+            return
+        self._power_handle = self.executor.start(self.commands.power_start(condition.run_id))
+        self._power_run = condition.run_id
+
+    def _stop_power(self, run_dir: Path | None, meta: dict[str, Any] | None) -> None:
+        handle, self._power_handle = self._power_handle, None
+        run_id, self._power_run = self._power_run, None
+        if handle is None or run_id is None:
+            return
+        self._soft(self.commands.power_stop())
+        try:
+            handle.wait(60)
+        except (Exception, KeyboardInterrupt) as error:
+            self.out(f"  warning: the hub power logger did not end: {error}")
+        if run_dir is None or meta is None:
+            return
+        result = self._soft(self.commands.power_show(run_id))
+        if self.dry:
+            return
+        lines = result.stdout.splitlines()
+        summary_lines = [line for line in lines if line.startswith("summary=")]
+        try:
+            summary = json.loads(summary_lines[-1][len("summary="):]) if summary_lines else None
+        except ValueError:
+            summary = None
+        if summary is None:
+            meta["hub_power"] = {"sources": [], "absent": {"all": f"hub-power.py show gave no summary, exit {result.rc}: {result.stderr.strip()[:200]}"}, "samples": 0}
+            meta["warnings"].append("hub_power: no samples from the hub")
+            return
+        csv_text = "\n".join(line for line in lines if not line.startswith("summary=")) + "\n"
+        (run_dir / "hub_power.csv").write_text(csv_text, encoding="utf-8")
+        meta["hub_power"] = summary
+        if not summary.get("sources"):
+            meta["warnings"].append("hub_power: no source on the hub: " + "; ".join(f"{key}: {value}" for key, value in (summary.get("absent") or {}).items()))
+
     def run_one(self, condition: FieldCondition, plan_index: int = 0) -> str:
+        self.check_field_ap()
+        self._gate_state = self.battery_gate()
         run_dir = self.campaign_dir / condition.run_id
         attempt = self.state.attempts(condition.run_id) + 1 if self.state else 1
         if not self.dry:
@@ -440,6 +601,7 @@ class FieldOrchestrator:
             "seed": condition.seed,
             "attempt": attempt,
             "plan_index": plan_index,
+            "block_index": self.block_index(condition),
             "matrix": {"name": self.matrix.name, "sha256": self.matrix.sha256, "seed": self.matrix.seed},
             "condition": condition.factors(),
             "timing": condition.timing_dict(),
@@ -461,6 +623,11 @@ class FieldOrchestrator:
             "expected_readings": None,
             "clock_offset": {"start": {}, "end": {}, "max_abs_offset_ms": None},
             "versions": {},
+            "hub_label": self.env.hub_label,
+            "hub_profile": self.env.hub_profile,
+            "hub_power": None,
+            "battery_gate": self._gate_state,
+            "cpu_governor": None,
             "wifi_link": {
                 "wifi": condition.wifi,
                 "method": self.weak_method if self.matrix.has_weak() else None,
@@ -507,10 +674,10 @@ class FieldOrchestrator:
         record: dict[str, Any] = {"requested_mbm": mbm, "set_exit": None, "start_dbm": None, "end_dbm": None, "ok": None, "detail": "", "restored": None, "restored_dbm": None}
         meta["wifi_link"]["txpower"] = record
         self._txpower_dirty = True
-        result = self.executor.run(self.commands.txpower_fixed(mbm))
+        result = self.executor.run(self.ap.txpower_set_cmd(mbm))
         record["set_exit"] = result.rc
         if not self.dry and result.rc != 0:
-            detail = f"iw dev {self.env.wifi_if} set txpower fixed {mbm} failed, exit {result.rc}: {(result.stderr or result.stdout).strip()[:200]}"
+            detail = self.ap.set_detail(mbm, result)
             record.update(ok=False, detail=detail)
             self._gap(meta, "wifi_txpower", detail)
             raise RunInvalid(f"wifi_txpower: {detail}")
@@ -519,29 +686,29 @@ class FieldOrchestrator:
 
     def _check_txpower(self, meta: dict[str, Any], moment: str) -> bool:
         record = meta["wifi_link"]["txpower"]
-        result = self.executor.run(self.commands.wifi_info())
+        result = self.executor.run(self.ap.txpower_read_cmd())
         if self.dry:
             return True
-        value = parse_txpower(result.stdout) if result.rc == 0 else None
+        value = self.ap.txpower_value(result)
         record[f"{moment}_dbm"] = value
         wanted = self.env.weak_txpower_mbm / 100
         if value is not None and abs(value - wanted) < TXPOWER_TOLERANCE_DBM:
             record["ok"] = record["ok"] is not False
             return True
         shown = "no txpower line" if value is None else f"txpower {value:.2f} dBm"
-        detail = f"iw dev {self.env.wifi_if} info at the {moment} shows {shown}, wanted {wanted:.2f} dBm" + (f", exit {result.rc}" if result.rc else "")
+        detail = self.ap.read_detail(moment, shown, wanted, result)
         record.update(ok=False, detail=detail)
         self._gap(meta, "wifi_txpower", detail)
         return False
 
     def _restore_txpower(self, meta: dict[str, Any] | None = None) -> bool:
-        result = self._soft(self.commands.txpower_auto())
-        info = self._soft(self.commands.wifi_info())
+        result = self._soft(self.ap.txpower_default_cmd())
+        info = self._soft(self.ap.txpower_read_cmd())
         if self.dry:
             self._txpower_dirty = False
             return True
-        value = parse_txpower(info.stdout) if info.rc == 0 else None
-        restored = result.rc == 0 and value is not None and abs(value - self.env.weak_txpower_mbm / 100) >= TXPOWER_TOLERANCE_DBM
+        value = self.ap.txpower_value(info)
+        restored = result.rc == 0 and self.ap.txpower_restored(info, self.env.weak_txpower_mbm / 100)
         if meta is not None and meta["wifi_link"]["txpower"] is not None:
             meta["wifi_link"]["txpower"].update(restored=restored, restored_dbm=value)
         self._txpower_dirty = not restored
@@ -565,17 +732,28 @@ class FieldOrchestrator:
 
     def _read_stations(self, meta: dict[str, Any], moment: str) -> None:
         if self._macs is None:
-            answer = self.executor.run(self.commands.node_macs())
-            self._macs = parse_dhcp_hosts(answer.stdout) if answer.rc == 0 else {}
-        result = self.executor.run(self.commands.station_dump())
+            command = self.ap.macs_cmd()
+            self._macs = self.ap.parse_macs(self.executor.run(command) if command else Result(0))
+        if not self.ap.supports(STATIONS):
+            if not self.dry:
+                meta["wifi_link"]["stations"][moment] = None
+                meta["wifi_link"]["uplink_measured"] = False
+            return
+        result = self.executor.run(self.ap.stations_cmd())
         if self.dry:
             return
-        named = stations_by_node(parse_station_dump(result.stdout) if result.rc == 0 else {}, self._macs)
-        meta["wifi_link"]["stations"][moment] = named
-        if result.rc != 0:
-            self._gap(meta, "station_dump", f"iw station dump at the {moment} failed, exit {result.rc}: {result.stderr.strip()[:200]}")
+        read = self.ap.read_stations(result)
+        detail = read.detail.replace("{moment}", moment)
+        if read.unreachable:
+            meta["wifi_link"]["stations"][moment] = {"status": "unreachable", "detail": detail}
+            meta["warnings"].append(f"ap_unreachable: {detail}")
             return
-        hint = "" if self._macs else f", {DHCP_CONF} has no dhcp-host lines"
+        named = stations_by_node(read.stations or {}, self._macs)
+        meta["wifi_link"]["stations"][moment] = named
+        if not read.ok:
+            self._gap(meta, "station_dump", detail)
+            return
+        hint = "" if self._macs else (f", {DHCP_CONF} has no dhcp-host lines" if not self.env.lan_ap else ", node_macs is empty")
         if named[NODES[0]] is None:
             self._gap(meta, "station_dump", f"n1 not in the station list at the {moment}{hint}")
         if named[NODES[1]] is None:
@@ -624,9 +802,10 @@ class FieldOrchestrator:
         self._wan_state = "up"
 
         if self._txpower_dirty:
-            raise CampaignAbort(f"the Wi-Fi transmit power of {self.env.wifi_if} is not back on auto, run 'sudo iw dev {self.env.wifi_if} set txpower auto' on the hub")
+            raise CampaignAbort(f"{self._power_text('is not back on auto', 'is not back on default')}, run '{self.ap.restore_hint()}' on the hub")
         self._phase(condition, meta, "versions")
         meta["versions"] = self._read_versions()
+        self._set_governor(meta)
         meta["clock_offset"]["start"] = self._read_clocks()
 
         self._phase(condition, meta, "firmware")
@@ -651,6 +830,7 @@ class FieldOrchestrator:
         self._phase(condition, meta, "capture")
         self.capture.start(run_dir, FIELD_TOPICS)
         self._capture_active = True
+        self._start_power(condition)
         counted = not condition.has_fault
         self._rssi_samples = []
         if counted:
@@ -700,11 +880,13 @@ class FieldOrchestrator:
         self._phase(condition, meta, "capture_stop")
         self._capture_status = dict(self.capture.stop())
         self._capture_active = False
+        self._stop_power(run_dir, meta)
 
         self._phase(condition, meta, "teardown")
         self._stop_stacks()
+        self._restore_governor(meta)
         if self._txpower_dirty and not self._restore_txpower(meta):
-            raise CampaignAbort(f"the Wi-Fi transmit power of {self.env.wifi_if} did not go back to auto, run 'sudo iw dev {self.env.wifi_if} set txpower auto' on the hub")
+            raise CampaignAbort(f"{self._power_text('did not go back to auto', 'did not go back to default')}, run '{self.ap.restore_hint()}' on the hub")
         self.clock.sleep(timing.cooldown_s)
 
         self._phase(condition, meta, "collect")
@@ -862,6 +1044,8 @@ class FieldOrchestrator:
             return
         record.update(parse_fault_stdout(result.stdout))
         record["exit_code"] = result.rc
+        if self.env.lan_ap and condition.fault == "wan":
+            record["verify"] = parse_fault_verify(result.stdout)
         down_ts, up_ts = record["down_ts"], record["up_ts"]
         if down_ts is not None and up_ts is not None:
             record["duration_s"] = round(up_ts - down_ts, 3)
@@ -898,13 +1082,23 @@ class FieldOrchestrator:
             self._gap(meta, "wan_counter", f"wan-counter.sh stop gave no row, exit {result.rc}")
         else:
             meta["wan"] = {key: wan[key] for key in ("cloud_tx_bytes", "cloud_rx_bytes", "messages", "mgmt_bytes")}
-        if wifi_start and wifi_end:
+        if self.env.lan_ap:
+            meta["wifi_bytes_source"] = WIFI_BYTES_NFT
+            if wan is not None and str(wan.get("node_tx_bytes", "")).isdigit() and str(wan.get("node_rx_bytes", "")).isdigit():
+                meta["wifi"] = {"tx_bytes": int(wan["node_tx_bytes"]), "rx_bytes": int(wan["node_rx_bytes"])}
+            elif wan is not None:
+                self._gap(meta, "wifi_counters", "wan-counter.sh stop gave no node byte counters")
+        elif wifi_start and wifi_end:
+            meta["wifi_bytes_source"] = WIFI_BYTES_IFACE
             meta["wifi"] = {key: wifi_end[key] - wifi_start[key] for key in ("tx_bytes", "rx_bytes")}
         if wan is not None and meta["wifi"] is not None:
             collect.write_csv(run_dir / "traffic.csv", TRAFFIC_COLUMNS, [traffic_row(condition.run_id, meta["window"], wan, meta["wifi"])])
 
     def _read_wifi(self, phase: str, meta: dict[str, Any]) -> dict[str, int] | None:
-        result = self.executor.run(self.commands.wifi_counters())
+        command = self.ap.wifi_counters_cmd()
+        if command is None:
+            return None
+        result = self.executor.run(command)
         if self.dry:
             return None
         values = parse_wifi(result.stdout) if result.rc == 0 else None
@@ -941,9 +1135,14 @@ class FieldOrchestrator:
             except Exception as error:
                 self.out(f"  warning: capture did not stop cleanly: {error}")
             self._capture_active = False
+        self._stop_power(None, None)
         self._stop_stacks()
+        self._restore_governor(self._current_meta)
         if self._uses_txpower and not self._restore_txpower(self._current_meta):
-            self.out(f"  warning: the Wi-Fi transmit power is not back on auto, run 'sudo iw dev {self.env.wifi_if} set txpower auto' on the hub")
+            if self.env.lan_ap:
+                self.out(f"  warning: the {self.ap.name} transmit power is not back on default, run '{self.ap.restore_hint()}' on the hub")
+            else:
+                self.out(f"  warning: the Wi-Fi transmit power is not back on auto, run 'sudo iw dev {self.env.wifi_if} set txpower auto' on the hub")
 
     def _read_versions(self) -> dict[str, Any]:
         if self._versions is None:
@@ -959,6 +1158,10 @@ class FieldOrchestrator:
         messages = read_field_messages(run_dir, condition.run_id, condition.arch)
         meta["messages"] = messages.info()
         meta["firmware_check"] = firmware_check(messages, condition.arch, condition.tls)
+        for node in NODES:
+            mode = meta["firmware_check"].get(f"{node}_wifi_ps")
+            if mode is not None and mode != WIFI_PS_NONE:
+                meta["warnings"].append(f"wifi_ps: {node} reports power save {mode} in its first heartbeat, not none")
         config = meta.get("config") or {}
         if config.get("channel") == "mqtt":
             meta["config_check"] = config_check(messages, config["cfg"], condition.arch, condition.tls, meta["window"]["start"], meta["window"]["end"])
@@ -970,6 +1173,7 @@ class FieldOrchestrator:
         else:
             write_f1_files(run_dir, messages)
             meta["wifi_link"]["window"] = link_summary(messages, meta["window"]["start"], meta["window"]["end"])
+        meta["link_outages"] = link_outages(messages, meta["window"]["start"], meta["window"]["end"])
         if meta["firmware_check"]["status"] == "missing":
             self._gap(meta, "node_missing", meta["firmware_check"]["detail"])
         if meta["messages"]["results"]["rows"] == 0:
@@ -1022,6 +1226,9 @@ class FieldOrchestrator:
         txpower = meta["wifi_link"]["txpower"]
         if txpower is not None and txpower["ok"] is False:
             reasons.append(f"wifi_txpower: {txpower['detail']}")
+        verify = (meta.get("fault") or {}).get("verify")
+        if verify is not None and not verify["ok"]:
+            reasons.append(f"fault verify: {verify['detail']}")
         panel = meta["panel_check"]
         if panel["status"] == "connected":
             reasons.append(f"panel holds a broker connection during the run: {panel['brokers']}")

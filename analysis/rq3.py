@@ -445,11 +445,28 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
         _energy_chart(energy_table, energy_reference),
     ]
     f1_runs, f1_table = field.f1_tables(ds, params)
-    out.table(RQ3, "field_f1_runs", f1_runs, group=field.GROUP_F1, description="Field F1, per run: node energy, latency, traffic")
+    out.table(RQ3, "field_f1_runs", f1_runs, group=field.GROUP_F1, description="Field F1, per run: node energy, latency, traffic, link outages. " + field.OUTAGE_NOTE)
+    out.table(RQ3, "field_f1_weak_check", field.f1_weak_check(f1_runs), group=field.GROUP_F1,
+              description="Field F1 weak runs: 6 dB check per direction and weakened true, false or unknown; unknown runs first")
     out.table(RQ3, "field_f1", f1_table, group=field.GROUP_F1, description="Field F1: architecture by TLS and Wi-Fi level, physical system only, TLS extra from normal Wi-Fi only")
     out.table(RQ3, "field_f1_wifi", field.f1_wifi_table(f1_runs, params), group=field.GROUP_F1,
-              description="Field F1 without TLS: weak against normal Wi-Fi per architecture, run-level permutation test and Cliff's delta")
+              description="Field F1 without TLS: weak against normal Wi-Fi per architecture, run-level permutation test and Cliff's delta. " + field.OUTAGE_NOTE)
     out.table(RQ3, "field_sensors", field.sensor_summary(ds), group=field.GROUP_SENSORS, description="Field sensor values, unmeasured fields stay empty")
+    for (label, profile), variant in ds.hub_variants("f1").items():
+        name = field.variant_name(label, profile)
+        variant_runs, variant_table = field.f1_tables(ds, params, variant)
+        out.table(RQ3, f"field_f1_{name}_runs", variant_runs, group=field.GROUP_F1, description=f"Field F1 with hub_label {label}, hub_profile {profile}: kept apart from the main campaign. " + field.OUTAGE_NOTE)
+        out.table(RQ3, f"field_f1_{name}", variant_table, group=field.GROUP_F1, description=f"Field F1 with hub_label {label}, hub_profile {profile}, by architecture")
+    hub_runs, hub_table = field.hub_power_table(ds, params)
+    if not hub_runs.empty:
+        out.table(RQ3, "field_hub_power_runs", hub_runs, group=field.GROUP_F1, description="Hub power per run in the measurement window, by source; idle_w from run.py hub-idle with the containers stopped")
+        out.table(RQ3, "field_hub_power", hub_table, group=field.GROUP_F1,
+                  description="Hub power by hub_label, hub_profile, architecture and source: mean and mean minus idle, bootstrap 95 % CI over runs")
+        blocks = field.hub_power_blocks(hub_runs, field.idle_references(ds.root))
+        if not blocks.empty:
+            out.table(RQ3, "field_hub_power_blocks", blocks, group=field.GROUP_F1,
+                      description="Block effect of the battery runs: per battery block the battery % at its start (highest start of its runs) and end, the block idle from --idle-per-block, "
+                                  "and the mean hub power per architecture; a trend across blocks for every architecture points to the battery level, not the architecture")
     charts.append(field.f1_chart(f1_table))
     charts.append(_anomaly_validity_table(anomaly_table))
     return charts

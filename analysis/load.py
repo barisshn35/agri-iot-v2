@@ -9,7 +9,7 @@ from typing import Any
 
 import pandas as pd
 
-from .config import ARCHS, FAULTS, FIELD_MATRICES, PROFILES, RUN_STATUSES, normalise_profile
+from .config import ARCHS, FAULTS, FIELD_MATRICES, MAIN_HUB, PROFILES, RUN_STATUSES, normalise_profile
 
 META_FILE = "meta.json"
 ISSUE_COLUMNS = ["severity", "matrix", "run_id", "status", "code", "detail"]
@@ -60,6 +60,12 @@ class Run:
     profile_check: str = ""
     dropped: float = math.nan
     wifi: str = "normal"
+    hub_label: str = MAIN_HUB[0]
+    hub_profile: str = MAIN_HUB[1]
+
+    @property
+    def main_hub(self) -> bool:
+        return (self.hub_label, self.hub_profile) == MAIN_HUB
 
 
 @dataclass
@@ -72,7 +78,17 @@ class Dataset:
     _reported: set[tuple[str, str]] = field(default_factory=set)
 
     def included(self, kind: str) -> list[Run]:
-        return [run for run in self.runs if run.included and run.kind == kind]
+        return [run for run in self.runs if run.included and run.kind == kind and run.main_hub]
+
+    def hub_variants(self, kind: str) -> dict[tuple[str, str], list[Run]]:
+        variants: dict[tuple[str, str], list[Run]] = {}
+        for run in self.runs:
+            if run.included and run.kind == kind and not run.main_hub:
+                variants.setdefault((run.hub_label, run.hub_profile), []).append(run)
+        return dict(sorted(variants.items()))
+
+    def field_runs(self) -> list[Run]:
+        return [run for run in self.runs if run.included and run.kind in ("f1", "f2")]
 
     def issue(self, run: Run | None, severity: str, code: str, detail: str) -> None:
         self.issues.append({"severity": severity, "matrix": run.matrix if run else "", "run_id": run.run_id if run else "",
@@ -124,19 +140,16 @@ def _read_csv(path: Path) -> pd.DataFrame | None:
         return None
 
 
-def _find_run_folders(root: Path) -> list[Path]:
+def _find_run_folders(root: Path, depth: int = 3) -> list[Path]:
     if (root / META_FILE).is_file():
         return [root]
     found = []
+    if depth == 0:
+        return found
     for child in sorted(root.iterdir()):
         if not child.is_dir() or child.name.startswith(("_", ".")):
             continue
-        if (child / META_FILE).is_file():
-            found.append(child)
-            continue
-        for grandchild in sorted(child.iterdir()):
-            if grandchild.is_dir() and not grandchild.name.startswith(("_", ".")) and (grandchild / META_FILE).is_file():
-                found.append(grandchild)
+        found += _find_run_folders(child, depth - 1)
     return found
 
 
@@ -187,6 +200,9 @@ def _fill_condition(run: Run) -> str:
     run.profile_check = str(_section(run.meta, "profile_check").get("status", ""))
     run.dropped = number(_section(run.meta, "counters").get("decision_anomaly_dropped_total"))
     field_kind = FIELD_MATRICES.get(run.matrix)
+    if field_kind:
+        run.hub_label = str(run.meta.get("hub_label") or MAIN_HUB[0])
+        run.hub_profile = str(run.meta.get("hub_profile") or MAIN_HUB[1])
     if field_kind == "f1":
         run.kind = "f1"
         tls = condition.get("tls")

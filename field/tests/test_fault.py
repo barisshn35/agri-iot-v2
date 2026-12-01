@@ -86,7 +86,7 @@ def test_wan_table_is_removed_after_the_fault(lab):
 def test_cut_runs_before_the_wan_counter_chain():
     fault = (FIELD / "fault.sh").read_text(encoding="utf-8")
     counter = (FIELD / "wan-counter.sh").read_text(encoding="utf-8")
-    assert re.findall(r"hook \w+ priority (-?\d+)", fault) == ["-20"] * 3
+    assert re.findall(r"hook \w+ priority (-?\d+)", fault) == ["-20"] * 6
     assert re.findall(r"hook \w+ priority (-?\d+)", counter) == ["-10"] * 3
 
 

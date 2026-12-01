@@ -82,6 +82,23 @@ def test_wifi_and_mqtt_reconnect_use_backoff(main_source):
     assert "mqttBackoff.attempted(nowMs)" in mqtt
 
 
+def test_wifi_power_save_is_forced_off_on_every_join(main_source):
+    wifi = body_of(main_source, "serviceWifi")
+    connected = wifi[wifi.index("if (WiFi.status() == WL_CONNECTED) {"):wifi.index("return;")]
+    assert "if (!wifiJoined) {" in connected
+    assert connected.index("wifiJoined = true;") < connected.index("esp_wifi_set_ps(WIFI_PS_NONE);")
+    assert connected.index("esp_wifi_set_ps(WIFI_PS_NONE);") < connected.index(r'Serial.printf("wifi ps %s\n", wifiPsName());')
+    assert "wifiJoined = false;" in wifi[wifi.index("return;"):]
+    reader = main_source[main_source.index("const char* wifiPsName() {"):main_source.index("void serviceWifi(")]
+    assert "if (esp_wifi_get_ps(&ps) != ESP_OK)" in reader
+    for name in ("none", "min_modem", "max_modem", "unknown"):
+        assert f'return "{name}";' in reader
+    setup = body_of(main_source, "setup")
+    assert "WiFi.setSleep(false);" in setup
+    assert setup.index("WiFi.setSleep(false);") < setup.index(r'Serial.printf("wifi ps %s at boot\n", wifiPsName());')
+    assert "wifiPsName());" in body_of(main_source, "publishHeartbeat")
+
+
 def test_flow_interrupt_lives_in_iram_on_the_flow_pin(main_source):
     assert "void IRAM_ATTR onFlowPulse()" in main_source
     assert "attachInterrupt(digitalPinToInterrupt(PIN_FLOW), onFlowPulse, FALLING);" in main_source

@@ -150,6 +150,19 @@ def test_status_event_fields():
         schema.validate("status", {**message, "event": "other"})
 
 
+@pytest.mark.parametrize("mode", ["none", "min_modem", "max_modem"])
+def test_status_accepts_the_wifi_power_save_modes(mode):
+    message = {**VALID["status"], "wifi_ps": mode}
+    assert schema.validate("status", message) == message
+
+
+@pytest.mark.parametrize("mode", ["unknown", "", "NONE", 0, None])
+def test_status_refuses_other_wifi_power_save_values(mode):
+    with pytest.raises(InvalidMessage) as err:
+        schema.validate("status", {**VALID["status"], "wifi_ps": mode})
+    assert err.value.reason == "bad_field"
+
+
 @pytest.mark.parametrize(
     "changes",
     [

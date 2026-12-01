@@ -78,7 +78,7 @@ def test_access_point_settings(lab):
     result = apply(lab, "--psk-file", psk_file(lab), "--channel", "11")
     assert result.rc == 0, result.err
     conf = written(lab, "etc/hostapd/hostapd.conf")
-    for line in ("interface=wlan0", "ssid=agri-field", "hw_mode=g", "channel=11", "country_code=TR", "ieee80211n=1", "ht_capab=", "wpa=2", "wpa_key_mgmt=WPA-PSK", "rsn_pairwise=CCMP", "ieee80211w=0", f"wpa_passphrase={PSK}"):
+    for line in ("interface=wlan0", "ssid=test field ssid", "hw_mode=g", "channel=11", "country_code=TR", "ieee80211n=1", "ht_capab=", "wpa=2", "wpa_key_mgmt=WPA-PSK", "rsn_pairwise=CCMP", "ieee80211w=0", f"wpa_passphrase={PSK}"):
         assert line in conf.splitlines()
     assert "@" not in conf
     assert "HT40" not in conf
@@ -307,3 +307,40 @@ def test_dry_run_shows_the_sudo_rule(lab):
 @needs_bash
 def test_bad_orchestrator_user_is_refused(lab):
     assert lab.run("prepare-hub.sh", *ARGS, "--dry-run", "--orchestrator-user", "Agri;rm").rc == 2
+
+
+def write_ssid(lab, value):
+    text = lab.hub_env.read_text(encoding="utf-8").replace("FIELD_SSID=test field ssid\n", "" if value is None else f"FIELD_SSID={value}\n")
+    lab.hub_env.write_text(text, encoding="utf-8", newline="\n")
+
+
+@needs_bash
+@pytest.mark.parametrize("value", [None, ""])
+def test_hostapd_needs_the_ssid_from_the_hub_env(lab, value):
+    write_ssid(lab, value)
+    result = apply(lab, "--psk-file", psk_file(lab))
+    assert result.rc == 2
+    assert "FIELD_SSID is empty" in result.err and "WIFI_SSID in firmware/include/secrets.h" in result.err
+    assert not (lab.tmp / "root" / "etc" / "hostapd").exists()
+
+
+@needs_bash
+def test_dry_run_without_the_ssid_shows_a_placeholder(lab):
+    write_ssid(lab, None)
+    result = lab.run("prepare-hub.sh", *ARGS, "--skip-base", "--dry-run")
+    assert result.rc == 0, result.err
+    assert "the dry run shows <FIELD_SSID>; a real run stops here" in result.err
+    assert "6/11 Access point <FIELD_SSID>, WPA2" in result.out
+
+
+@needs_bash
+@pytest.mark.parametrize("value", ["x" * 33, "bad|ssid", "a&b", "quote\"d"])
+def test_bad_ssid_is_refused(lab, value):
+    write_ssid(lab, value)
+    assert apply(lab, "--psk-file", psk_file(lab)).rc == 2
+
+
+def test_no_ssid_is_written_in_the_repository():
+    assert "ssid=@SSID@" in (TEMPLATES / "hostapd.conf.tmpl").read_text(encoding="utf-8").splitlines()
+    example = (REPO / "infra" / "compose" / "hub" / ".env.example").read_text(encoding="utf-8").splitlines()
+    assert "FIELD_SSID=" in example

@@ -722,6 +722,7 @@
     "n1_weak": "Move N1 to the weak Wi-Fi position and press Enter",
     "n1_back": "Move N1 back to its normal position and press Enter",
     "reflash": "Reflash both nodes and press Enter",
+    "hub_battery": "Hub on battery: unplug the charger, or charge the battery above the limit, then press Enter",
     "error_title": "The campaign stopped with an error",
     "stopped_title": "The campaign was stopped by the operator",
     "stale_title": "No word from the orchestrator",

@@ -174,7 +174,12 @@ size_t encodePower(char* out, size_t capacity, const char* deviceId, Mode mode, 
 
 namespace {
 
-size_t encodeStatusFields(char* out, size_t capacity, const char* node, uint64_t epochMs, size_t bufferLen, double uptimeS, int wifiRssi, Mode mode, bool tls, const char* cfg, bool identity) {
+bool isWifiPsName(const char* wifiPs) {
+    if (wifiPs == nullptr) return false;
+    return strcmp(wifiPs, "none") == 0 || strcmp(wifiPs, "min_modem") == 0 || strcmp(wifiPs, "max_modem") == 0;
+}
+
+size_t encodeStatusFields(char* out, size_t capacity, const char* node, uint64_t epochMs, size_t bufferLen, double uptimeS, int wifiRssi, Mode mode, bool tls, const char* cfg, const char* wifiPs, bool identity) {
     if (!timestampInRange(epochMs) || !inRange(uptimeS, 0.0, TS_MAX)) return 0;
     int rssi = wifiRssi < -127 ? -127 : (wifiRssi > 20 ? 20 : wifiRssi);
     Writer writer(out, capacity);
@@ -184,6 +189,7 @@ size_t encodeStatusFields(char* out, size_t capacity, const char* node, uint64_t
     if (identity) {
         writer.add(",\"arch\":\"%s\",\"tls\":%s", modeName(mode), tls ? "true" : "false");
         if (cfg != nullptr && cfg[0] != '\0') writer.add(",\"cfg\":\"%s\"", cfg);
+        if (isWifiPsName(wifiPs)) writer.add(",\"wifi_ps\":\"%s\"", wifiPs);
     }
     writer.add("}");
     return writer.finish();
@@ -192,7 +198,7 @@ size_t encodeStatusFields(char* out, size_t capacity, const char* node, uint64_t
 }
 
 size_t encodeStatus(char* out, size_t capacity, const char* node, uint64_t epochMs, size_t bufferLen, double uptimeS, int wifiRssi) {
-    return encodeStatusFields(out, capacity, node, epochMs, bufferLen, uptimeS, wifiRssi, Mode::Invalid, false, nullptr, false);
+    return encodeStatusFields(out, capacity, node, epochMs, bufferLen, uptimeS, wifiRssi, Mode::Invalid, false, nullptr, nullptr, false);
 }
 
 size_t encodeLinkLost(char* out, size_t capacity, const char* node, uint64_t epochMs) {
@@ -204,9 +210,9 @@ size_t encodeLinkLost(char* out, size_t capacity, const char* node, uint64_t epo
     return writer.finish();
 }
 
-size_t encodeNodeStatus(char* out, size_t capacity, const char* node, uint64_t epochMs, size_t bufferLen, double uptimeS, int wifiRssi, Mode mode, bool tls, const char* cfg) {
+size_t encodeNodeStatus(char* out, size_t capacity, const char* node, uint64_t epochMs, size_t bufferLen, double uptimeS, int wifiRssi, Mode mode, bool tls, const char* cfg, const char* wifiPs) {
     if (mode == Mode::Invalid) return 0;
-    return encodeStatusFields(out, capacity, node, epochMs, bufferLen, uptimeS, wifiRssi, mode, tls, cfg, true);
+    return encodeStatusFields(out, capacity, node, epochMs, bufferLen, uptimeS, wifiRssi, mode, tls, cfg, wifiPs, true);
 }
 
 }

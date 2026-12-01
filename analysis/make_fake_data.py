@@ -448,7 +448,8 @@ def field_readings(run_id: str, start: float, end: float, rng: np.random.Generat
 
 def field_meta(run_id: str, matrix: str, condition: dict[str, Any], status: str, start: float, window_s: float) -> dict[str, Any]:
     return {"format": 1, "run_id": run_id, "status": status, "error": f"fake {status} run" if status != "ok" else None, "matrix": {"name": matrix}, "condition": condition,
-            "window": {"start": start, "end": start + window_s, "seconds": window_s}, "gaps": [], "warnings": []}
+            "window": {"start": start, "end": start + window_s, "seconds": window_s}, "gaps": [], "warnings": [],
+            "firmware_check": {"status": "pass", "n1_wifi_ps": "none", "n2_wifi_ps": "none"}}
 
 
 def write_f1_run(root: Path, condition: dict[str, Any], index: int, status: str, options: Options) -> None:
@@ -479,6 +480,9 @@ def write_f1_run(root: Path, condition: dict[str, Any], index: int, status: str,
     write_csv(run_dir / "readings.csv", FIELD_READING_COLUMNS, field_readings(run_id, start, start + window_s, rng, {}))
     meta = field_meta(run_id, "field-f1", condition, status, start, window_s)
     meta["wifi_link"] = f1_wifi_link(condition, rng_for(options.seed, run_id, "wifi"))
+    lost = 2 if weak else 0
+    meta["link_outages"] = {"n1": {"link_lost": lost, "down_total_s": 14.0 if weak else 0.0, "down_max_s": 9.0 if weak else 0.0, "open": 0},
+                            "n2": {"link_lost": 0, "down_total_s": 0.0, "down_max_s": 0.0, "open": 0}}
     write_json(run_dir / "meta.json", meta)
 
 

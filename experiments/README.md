@@ -555,12 +555,25 @@ python run.py matrices/field-f2.yml --yes --operator-last --limit 27
 | `--config-channel mqtt` | Default. Mode, TLS and the stimulus go to the nodes through `field/node-config.sh` before every run; no reflash |
 | `--config-channel flash` | Old path with the fixed builds: a reflash prompt whenever mode or TLS changes, no stimulus |
 | `--operator-last` | Runs that need the operator (F2 `node`, the N2 power cut) after all others, each group in plan order. The state file keeps the plan of the matrix, so the option can be added or left out between invocations |
+| `--hub-label NAME` | Which machine is the hub, over `hub_label` of the environment file. A matrix with `hub_label` refuses another label |
+| `--block-size N` | One battery block of whole repetitions: N must be a multiple of the runs of one repetition (3 for `field-laptop-energy`, one per architecture) and split the repetitions evenly, otherwise exit 2. The block runs, then the message to charge the hub battery; the same command goes on with the next block. `meta.json` records `block_index` |
+| `--idle-per-block` | With `--block-size`: after the battery gate, 5 min `hub-idle` with the containers stopped at the start of the block, written to `_idle/<hub_label>/` with `block_index`; with the battery gate on, an idle whose battery status was not only `Discharging` gets `valid: false` and `invalid_reason`, and the analysis leaves it out; off by default |
 
-It runs **on the Monitoring VM**, from a checkout, with `cp env-field.example.yml env-field.yml`. Monitoring reaches the hub over SSH at its VPN address `field_hub.vpn_ip`, through the tunnel; Monitoring opens the connection, and the access VM forwards 22/tcp for it. Hub commands run over SSH, Cloud commands over mgmt-net, and Monitoring commands such as the state file run locally. The hub cannot open a connection back, except UDP 123 to Monitoring, so nothing here depends on one. The hub broker is captured at `10.30.0.2:1883`, the monitor listener, with the read-only `monitor` user and client id `orchestrator-hub`. The capture and SSH cross the tunnel, so they count in `mgmt_bytes` and never as data leaving the field.
+`python run.py hub-idle --minutes 10 [--hub-label laptop] [--dry-run]` stops the hub stack, records the hub power for the given time with `field/hub-power.py`, and writes `<data_dir>/_idle/<hub_label>/<UTC time>/idle.json` and `hub_power.csv`. The analysis subtracts it from the run power.
+
+It runs **on the Monitoring VM**, from a checkout, with `cp env-field-mikrotik.example.yml env-field.yml` for the campaign (`env-field.example.yml` is the hostapd fallback). Monitoring reaches the hub over SSH at its VPN address `field_hub.vpn_ip`, through the tunnel; Monitoring opens the connection, and the access VM forwards 22/tcp for it. Hub commands run over SSH, Cloud commands over mgmt-net, and Monitoring commands such as the state file run locally. The hub cannot open a connection back, except UDP 123 to Monitoring, so nothing here depends on one. The hub broker is captured at `10.30.0.2:1883`, the monitor listener, with the read-only `monitor` user and client id `orchestrator-hub`. The capture and SSH cross the tunnel, so they count in `mgmt_bytes` and never as data leaving the field.
 
 | Key of `env-field.yml` | Default | Meaning |
 |---|---|---|
-| `wifi_if` | required | Wi-Fi interface for the byte counters, the transmit power and the station list |
+| `field_ap` | `hostapd` | `mikrotik`, `external` or `hostapd`, see `field/README.md`, section "field_ap". With `hostapd` every dry run and every command is the same as before this key existed |
+| `field_if` | required with `mikrotik` and `external` | The one Ethernet port of the hub |
+| `node_macs`, `node_ips` | required with `mikrotik` and `external` | `n1` and `n2`. The single source of the node addresses: `render_rsc.py` writes the MikroTik static leases from them, the orchestrator passes the addresses to `wan-counter.sh` and `fault.sh --verify`, compares them with the MikroTik leases before the first run, and refuses an address outside the field network, inside the DHCP pool, on the hub or the gateway, or other than the inventory |
+| `wifi_if` | required with `hostapd` | Wi-Fi interface for the byte counters, the transmit power and the station list |
+| `hub_label` | `desktop` | The machine that is the hub. With `mikrotik`, `external` or a given label the data goes to `<data_dir>/<matrix>/<hub_label>/` |
+| `hub_power` | `auto`: on with `mikrotik` and `external` | `field/hub-power.py` during every run, `meta.json` `hub_power` and `hub_power.csv` |
+| `battery_gate`, `battery_min_pct` | `auto` (on with `hub_label: laptop`), 40 | A run starts only when the hub battery is `Discharging` and at or above the limit; otherwise the operator is asked, through the operator wait of the panel |
+| `cpu_governor` | `auto`: on with `mikrotik` and `external` | `performance` during a run, the previous governor back at teardown |
+| `hub_profile` | `full` | `constrained` limits the Fog containers, see `field/README.md`, section "switch-mode.sh" |
 | `weak_method` | `txpower` | How `f1_weak` weakens Wi-Fi: `txpower` lowers the hub power, the weak runs sit between the normal runs; `physical` leaves the power alone, the weak runs come last as one block between two operator prompts. `--list` reads it too |
 | `weak_txpower_mbm` | 500 | Hub transmit power of a weak run in mBm, 100 to 3000 in steps of 100 |
 | `weak_rssi_dbm` | `[-85, -72]` | Target band of the N1 RSSI at the end of the warmup of a weak run. Outside it the run gets the warning `rssi_out_of_band` and still counts. Calibrate it in the pilot |
@@ -575,6 +588,7 @@ It runs **on the Monitoring VM**, from a checkout, with `cp env-field.example.ym
 |---|---|---|---|
 | `field-f1.yml` | 27 | `f1`: architecture × TLS, 18 runs; `f1_weak`: architecture, TLS off, weak Wi-Fi, 9 runs | 10 h 57 min |
 | `field-f2.yml` | 36 | 9 at 2 min, wan × architecture at 10 min | 12 h 12 min |
+| `field-laptop-energy.yml` | 9 | architecture, TLS off, normal Wi-Fi; `hub_label: laptop`, needs `--hub-label laptop` | 3 h 39 min |
 
 F2 runs with TLS off. The specification does not name a level, and this is a choice to review. Run id: `<experiment>-<arch>-tls<0|1>[-<fault>-o<fault_s>][-w<wifi>]-k<rep>`, `-wweak` only for weak runs. The factor `wifi` is `normal` or `weak`, `normal` when absent, and a weak run takes no fault. The normal runs keep the ids, seeds and order they had before `f1_weak`: they are shuffled alone, as before, and the weak runs are put into each round at seeded places (`txpower`) or after all of them (`physical`). A resumed campaign runs its pending runs in the order of the current method. The estimate includes 420 s per run for setup; the 30 s for the node configuration fall inside it, so the numbers above did not change.
 
@@ -592,6 +606,8 @@ Day 2 started at 22:00 without `--limit` reaches the `node` runs at about 07:30.
 
 `agri_exp.field_orchestrator.FIELD_PHASES`: `versions`, `firmware`, `reset`, `services`, `capture`, `warmup`, `measure`, `outage`, `recovery`, `drain`, `capture_stop`, `teardown`, `collect`. `outage` is the fault, named so the panel shades it.
 
+Before a run with `field_ap: mikrotik` or `external` the orchestrator checks the access point (`ap-mikrotik.sh ready`, or the address on `field_if`); when it is not ready the run does not start and the campaign stops, so the run stays pending. The first run of a campaign also compares the MikroTik static leases with `node_macs` and `node_ips`. With the battery gate on, the hub battery comes next. `versions` sets the CPU governor; `capture` starts `hub-power.py record`, `capture_stop` stops it and copies its samples; `teardown` puts the governor back.
+
 | Phase | Action |
 |---|---|
 | `firmware` | Flash channel only: when mode or TLS differs from the last flash, the operator gets the `pio` commands and presses Enter. The state file remembers the last flash |
@@ -603,7 +619,9 @@ Day 2 started at 22:00 without `--limit` reaches the `node` runs at about 07:30.
 
 `teardown` puts the transmit power back with `set txpower auto` and checks `iw dev <wifi_if> info`; so do a stop, an error and Ctrl-C, and the start of a campaign that has weak `txpower` runs. When the power does not leave the weak value the campaign stops, because the next normal run would be weak too. `warmup` also keeps the N1 heartbeat RSSI of every F1 run, and checks the band of a weak run.
 
-`meta.json` key `wifi_link`: `wifi`, `method`, `block`, `position_prompt`, `txpower` (`requested_mbm`, `set_exit`, `start_dbm`, `end_dbm`, `ok`, `detail`, `restored`, `restored_dbm`), `band_dbm`, `warmup_rssi_dbm`, `warmup_heartbeats`, `stations` (`start` and `end`, per node `signal_dbm`, `signal_avg_dbm`, `tx_retries`, `tx_failed`, `tx_packets`, `rx_packets`; the MAC comes from the `dhcp-host` lines of `/etc/dnsmasq.d/agri-field.conf`), `window` (per node mean `rssi_dbm` of the heartbeats, `heartbeats`, `link_lost` events in the window). `index.csv` has a `wifi` column.
+`meta.json` keys of the hub: `hub_label`, `hub_profile`, `hub_power` (`sources`, `absent` with the reason per missing source, `samples`, `mean_w`, `total_j`, `preferred`, `battery_start_pct`, `battery_end_pct`, `missing_ratio`, and per source `battery_mean_w`, `rapl_mean_w`), `battery_gate` (the state the run started with), `cpu_governor` (`requested`, `previous`, `applied`, `reason`, `restored`), `wifi_bytes_source` (`iface` or `nft`), `link_outages` (per node `link_lost`, `down_total_s`, `down_max_s`, `open`), `fault.verify` (WAN fault on one NIC: `down`, `up`, `ok`, `detail`). `firmware_check` also holds `n1_wifi_ps` and `n2_wifi_ps` from the first heartbeat.
+
+`meta.json` key `wifi_link`: `wifi`, `method`, `block`, `position_prompt`, `txpower` (`requested_mbm`, `set_exit`, `start_dbm`, `end_dbm`, `ok`, `detail`, `restored`, `restored_dbm`), `band_dbm`, `warmup_rssi_dbm`, `warmup_heartbeats`, `stations` (`start` and `end`, per node `signal_dbm`, `signal_avg_dbm`, `tx_retries`, `tx_failed`, `tx_packets`, `rx_packets` with hostapd; `signal_dbm`, `tx_rate_mbps`, `rx_rate_mbps`, `uptime_s`, `source: mikrotik` with the MikroTik; `{"status": "unreachable", "detail": ...}` when the MikroTik did not answer; `null` with `external`, where `uplink_measured` is `false`. The MAC comes from the `dhcp-host` lines of `/etc/dnsmasq.d/agri-field.conf` with hostapd and from `node_macs` otherwise), `window` (per node mean `rssi_dbm` of the heartbeats, `heartbeats`, `link_lost` events in the window). `index.csv` has a `wifi` column.
 
 Status: `invalid` when the transmit power of a weak run is refused or not shown by `iw dev <wifi_if> info` at the start or end of the window (`wifi_txpower`), when the firmware reports another mode or TLS, a heartbeat in the window carries another `cfg`, `arch` or `tls`, an N1 reading in the window has no stimulus, the panel holds a connection or cannot be asked. `incomplete` with a gap: `broker` (hub always, Cloud only in `cloud`), `node_missing`, `config_heartbeat`, `wan_counter`, `wifi_counters`, `station_dump` (N1 missing from the station list, or the command failed; N2 missing is a warning), `clock_offset`, `fault_times`. Exit 4 from `fault.sh` stops the campaign. `firmware_check` covers N1 mode and TLS from `agri/power/n1`, and N2 mode from `agri/sensors/n2`. N2 TLS cannot be seen.
 
@@ -618,11 +636,13 @@ field-f2/  campaign.json state.json index.csv _attempts/
   <run_id>/  meta.json fault.csv actuator.csv events.csv readings.csv mqtt_hub.jsonl.gz mqtt_cloud.jsonl.gz
 ```
 
+With `field_ap: mikrotik` or `external`, or a given `hub_label`, every matrix folder has one more level, `field-f1/desktop/`, `field-laptop-energy/laptop/`, and each run folder also holds `hub_power.csv` (`ts,battery_w,battery_status,battery_pct,rapl_j,rapl_w,missing`). The idle measurements are in `_idle/<hub_label>/<UTC time>/`.
+
 | File | Columns | Source |
 |---|---|---|
 | `power.csv` | `run_id,msg_id,device_id,ts,arch,tls,current_ma,voltage_v,power_mw,rx_ts` | `agri/power/+`. `tls` is `true` or `false` |
 | `results.csv` | `run_id,msg_id,arch,profile,devices,t_sensor,t_decision,t_actuator,latency_ms,decision_ms,broker,rx_ts` | See below. `profile` is `clear`, `devices` is 1, the decision service sees only N1 |
-| `traffic.csv` | `run_id,ts_start,ts_end,wan_tx_bytes,wan_rx_bytes,wan_messages,mgmt_bytes,wifi_tx_bytes,wifi_rx_bytes` | One row. From `wan-counter.sh`: `cloud_tx_bytes`, `cloud_rx_bytes`, `messages`, `mgmt_bytes`. Wi-Fi: end minus start of the `/sys/class/net` counters, hub view. `wan_messages` can be empty |
+| `traffic.csv` | `run_id,ts_start,ts_end,wan_tx_bytes,wan_rx_bytes,wan_messages,mgmt_bytes,wifi_tx_bytes,wifi_rx_bytes` | One row. From `wan-counter.sh`: `cloud_tx_bytes`, `cloud_rx_bytes`, `messages`, `mgmt_bytes`. Wi-Fi with hostapd: end minus start of the `/sys/class/net` counters, hub view. Wi-Fi on one NIC: `node_tx_bytes` and `node_rx_bytes` of `wan-counter.sh`, IP layer only, lower than interface counters. `wan_messages` can be empty |
 | `readings.csv` | `run_id,msg_id,device_id,ts,soil_moisture,soil_moisture_30,soil_temp_c,temp_c,humidity,pressure_hpa,lux,rain,sensor_faults,stimulus,probe_moisture,probe_raw,probe_raw_30,rx_ts` | `agri/sensors/+`, values as received. With the stimulus `soil_moisture` is the value fed to the rule and `probe_*` the probe |
 | `fault.csv` | `run_id,fault,target,requested_s,start_ts,end_ts,exit_code` | One row, times from `fault.sh` stdout, hub clock. `target` is `n2` for `node`, otherwise `hub` |
 | `actuator.csv` | `run_id,msg_id,device_id,ts,action,reason,rx_ts` | `agri/actuator/+`. Endings `.link_lost`, `.max_run`, `.no_flow` are safety events |

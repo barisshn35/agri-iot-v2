@@ -41,7 +41,6 @@ def ini(firmware):
         ("I2C_BME280_LOW", "0x76"),
         ("I2C_BME280_HIGH", "0x77"),
         ("HUB_HOST", "192.168.50.1"),
-        ("WIFI_SSID", "agri-field"),
         ("RAW_PREFIX", "raw/agri"),
         ("MQTT_PORT_PLAIN", "1883"),
         ("MQTT_PORT_TLS", "8883"),
@@ -100,12 +99,21 @@ def test_mode_is_validated_by_the_build_script(firmware):
 def test_only_the_secrets_example_exists_and_it_is_empty(firmware, repo):
     example = (firmware / "include" / "secrets.h.example").read_text(encoding="utf-8")
     values = re.findall(r'\[\] = "([^"]*)";', example)
-    assert len(values) == 3
+    assert len(values) == 4
     assert all(value == "" for value in values)
     assert "#" not in example
-    for name in ("WIFI_PASSWORD", "MQTT_PASSWORD", "MQTT_CA_PEM"):
-        assert name in example
+    for name in ("WIFI_SSID", "WIFI_PASSWORD", "MQTT_PASSWORD", "MQTT_CA_PEM"):
+        assert f'static const char {name}[] = "";' in example
     assert "secrets.h" in (repo / ".gitignore").read_text(encoding="utf-8").splitlines()
+
+
+def test_ssid_lives_only_in_the_secrets(main_source):
+    config = (CORE / "node_config.h").read_text(encoding="utf-8")
+    assert "WIFI_SSID" not in config
+    assert '"agri-field"' not in config
+    assert "WiFi.begin(secrets::WIFI_SSID, secrets::WIFI_PASSWORD);" in main_source
+    assert r"secrets::WIFI_SSID[0] != '\0' && secrets::WIFI_PASSWORD[0] != '\0'" in main_source
+    assert "if (!wifiSecretsPresent()) Serial.println(\"error: secrets are empty, the node stays offline\");" in main_source
 
 
 def test_fallback_copies_the_example_when_secrets_are_missing(firmware):

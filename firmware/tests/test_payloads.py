@@ -17,6 +17,7 @@ KINDS = {
     "power": "power",
     "status": "status",
     "status_node": "status",
+    "status_node_ps": "status",
     "command": "cmd",
 }
 

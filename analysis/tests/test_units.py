@@ -277,7 +277,8 @@ def _f2_files(fault, arch, actuator_ids, events):
 
 
 def _f2_run(fault, arch, stimulus=True):
-    meta = {"expected_readings": {"n1": 1}, "config": {"channel": "mqtt", "stimulus": {"on": True, "epoch": 1}} if stimulus else {"channel": "flash"}}
+    meta = {"expected_readings": {"n1": 1}, "config": {"channel": "mqtt", "stimulus": {"on": True, "epoch": 1}} if stimulus else {"channel": "flash"},
+            "firmware_check": {"n1_wifi_ps": "none", "n2_wifi_ps": "none"}}
     return SimpleNamespace(run_id=f"{fault}-{arch}", matrix="field-f2", fault=fault, fault_s=120, arch=arch, rep=0, meta=meta, window_start=0.0, window_end=400.0)
 
 
@@ -376,3 +377,111 @@ def test_rssi_not_lowered_checks_each_direction_against_the_normal_median():
     assert flags.loc["w1", "downlink_lowered"] is False and pd.isna(flags.loc["w1", "uplink_lowered"])
     assert pd.isna(flags.loc["n0", "downlink_lowered"])
     assert dataset.issues == [("w1", "warning", "rssi_not_lowered"), ("w0", "warning", "rssi_not_lowered"), ("w1", "warning", "rssi_unknown"), ("w0", "info", "weak_block")]
+
+
+class _IssueSink:
+    def __init__(self):
+        self.issues = []
+
+    def issue(self, run, severity, code, detail):
+        self.issues.append((severity, code, detail))
+
+
+@pytest.mark.parametrize("check,ok,codes", [
+    ({"n1_wifi_ps": "none", "n2_wifi_ps": "none"}, True, []),
+    ({"n1_wifi_ps": "min_modem", "n2_wifi_ps": "none"}, False, ["wifi_ps_not_none"]),
+    ({"n1_wifi_ps": "none", "n2_wifi_ps": None}, None, ["wifi_ps_unknown"]),
+    ({}, None, ["wifi_ps_unknown"]),
+])
+def test_first_heartbeat_power_save_is_checked(check, ok, codes):
+    sink = _IssueSink()
+    values = field.wifi_ps_values(sink, SimpleNamespace(meta={"firmware_check": check}))
+    assert values["wifi_ps_ok"] is ok
+    assert [code for _, code, _ in sink.issues] == codes
+    if ok is False:
+        assert sink.issues[0][0] == "warning" and "n1 min_modem" in sink.issues[0][2]
+
+
+def _weak_frame(rows):
+    base = {"arch": "fog", "tls": False, "rep": 0, "method": "physical", "uplink_state": "complete", "n1_uplink_rssi_dbm": -50.0}
+    frame = pd.DataFrame([{**base, **row} for row in rows])
+    return frame
+
+
+def _verdicts(rows, metas=None):
+    sink = _IssueSink()
+    frame = _weak_frame(rows)
+    by_id = {row["run_id"]: SimpleNamespace(run_id=row["run_id"], meta=(metas or {}).get(row["run_id"], {})) for row in rows}
+    field._mark_lowered(sink, frame, by_id)
+    field._mark_weakened(sink, frame, by_id)
+    return frame.set_index("run_id"), sink
+
+
+NORMALS = [{"run_id": f"n{rep}", "wifi": "normal", "rep": rep, "n1_downlink_rssi_dbm": -55.0, "n1_uplink_rssi_dbm": -50.0} for rep in range(3)]
+
+
+def test_weakened_needs_both_directions_six_db_lower():
+    frame, sink = _verdicts(NORMALS + [
+        {"run_id": "both", "wifi": "weak", "n1_downlink_rssi_dbm": -70.0, "n1_uplink_rssi_dbm": -60.0},
+        {"run_id": "one", "wifi": "weak", "n1_downlink_rssi_dbm": -70.0, "n1_uplink_rssi_dbm": -53.0},
+    ])
+    assert frame.loc["both", "weakened"] == "true"
+    assert frame.loc["one", "weakened"] == "false" and frame.loc["one", "weakened_reason"] == "less than 6 dB lower in uplink"
+    assert frame.loc["n0", "weakened"] == ""
+
+
+def test_weakened_is_unknown_without_the_start_or_end_sample():
+    frame, sink = _verdicts(NORMALS + [{"run_id": "gap", "wifi": "weak", "n1_downlink_rssi_dbm": -70.0, "n1_uplink_rssi_dbm": -60.0, "uplink_state": "incomplete"}])
+    assert frame.loc["gap", "weakened"] == "unknown"
+    assert "uplink: the station sample at the start or the end is missing" in frame.loc["gap", "weakened_reason"]
+    assert ("warning", "weakened_unknown") in [(severity, code) for severity, code, _ in sink.issues]
+    listed = field.f1_weak_check(frame.reset_index())
+    assert listed["run_id"].iloc[0] == "gap" and list(listed.columns) == field.WEAK_CHECK_COLUMNS
+
+
+def test_external_uses_the_downlink_only():
+    frame, sink = _verdicts(NORMALS + [{"run_id": "ext", "wifi": "weak", "n1_downlink_rssi_dbm": -70.0, "n1_uplink_rssi_dbm": np.nan, "uplink_state": "unmeasured"}])
+    assert frame.loc["ext", "weakened"] == "true" and frame.loc["ext", "weakened_reason"] == "6 dB or more lower in downlink"
+    assert [code for _, code, _ in sink.issues] == ["uplink_unmeasured"]
+
+
+def test_uplink_state_reads_the_station_samples():
+    complete = {"wifi_link": {"stations": {"start": {"n1": {"signal_dbm": -60}}, "end": {"n1": {"signal_avg_dbm": -61}}}}}
+    missing = {"wifi_link": {"stations": {"start": {"status": "unreachable"}, "end": {"n1": {"signal_dbm": -61}}}}}
+    unmeasured = {"wifi_link": {"uplink_measured": False, "stations": {"start": None, "end": None}}}
+    assert [field.uplink_state(SimpleNamespace(meta=meta)) for meta in (complete, missing, unmeasured)] == ["complete", "incomplete", "unmeasured"]
+
+
+def test_outage_values_come_from_the_meta():
+    meta = {"link_outages": {"n1": {"link_lost": 3, "down_total_s": 21.5, "down_max_s": 12.0, "open": 0}}}
+    values = field.outage_values(SimpleNamespace(meta=meta))
+    assert (values["n1_link_lost"], values["n1_down_total_s"], values["n1_down_max_s"]) == (3.0, 21.5, 12.0)
+    assert np.isnan(values["n2_down_total_s"])
+    assert "link_lost.ts" in field.OUTAGE_NOTE and "rx_ts" in field.OUTAGE_NOTE and "noticed" in field.OUTAGE_NOTE
+
+
+class _Issues:
+    def __init__(self):
+        self.issues = []
+
+    def issue(self, run, level, code, detail):
+        self.issues.append((level, code, detail))
+
+
+@pytest.mark.parametrize("hub,kept,codes", [
+    ({"disconnects": 0, "connected_at_stop": True}, True, []),
+    ({"disconnects": 2, "connected_at_stop": True}, False, ["monitoring_lost_hub"]),
+    ({"disconnects": 0, "connected_at_stop": False}, False, ["monitoring_lost_hub"]),
+])
+def test_a_wan_fault_that_drops_the_hub_capture_is_flagged(hub, kept, codes):
+    sink = _Issues()
+    values = field.capture_values(sink, SimpleNamespace(meta={"brokers": {"hub": hub}}, fault="wan"))
+    assert values["hub_capture_kept"] is kept and values["hub_capture_disconnects"] == hub["disconnects"]
+    assert [code for _, code, _ in sink.issues] == codes
+
+
+def test_hub_capture_is_only_checked_on_wan_faults():
+    sink = _Issues()
+    values = field.capture_values(sink, SimpleNamespace(meta={"brokers": {"hub": {"disconnects": 1, "connected_at_stop": True}}}, fault="hub"))
+    assert values["hub_capture_kept"] is False and sink.issues == []
+    assert field.capture_values(sink, SimpleNamespace(meta={}, fault="wan"))["hub_capture_kept"] is None
