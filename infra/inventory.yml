@@ -48,6 +48,8 @@ field_hub:
   wg_interface: wg0
   field_cidr: 192.168.50.0/24
   field_ip: 192.168.50.1
+  field_gateway: 192.168.50.254
+  dhcp_pool: [100, 150]
   monitor_listener_port: 1883
   published_ports: [1883, 9108, 9110, 9111, 9112, 9234]
   nodes:

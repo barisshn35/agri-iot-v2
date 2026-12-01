@@ -1,0 +1,6 @@
+MIKROTIK_HOST=192.168.50.254
+MIKROTIK_PORT=22
+MIKROTIK_USER=agri-hub
+MIKROTIK_KEY=/home/agri/.ssh/agri_mikrotik_ed25519
+MIKROTIK_KNOWN_HOSTS=/home/agri/.ssh/known_hosts_mikrotik
+MIKROTIK_WLAN=wlan1

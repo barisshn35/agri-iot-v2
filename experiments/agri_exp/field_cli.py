@@ -9,6 +9,7 @@ from typing import Callable, Sequence
 from . import collect
 from .capture import BrokerCapture, NullCapture
 from .envconfig import EXPERIMENTS_DIR, EnvError
+from .field_ap import TXPOWER, UnsupportedCapability, field_ap
 from .field_env import DEFAULT_ENV_NAME, FieldEnv, load_field_env
 from .field_matrix import WEAK_PHYSICAL, WEAK_TXPOWER, is_field_matrix, load_field_matrix
 from .field_orchestrator import CONFIG_CHANNELS, IDLE, FieldCommands, FieldOrchestrator
@@ -111,6 +112,12 @@ def main(
         out(f"environment error: {error}")
         return 2
     plan = matrix.plan(env.weak_method)
+    if matrix.has_weak() and env.weak_method == WEAK_TXPOWER:
+        try:
+            field_ap(env).require(TXPOWER, "weak_method txpower")
+        except UnsupportedCapability as error:
+            out(f"configuration error: {error}")
+            return 2
 
     data_root = Path(args.data or env.data_dir)
     if not data_root.is_absolute():

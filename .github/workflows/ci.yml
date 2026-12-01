@@ -31,6 +31,10 @@ jobs:
         env:
           REQUIRE_PROMTOOL: "1"
         run: python tools/run_tests.py
+      - name: Firewall test in network namespaces
+        run: |
+          PYTHON=infra/.venv/bin/python bash infra/firewall-role.sh hub --field-ap mikrotik --field-if hub-field --cloud-address 203.0.113.10 --dry-run > "$RUNNER_TEMP/hub-rules.txt"
+          sudo bash infra/tests/netns-firewall.sh "$RUNNER_TEMP/hub-rules.txt"
       - name: Run shellcheck
         run: git ls-files '*.sh' | xargs --no-run-if-empty shellcheck --severity=error
 

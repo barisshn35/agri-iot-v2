@@ -13,7 +13,7 @@ RESTORE_ATTEMPTS=3
 
 usage() {
   cat >&2 <<'USAGE'
-usage: fault.sh <wan|hub|node> <seconds|30s|2m|10m> [--cloud-address ADDR] [--cloud-port PORT] [--log FILE] [--dry-run]
+usage: fault.sh <wan|hub|node> <seconds|30s|2m|10m> [--cloud-address ADDR] [--cloud-port PORT] [--block-all] [--verify --node NAME=IP...] [--log FILE] [--dry-run]
 exit codes: 0 done, 1 runtime failure, 2 invalid arguments, 3 fault active, 4 not restored, 129 HUP, 130 INT, 131 QUIT, 143 TERM
 USAGE
 }
@@ -33,6 +33,10 @@ DURATION_ARG=""
 CLOUD_ADDRESS_ARG=""
 CLOUD_PORT_ARG=""
 DRY_RUN=0
+BLOCK_ALL=0
+VERIFY=0
+NODES=()
+VERIFY_TIMEOUT_S="${FAULT_VERIFY_TIMEOUT_S:-4}"
 LOG_FILE="${FAULT_LOG:-/var/log/agri-iot/fault.log}"
 STATE_DIR="${FAULT_STATE_DIR:-/run/agri-iot}"
 while [ $# -gt 0 ]; do
@@ -40,6 +44,13 @@ while [ $# -gt 0 ]; do
     --cloud-address) CLOUD_ADDRESS_ARG="${2:?--cloud-address needs a value}"; shift 2 ;;
     --cloud-port) CLOUD_PORT_ARG="${2:?--cloud-port needs a value}"; shift 2 ;;
     --log) LOG_FILE="${2:?--log needs a value}"; shift 2 ;;
+    --block-all) BLOCK_ALL=1; shift ;;
+    --verify) VERIFY=1; shift ;;
+    --node)
+      [[ "${2:-}" =~ ^(n[0-9]+)=(.+)$ ]] && [[ "${BASH_REMATCH[2]}" =~ $RE_IPV4 ]] || { echo "error: --node needs NAME=IPv4, got '${2:-}'" >&2; exit "$EXIT_USAGE"; }
+      NODES+=("$2")
+      shift 2
+      ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "error: unknown option $1" >&2; usage; exit "$EXIT_USAGE" ;;
@@ -61,6 +72,13 @@ case "$KIND" in
   *) echo "error: fault must be wan, hub or node" >&2; usage; exit "$EXIT_USAGE" ;;
 esac
 DURATION="$(parse_duration "$DURATION_ARG")"
+if [ "$VERIFY" -eq 1 ] || [ "$BLOCK_ALL" -eq 1 ]; then
+  [ "$KIND" = wan ] || { echo "error: --verify and --block-all are for the wan fault" >&2; exit "$EXIT_USAGE"; }
+fi
+if [ "$VERIFY" -eq 1 ] && [ "${#NODES[@]}" -eq 0 ]; then
+  echo "error: --verify needs --node NAME=IP for every field node" >&2
+  exit "$EXIT_USAGE"
+fi
 CLOUD_ADDRESS=""
 CLOUD_PORT=""
 if [ "$KIND" = wan ]; then
@@ -84,7 +102,62 @@ show() {
   printf '\n'
 }
 
+cloud_tcp_state() {
+  if timeout -k 1 "$VERIFY_TIMEOUT_S" bash -c 'exec 3<>"/dev/tcp/$1/$2"' cloud-check "$CLOUD_ADDRESS" "$CLOUD_PORT" 2>/dev/null; then
+    printf 'open\n'
+  else
+    printf 'blocked\n'
+  fi
+}
+
+connected_nodes() {
+  local entry found=()
+  for entry in "${NODES[@]}"; do
+    if conntrack -L -p tcp -s "${entry#*=}" --state ESTABLISHED 2>/dev/null | grep -Eq 'dport=(1883|8883)( |$)'; then
+      found+=("${entry%%=*}")
+    fi
+  done
+  local IFS=,
+  printf '%s\n' "${found[*]}"
+}
+
+verify() {
+  local moment="$1" wanted="$2" state attempt
+  [ "$VERIFY" -eq 1 ] || return 0
+  if [ "$DRY_RUN" -eq 1 ]; then
+    show verify "$moment" "cloud_tcp=$wanted" "$CLOUD_ADDRESS:$CLOUD_PORT" "${NODES[@]}"
+    return 0
+  fi
+  state="$(cloud_tcp_state)"
+  for (( attempt = 1; attempt < 3; attempt++ )); do
+    [ "$state" != "$wanted" ] || break
+    sleep 1
+    state="$(cloud_tcp_state)"
+  done
+  printf 'verify moment=%s cloud_tcp=%s nodes=%s\n' "$moment" "$state" "$(connected_nodes)" || true
+}
+
 wan_ruleset() {
+  if [ "$BLOCK_ALL" -eq 1 ]; then
+    cat <<RULES
+table inet $NFT_TABLE {
+  chain forward {
+    type filter hook forward priority -20; policy accept;
+    ip daddr $CLOUD_ADDRESS drop
+    ip saddr $CLOUD_ADDRESS drop
+  }
+  chain output {
+    type filter hook output priority -20; policy accept;
+    ip daddr $CLOUD_ADDRESS drop
+  }
+  chain input {
+    type filter hook input priority -20; policy accept;
+    ip saddr $CLOUD_ADDRESS drop
+  }
+}
+RULES
+    return 0
+  fi
   cat <<RULES
 table inet $NFT_TABLE {
   chain forward {
@@ -232,6 +305,7 @@ restore() {
     record up "$ts"
     if [ -n "$PUBLISH_PID" ]; then wait "$PUBLISH_PID" 2>/dev/null || true; fi
     publish_status up "$ts"
+    verify up open
   fi
   if [ -n "$MQTT_CONFIG_DIR" ]; then rm -rf "$MQTT_CONFIG_DIR"; fi
 }
@@ -281,6 +355,7 @@ fi
 CUT_DONE=1
 TS="$(now_epoch)"
 record down "$TS"
+verify down blocked
 if [ "$KIND" != hub ]; then
   if [ "$DRY_RUN" -eq 1 ]; then
     publish_status down "$TS"

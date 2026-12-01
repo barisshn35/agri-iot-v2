@@ -28,6 +28,7 @@ INVALID = {
     "compose/switch-placement.sh": [],
     "compose/stop-services.sh": ["--vm", "router"],
     "textfile-writer.sh": ["--user", "Bad Name"],
+    "tests/netns-firewall.sh": [],
 }
 VALID = {
     "firewall-role.sh": ["fog"],

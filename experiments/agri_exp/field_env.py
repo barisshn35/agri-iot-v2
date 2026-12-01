@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import ipaddress
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -16,7 +17,14 @@ HUB = "hub"
 CLOUD = "cloud"
 MONITORING = "monitoring"
 DEFAULT_ENV_NAME = "env-field.yml"
-TOP_KEYS = {"inventory", "data_dir", "wifi_if", "panel_internal_url", "ssh", "paths", "brokers", "weak_method", "weak_txpower_mbm", "weak_rssi_dbm"}
+TOP_KEYS = {"inventory", "data_dir", "wifi_if", "panel_internal_url", "ssh", "paths", "brokers", "weak_method", "weak_txpower_mbm", "weak_rssi_dbm",
+            "field_ap", "field_if", "node_macs", "node_ips"}
+FIELD_AP_HOSTAPD = "hostapd"
+FIELD_AP_MIKROTIK = "mikrotik"
+FIELD_AP_EXTERNAL = "external"
+FIELD_APS = (FIELD_AP_HOSTAPD, FIELD_AP_MIKROTIK, FIELD_AP_EXTERNAL)
+FIELD_NODES = ("n1", "n2")
+RE_MAC = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
 DEFAULT_WEAK_TXPOWER_MBM = 500
 DEFAULT_WEAK_RSSI_DBM = (-85.0, -72.0)
 MAX_TXPOWER_MBM = 3000
@@ -42,6 +50,23 @@ class FieldEnv:
     weak_method: str = WEAK_TXPOWER
     weak_txpower_mbm: int = DEFAULT_WEAK_TXPOWER_MBM
     weak_rssi_dbm: tuple[float, float] = DEFAULT_WEAK_RSSI_DBM
+    field_ap: str = FIELD_AP_HOSTAPD
+    field_if: str = ""
+    node_macs: Mapping[str, str] = field(default_factory=dict)
+    node_ips: Mapping[str, str] = field(default_factory=dict)
+    field_ip: str = ""
+    field_cidr: str = ""
+    dhcp_pool: tuple[str, str] = ("", "")
+
+    @property
+    def lan_ap(self) -> bool:
+        return self.field_ap != FIELD_AP_HOSTAPD
+
+    def node_args(self) -> tuple[str, ...]:
+        arguments: list[str] = []
+        for node in FIELD_NODES:
+            arguments += ["--node", f"{node}={self.node_ips[node]}"]
+        return tuple(arguments)
 
     def host_of(self, vm: str) -> str:
         if vm not in self.hosts:
@@ -70,6 +95,63 @@ def _weak_settings(data: dict) -> tuple[str, int, tuple[float, float]]:
     return method, mbm, (float(band[0]), float(band[1]))
 
 
+def _node_map(data: dict, key: str, check: Any, what: str) -> dict[str, str]:
+    raw = data.get(key)
+    if not isinstance(raw, dict) or set(raw) != set(FIELD_NODES):
+        raise EnvError(f"{key} must map exactly {list(FIELD_NODES)} to {what}")
+    values = {}
+    for node in FIELD_NODES:
+        value = str(raw[node]).strip()
+        if not check(value):
+            raise EnvError(f"{key}.{node}: {value!r} is not {what}")
+        values[node] = value.lower() if key == "node_macs" else value
+    if len(set(values.values())) != len(values):
+        raise EnvError(f"{key}: the nodes need different values")
+    return values
+
+
+def _is_ipv4(value: str) -> bool:
+    try:
+        ipaddress.IPv4Address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _lan_settings(data: dict, hub_values: Mapping[str, str]) -> dict[str, Any]:
+    field_ap = str(data.get("field_ap", FIELD_AP_HOSTAPD))
+    if field_ap not in FIELD_APS:
+        raise EnvError(f"field_ap must be one of {list(FIELD_APS)}, got {field_ap!r}")
+    settings: dict[str, Any] = {"field_ap": field_ap}
+    if field_ap == FIELD_AP_HOSTAPD:
+        for key in ("field_if", "node_macs", "node_ips"):
+            if key in data:
+                raise EnvError(f"{key} is for field_ap mikrotik or external, field_ap is hostapd")
+        return settings
+    field_if = str(data.get("field_if") or "")
+    if not RE_IFACE.fullmatch(field_if):
+        raise EnvError(f"field_if is required with field_ap {field_ap}, the Ethernet interface of the hub")
+    cidr = ipaddress.IPv4Network(hub_values.get("HUB_FIELD_CIDR") or "0.0.0.0/32")
+    pool = (hub_values.get("HUB_DHCP_POOL") or "").split()
+    macs = _node_map(data, "node_macs", RE_MAC.fullmatch, "a MAC address")
+    ips = _node_map(data, "node_ips", _is_ipv4, "an IPv4 address")
+    inventory_ips = dict(item.split("=", 1) for item in (hub_values.get("HUB_NODE_IPS") or "").split())
+    base = str(cidr.network_address).rsplit(".", 1)[0]
+    for node, value in ips.items():
+        address = ipaddress.IPv4Address(value)
+        if address not in cidr or address in (cidr.network_address, cidr.broadcast_address):
+            raise EnvError(f"node_ips.{node}: {value} is outside the field network {cidr}")
+        if value in (hub_values.get("HUB_FIELD_IP"), hub_values.get("HUB_FIELD_GATEWAY")):
+            raise EnvError(f"node_ips.{node}: {value} belongs to the hub or the gateway")
+        if len(pool) == 2 and int(pool[0]) <= int(value.rsplit(".", 1)[1]) <= int(pool[1]):
+            raise EnvError(f"node_ips.{node}: {value} is inside the DHCP pool {base}.{pool[0]}-{base}.{pool[1]}, reservations stay outside the pool")
+        if inventory_ips.get(node) and inventory_ips[node] != value:
+            raise EnvError(f"node_ips.{node}: {value}, but the inventory says {inventory_ips[node]}")
+    settings.update(field_if=field_if, node_macs=macs, node_ips=ips, field_ip=hub_values.get("HUB_FIELD_IP", ""), field_cidr=str(cidr),
+                    dhcp_pool=(f"{base}.{pool[0]}", f"{base}.{pool[1]}") if len(pool) == 2 else ("", ""))
+    return settings
+
+
 def build_field_env(data: Any, base_dir: Path = EXPERIMENTS_DIR) -> FieldEnv:
     if not isinstance(data, dict):
         raise EnvError("the environment file must be a YAML mapping")
@@ -92,9 +174,12 @@ def build_field_env(data: Any, base_dir: Path = EXPERIMENTS_DIR) -> FieldEnv:
     hub_vpn_ip = hub_values.get("HUB_VPN_IP", "")
     if not hub_vpn_ip:
         raise EnvError("field_hub.vpn_ip is empty in the inventory, Monitoring reaches the hub through the tunnel")
+    lan = _lan_settings(data, hub_values)
     wifi_if = str(data.get("wifi_if") or "")
-    if not RE_IFACE.fullmatch(wifi_if):
+    if lan["field_ap"] == FIELD_AP_HOSTAPD and not RE_IFACE.fullmatch(wifi_if):
         raise EnvError("wifi_if is required, the Wi-Fi interface of the hub")
+    if wifi_if and not RE_IFACE.fullmatch(wifi_if):
+        raise EnvError("wifi_if is not a valid interface name")
     weak_method, weak_txpower_mbm, weak_rssi_dbm = _weak_settings(data)
     hub_broker = _broker_section(brokers_raw, HUB)
     cloud_broker = _broker_section(brokers_raw, CLOUD)
@@ -125,6 +210,7 @@ def build_field_env(data: Any, base_dir: Path = EXPERIMENTS_DIR) -> FieldEnv:
         weak_method=weak_method,
         weak_txpower_mbm=weak_txpower_mbm,
         weak_rssi_dbm=weak_rssi_dbm,
+        **lan,
     )
 
 

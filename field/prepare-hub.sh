@@ -9,10 +9,18 @@ ROOT="${FIELD_ROOT:-}"
 usage() {
   cat >&2 <<'USAGE'
 usage: prepare-hub.sh --wifi-if IF --uplink-if IF [--psk-file FILE] [--channel 1-13] [--n1-mac MAC] [--n2-mac MAC]
+                      [--ssh-pubkey-file FILE] [--admin-user NAME] [--orchestrator-user NAME] [--inventory FILE] [--skip-base] [--force]
+                      [--campaign-mode on|off] [--dry-run]
+       prepare-hub.sh --field-ap mikrotik|external --field-if IF [--apply-network] [--campaign-mode on|off] [--cloud-address IP]
                       [--ssh-pubkey-file FILE] [--admin-user NAME] [--orchestrator-user NAME] [--inventory FILE] [--skip-base] [--force] [--dry-run]
 USAGE
 }
 
+FIELD_AP=hostapd
+FIELD_IF=""
+APPLY_NETWORK=0
+CAMPAIGN_MODE=""
+CLOUD_ADDRESS_ARG=""
 WIFI_IF=""
 UPLINK_IF=""
 PSK_FILE=""
@@ -43,10 +51,33 @@ while [ $# -gt 0 ]; do
     --skip-base) SKIP_BASE=1; shift ;;
     --force) FORCE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
+    --field-ap) FIELD_AP="${2:?--field-ap needs a value}"; shift 2 ;;
+    --field-if) FIELD_IF="${2:?--field-if needs a value}"; shift 2 ;;
+    --apply-network) APPLY_NETWORK=1; shift ;;
+    --campaign-mode) CAMPAIGN_MODE="${2:?--campaign-mode needs on or off}"; shift 2 ;;
+    --cloud-address) CLOUD_ADDRESS_ARG="${2:?--cloud-address needs a value}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "error: unknown option $1" >&2; usage; exit 2 ;;
   esac
 done
+case "$FIELD_AP" in
+  hostapd|mikrotik|external) ;;
+  *) echo "error: --field-ap must be hostapd, mikrotik or external" >&2; exit 2 ;;
+esac
+case "$CAMPAIGN_MODE" in
+  ""|on|off) ;;
+  *) echo "error: --campaign-mode must be on or off" >&2; exit 2 ;;
+esac
+[ -z "$ORCHESTRATOR_USER" ] || [[ "$ORCHESTRATOR_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "error: bad --orchestrator-user name" >&2; exit 2; }
+if [ "$FIELD_AP" != hostapd ]; then
+  [[ "$FIELD_IF" =~ $RE_IFACE ]] || { echo "error: --field-if is required with --field-ap $FIELD_AP" >&2; usage; exit 2; }
+  for option in "$WIFI_IF" "$UPLINK_IF" "$PSK_FILE" "$N1_MAC" "$N2_MAC"; do
+    [ -z "$option" ] || { echo "error: --wifi-if, --uplink-if, --psk-file, --n1-mac and --n2-mac are for --field-ap hostapd; node MACs live in env-field.yml and on the MikroTik" >&2; exit 2; }
+  done
+  source "$FIELD_DIR/lib/prepare-lan.sh"
+  exit 0
+fi
+[ -z "$FIELD_IF" ] && [ "$APPLY_NETWORK" -eq 0 ] || { echo "error: --field-if and --apply-network are for --field-ap mikrotik or external" >&2; exit 2; }
 [[ "$WIFI_IF" =~ $RE_IFACE ]] || { echo "error: --wifi-if is required" >&2; usage; exit 2; }
 [[ "$UPLINK_IF" =~ $RE_IFACE ]] || { echo "error: --uplink-if is required" >&2; usage; exit 2; }
 [ "$WIFI_IF" != "$UPLINK_IF" ] || { echo "error: the Wi-Fi and uplink interfaces must differ" >&2; exit 2; }
@@ -253,6 +284,12 @@ else
   sed 's/^/    rule: /' "$WORK/sudoers-iw"
   run visudo -c -q -f "$WORK/sudoers-iw"
   install_if_changed "$WORK/sudoers-iw" "$SUDOERS_FILE" 0440 || true
+fi
+
+if [ -n "$CAMPAIGN_MODE" ]; then
+  step "Campaign mode"
+  source "$FIELD_DIR/lib/campaign-mode.sh"
+  campaign_mode_step "$CAMPAIGN_MODE" "$WORK"
 fi
 
 step "done"
