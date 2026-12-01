@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from pathlib import Path
 from typing import Any
 
 from .runprogress import run_view
 
+log = logging.getLogger("agri.monitor.runstate")
+BEAT_FUTURE_TOLERANCE_S = 5.0
 IDLE = "idle"
 UNKNOWN = "unknown"
 CURRENT_FILE = "current.json"
@@ -88,14 +91,15 @@ class RunState:
         current["phase"] = phase[:64]
         current["active"] = phase != IDLE
         if current["active"]:
-            updated = current["updated_at"]
-            ends = current["phase_ends_at"]
-            limit = self.stale_after_s if ends is not None else max(self.stale_after_s, PHASE_STALE_S.get(current["phase"], 0))
-            old = updated is not None and now - updated > limit
-            current["stale"] = updated is None or (old and (ends is None or now - ends > self.stale_after_s))
-            beat = self._progress_beat(current["run_id"])
-            if current["stale"] and beat is not None and now - beat <= self.stale_after_s:
-                current["stale"] = False
+            progress = self._progress_of(current["run_id"])
+            if progress is not None:
+                current["stale"] = self._beat_stale(progress, now)
+            else:
+                updated = current["updated_at"]
+                ends = current["phase_ends_at"]
+                limit = self.stale_after_s if ends is not None else max(self.stale_after_s, PHASE_STALE_S.get(current["phase"], 0))
+                old = updated is not None and now - updated > limit
+                current["stale"] = updated is None or (old and (ends is None or now - ends > self.stale_after_s))
             if current["phase_ends_at"] is not None:
                 current["phase_remaining_s"] = max(0.0, current["phase_ends_at"] - now)
         return current
@@ -110,11 +114,21 @@ class RunState:
             return None
         return data if isinstance(data, dict) else None
 
-    def _progress_beat(self, run_id: str | None) -> float | None:
+    def _progress_of(self, run_id: str | None) -> dict[str, Any] | None:
         data = self._read_progress()
-        if data is None or data.get("run_id") != run_id:
+        if data is None or run_id is None or data.get("run_id") != run_id:
             return None
-        return _number(data.get("updated_at"))
+        return data
+
+    def _beat_stale(self, progress: dict[str, Any], now: float) -> bool:
+        beat = _number(progress.get("updated_at"))
+        if beat is None:
+            log.warning("progress.json of %s has no valid updated_at, the run counts as stale", progress.get("run_id"))
+            return True
+        if beat > now + BEAT_FUTURE_TOLERANCE_S:
+            log.warning("progress.json of %s has updated_at %.0f s in the future, the run counts as stale", progress.get("run_id"), beat - now)
+            return True
+        return now - beat > self.stale_after_s
 
     def progress(self, now: float) -> dict[str, Any]:
         data = self._read_progress()

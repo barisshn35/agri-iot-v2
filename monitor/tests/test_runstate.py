@@ -334,3 +334,70 @@ def test_internal_listener_has_no_write_method(internal, method):
 def test_phases_without_a_planned_end_have_their_own_limit(run_state, state_dir, phase, age, stale):
     write_current(state_dir, phase=phase, phase_started_at=NOW - age, phase_ends_at=None, updated_at=NOW - age)
     assert run_state.current(NOW)["stale"] is stale
+
+
+RUN = "latency-fog-rural-n10-i5-k01"
+
+
+def write_progress(directory, run_id=RUN, updated_at=None, raw=None):
+    body = raw if raw is not None else json.dumps({"format": 1, "target": "field", "run_id": run_id, "updated_at": updated_at})
+    (directory / "progress.json").write_text(body, encoding="utf-8")
+
+
+@pytest.mark.parametrize("phase,current_age,beat_age,ends,stale", [
+    ("reset", 300, 300, None, True),
+    ("reset", 300, 5, None, False),
+    ("firmware", 1800, 1800, None, True),
+    ("measure", 30, 300, 600, True),
+    ("measure", 30, 59, 600, False),
+])
+def test_the_progress_heartbeat_decides_when_it_belongs_to_the_run(state_dir, phase, current_age, beat_age, ends, stale):
+    write_current(state_dir, phase=phase, run_id=RUN, phase_started_at=NOW - current_age, updated_at=NOW - current_age,
+                  phase_ends_at=None if ends is None else NOW + ends)
+    write_progress(state_dir, updated_at=NOW - beat_age)
+    assert RunState(state_dir, 60).current(NOW)["stale"] is stale
+
+
+def test_without_progress_the_phase_limits_decide(state_dir):
+    write_current(state_dir, phase="reset", run_id=RUN, phase_started_at=NOW - 300, updated_at=NOW - 300, phase_ends_at=None)
+    assert RunState(state_dir, 60).current(NOW)["stale"] is False
+    write_current(state_dir, phase="reset", run_id=RUN, phase_started_at=NOW - 700, updated_at=NOW - 700, phase_ends_at=None)
+    assert RunState(state_dir, 60).current(NOW)["stale"] is True
+
+
+@pytest.mark.parametrize("beat_age", [5, 3000])
+def test_progress_of_another_run_is_ignored(state_dir, beat_age):
+    write_current(state_dir, phase="reset", run_id=RUN, phase_started_at=NOW - 300, updated_at=NOW - 300, phase_ends_at=None)
+    write_progress(state_dir, run_id="other-run", updated_at=NOW - beat_age)
+    assert RunState(state_dir, 60).current(NOW)["stale"] is False
+    write_current(state_dir, phase="reset", run_id=RUN, phase_started_at=NOW - 700, updated_at=NOW - 700, phase_ends_at=None)
+    assert RunState(state_dir, 60).current(NOW)["stale"] is True
+
+
+@pytest.mark.parametrize("updated_at,message", [
+    (NOW + 120, "in the future"),
+    ("yesterday", "no valid updated_at"),
+    (None, "no valid updated_at"),
+    (float("nan"), "no valid updated_at"),
+])
+def test_a_future_or_broken_heartbeat_is_stale_with_a_warning(state_dir, caplog, updated_at, message):
+    write_current(state_dir, phase="measure", run_id=RUN, updated_at=NOW, phase_ends_at=NOW + 600)
+    if isinstance(updated_at, float) and updated_at != updated_at:
+        write_progress(state_dir, raw='{"run_id": "%s", "updated_at": NaN}' % RUN)
+    else:
+        write_progress(state_dir, updated_at=updated_at)
+    with caplog.at_level("WARNING", logger="agri.monitor.runstate"):
+        assert RunState(state_dir, 60).current(NOW)["stale"] is True
+    assert message in caplog.text
+
+
+def test_a_slightly_early_heartbeat_is_not_stale(state_dir):
+    write_current(state_dir, phase="measure", run_id=RUN, updated_at=NOW, phase_ends_at=NOW + 600)
+    write_progress(state_dir, updated_at=NOW + 2)
+    assert RunState(state_dir, 60).current(NOW)["stale"] is False
+
+
+def test_unreadable_progress_falls_back_to_the_phase_limits(state_dir):
+    write_current(state_dir, phase="reset", run_id=RUN, phase_started_at=NOW - 300, updated_at=NOW - 300, phase_ends_at=None)
+    write_progress(state_dir, raw="{not json")
+    assert RunState(state_dir, 60).current(NOW)["stale"] is False
