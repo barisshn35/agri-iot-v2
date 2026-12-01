@@ -130,6 +130,20 @@ if [ -n "$PSK_FILE" ]; then
     *[!A-Za-z0-9._~@%+=:,-]*) echo "error: the Wi-Fi password may use only letters, digits and ._~@%+=:,-" >&2; exit 2 ;;
   esac
 fi
+FIELD_SSID="$(env_value "$HUB_ENV_FILE" FIELD_SSID)"
+if [ -z "$FIELD_SSID" ]; then
+  if [ "$DRY_RUN" -eq 0 ]; then
+    echo "error: FIELD_SSID is empty in $HUB_ENV_FILE; set it to the SSID of the field network, the same as WIFI_SSID in firmware/include/secrets.h" >&2
+    exit 2
+  fi
+  echo "warning: FIELD_SSID is empty in $HUB_ENV_FILE, the dry run shows <FIELD_SSID>; a real run stops here" >&2
+  FIELD_SSID="<FIELD_SSID>"
+else
+  [ "${#FIELD_SSID}" -le 32 ] || { echo "error: FIELD_SSID has at most 32 characters" >&2; exit 2; }
+  case "$FIELD_SSID" in
+    *[!A-Za-z0-9\ ._~@%+=:,-]*) echo "error: FIELD_SSID may use only letters, digits, space and ._~@%+=:,-" >&2; exit 2 ;;
+  esac
+fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -218,8 +232,8 @@ if install_if_changed "$WORK/field.network" /etc/systemd/network/10-agri-field.n
 fi
 run systemctl enable --now systemd-networkd
 
-step "6/11 Access point agri-field, WPA2, 2.4 GHz, channel $CHANNEL, country TR"
-render "$TEMPLATES/hostapd.conf.tmpl" > "$WORK/hostapd.conf"
+step "6/11 Access point $FIELD_SSID, WPA2, 2.4 GHz, channel $CHANNEL, country TR"
+render "$TEMPLATES/hostapd.conf.tmpl" | awk -v ssid="$FIELD_SSID" '{ sub(/@SSID@/, ssid); print }' > "$WORK/hostapd.conf"
 HOSTAPD_READY=1
 if [ -n "$PSK" ]; then
   awk -v psk="$PSK" '{ sub(/@PSK@/, psk); print }' "$WORK/hostapd.conf" > "$WORK/hostapd.final"

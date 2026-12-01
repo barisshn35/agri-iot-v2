@@ -175,4 +175,4 @@ N2 must be powered again well before the 300 s recovery window ends, so that it 
 
 ## hostapd fallback
 
-The hub used to be its own access point with hostapd and dnsmasq. `field_ap: hostapd` (the default of `env-field.yml`) keeps that path and its dry runs unchanged. It is kept only as a fallback, for a TP-Link Archer T3U Plus USB adapter on a hub with a free USB port: `prepare-hub.sh --wifi-if <wifi> --uplink-if <ethernet>` and `field/README.md`, section "hostapd fallback".
+The hub used to be its own access point with hostapd and dnsmasq. `field_ap: hostapd` (the default of `env-field.yml`) keeps that path and its dry runs unchanged. It is kept only as a fallback, for a TP-Link Archer T3U Plus USB adapter on a hub with a free USB port: `prepare-hub.sh --wifi-if <wifi> --uplink-if <ethernet>` and `field/README.md`, section "hostapd fallback". Its SSID is `FIELD_SSID` in `infra/compose/hub/.env`, with no default, and must equal `WIFI_SSID` in `firmware/include/secrets.h`.

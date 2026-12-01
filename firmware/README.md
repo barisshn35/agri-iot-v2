@@ -85,7 +85,7 @@ A failed sensor is treated the same way: its field is left out and the rest of t
 
 ## Secrets
 
-Only `include/secrets.h.example` is committed, with empty values: `WIFI_SSID`, `WIFI_PASSWORD`, `MQTT_PASSWORD`, `MQTT_CA_PEM`. An older `secrets.h` without `WIFI_SSID` no longer compiles; add the line. An empty SSID or password keeps the node offline.
+Only `include/secrets.h.example` is committed, with empty values: `WIFI_SSID`, `WIFI_PASSWORD`, `MQTT_PASSWORD`, `MQTT_CA_PEM`. An older `secrets.h` without `WIFI_SSID` no longer compiles; add the line. An empty SSID or password keeps the node offline. `WIFI_SSID` is the SSID of the MikroTik (`render_rsc.py --ssid-file`), or, with the hostapd fallback, `FIELD_SSID` in `infra/compose/hub/.env`; the two must be the same.
 
 Wi-Fi power save is off: `WiFi.setSleep(false)` at boot, and `esp_wifi_set_ps(WIFI_PS_NONE)` on every join, because modem sleep delays the actuator. The node prints `wifi ps none` at boot and after every join, and its heartbeats carry `"wifi_ps":"none"`; the analysis checks the first heartbeat of every run. Reconnection is unchanged: Wi-Fi and MQTT back off from 1 s to 60 s, and MQTT uses a clean session. If `include/secrets.h` is missing, `scripts/build_config.py` copies the example into the build folder, so `pio run` works in CI. Such a firmware stays offline and says so on the serial port. With TLS on and an empty CA it refuses to connect; verification is never skipped.
 

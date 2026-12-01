@@ -85,7 +85,7 @@ class Lab:
         self.bin.mkdir()
         self.data = tmp / "data"
         self.hub_env = tmp / "hub.env"
-        self.hub_env.write_text("UPSTREAM_MQTT_HOST=203.0.113.10\nUPSTREAM_MQTT_PORT=8883\nFIELD_STATUS_MQTT_PASSWORD=do-not-show-this\n", encoding="utf-8", newline="\n")
+        self.hub_env.write_text("UPSTREAM_MQTT_HOST=203.0.113.10\nUPSTREAM_MQTT_PORT=8883\nFIELD_STATUS_MQTT_PASSWORD=do-not-show-this\nFIELD_SSID=test field ssid\n", encoding="utf-8", newline="\n")
         self.tool("id", "#!/usr/bin/env bash\necho 0\n")
         self.tool("nft", FAKE_NFT)
         self.tool("docker", FAKE_DOCKER)
