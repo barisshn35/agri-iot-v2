@@ -13,14 +13,14 @@ PLACEMENT=edge | fog | cloud
 | Environment | Used for |
 |---|---|
 | Virtual testbed (vCloud Director) | RQ1 performance and scalability; RQ2 cloud outage and store-and-forward; RQ3 traffic, resources, anomaly detection |
-| Physical field system (two ESP32 nodes, hub laptop, Cloud VM) | RQ2 component failures; RQ3 node energy, security, TLS cost |
+| Physical field system (two ESP32 nodes, desktop hub behind a MikroTik access point, Cloud VM) | RQ2 component failures; RQ3 node energy, security, TLS cost |
 
 ```mermaid
 flowchart LR
     S["Virtual sensors on Edge VMs"] --> F["Fog VM"]
     F -- "wan-a, netem" --> R["Router VM"]
     R -- "wan-b, netem, TLS" --> C["Cloud VM"]
-    N["ESP32 N1 and N2"] --> H["Hub laptop"]
+    N["ESP32 N1 and N2"] --> H["Hub desktop"]
     H -- "TLS 8883" --> C
 ```
 

@@ -722,6 +722,7 @@
     "n1_weak": "N1'i zayıf Wi-Fi konumuna al ve Enter'a bas",
     "n1_back": "N1'i normal konumuna geri al ve Enter'a bas",
     "reflash": "İki düğümü yeniden flaşla ve Enter'a bas",
+    "hub_battery": "Hub bataryadan çalışmalı: şarj aletini çıkar ya da bataryayı sınırın üstüne şarj et, sonra Enter'a bas",
     "error_title": "Kampanya hata ile durdu",
     "stopped_title": "Kampanya operatör tarafından durduruldu",
     "stale_title": "Orkestratörden haber yok",

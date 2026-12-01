@@ -9,7 +9,7 @@ python -m analysis.run experiments/data --matrix full --out analysis/out
 
 Run from the repository root with the Python of `analysis/.venv`. The default output is `analysis/out`, which the panel finds through its default `ANALYSIS_OUTPUT_DIR` (`../analysis/out`). Each run replaces the RQ folders, `manifest.json`, `load_report.csv` and `runs.csv` there.
 
-`<data folder>` is a matrix folder or the folder above it. Field folders `field-f1` and `field-f2` are always read when present. Two virtual matrices in one folder, such as `pilot` and `full`, are refused unless `--matrix` chooses one, because they would be pooled.
+`<data folder>` is a matrix folder or the folder above it. Field folders `field-f1`, `field-f2` and `field-laptop-energy` are always read when present, also one level deeper (`field-f1/desktop/<run_id>`). Two virtual matrices in one folder, such as `pilot` and `full`, are refused unless `--matrix` chooses one, because they would be pooled.
 
 | Option | Effect |
 |---|---|
@@ -38,14 +38,17 @@ rq3_cost_security/  same
 | | `scaling_runs`, `scaling`, `scaling_limits` | Loss, throughput, p95, limit |
 | | `clock_report` | Negative durations |
 | `rq2_resilience` | `outage_runs`, `outage` | Decisions during the outage, lost messages, recovery time |
-| | `field_f2_runs`, `field_f2` | Field F2 |
+| | `field_f2_runs`, `field_f2` | Field F2, with link outages per run |
+| | `field_f2_<label>_runs`, `field_f2_<label>` | Field F2 of another hub (`hub_label`, `hub_profile`), never pooled with the main campaign |
 | `rq3_cost_security` | `cloud_bytes_runs`, `cloud_bytes` | Router counters |
 | | `resources_roles`, `resources_overhead`, `resources_vm` | Services by VM role with `vsensors` as the `load_generator` row, tools, VMs |
 | | `server_energy_runs_tahmini`, `server_energy_tahmini` | Power estimate |
 | | `compute_traffic`, `compute_traffic_conditions`, `compute_traffic_runs` | RQ3b: inference time, decision service CPU and memory, traffic. The first is the main table, per architecture at the reference condition |
 | | `inference_runs`, `inference` | Inference time |
 | | `anomaly_validity_runs`, `anomaly_validity` | Validity check of the setup, not a result: precision, recall, F1, flag rate, chance baseline |
-| | `field_f1_runs`, `field_f1`, `field_f1_wifi`, `field_sensors` | Field F1, weak against normal Wi-Fi, and sensor values |
+| | `field_f1_runs`, `field_f1`, `field_f1_wifi`, `field_f1_weak_check`, `field_sensors` | Field F1, weak against normal Wi-Fi, the 6 dB check of every weak run, and sensor values |
+| | `field_f1_<label>_runs`, `field_f1_<label>` | Field F1 of another hub, such as `field_f1_laptop` or `field_f1_desktop_constrained` |
+| | `field_hub_power_runs`, `field_hub_power` | Hub power by `hub_label`, `hub_profile`, architecture and source, and minus the idle power |
 
 `panel_summary.json` follows `docs/monitoring.md` and `monitor/app/panel_summary.schema.json`. Charts with values get figures. A chart without values is still present, so the panel can say so, and it has no figure.
 
@@ -148,7 +151,11 @@ M7 writes this format. The same rules hold as for virtual runs: CSV with `,`, LF
 ```
 <data folder>/field-f1/<run_id>/  meta.json  power.csv  results.csv  traffic.csv  readings.csv
 <data folder>/field-f2/<run_id>/  meta.json  fault.csv  actuator.csv  events.csv  readings.csv
+<data folder>/<matrix>/<hub_label>/<run_id>/  the same files and hub_power.csv
+<data folder>/_idle/<hub_label>/<UTC time>/  idle.json  hub_power.csv
 ```
+
+Only runs with `hub_label` `desktop` and `hub_profile` `full`, the defaults when `meta.json` has neither, enter the main F1 and F2 tables. Every other pair gets its own tables.
 
 ### meta.json
 
@@ -160,6 +167,10 @@ M7 writes this format. The same rules hold as for virtual runs: CSV with `,`, LF
 | `condition` F1 | `arch`, `tls` (boolean), `rep`, `wifi` (`normal` or `weak`, `normal` when absent) |
 | `wifi_link` F1 | Downlink RSSI from the node heartbeats in `window.<node>.rssi_dbm`, uplink from `iw station dump` in `stations.start.<node>` and `stations.end.<node>`, `link_lost` events in the window, `method`, `block`. Missing parts give empty values |
 | `condition` F2 | `arch`, `fault` (`wan`, `hub`, `node`), `fault_s`, `rep` |
+| `hub_label`, `hub_profile` | Which hub ran the run, and whether its Fog containers were limited |
+| `hub_power` | Summary of `hub_power.csv`; the analysis integrates the file over the window itself |
+| `link_outages` | Per node `link_lost`, `down_total_s`, `down_max_s`, `open` |
+| `firmware_check` | `n1_wifi_ps` and `n2_wifi_ps` from the first heartbeat |
 | `expected_readings` F2 | Device id to the count of readings the device should have delivered in the window, such as `{"n1": 96, "n2": 48}`. Without it the data loss is empty and a warning appears |
 
 ### CSV files
@@ -182,9 +193,13 @@ M7 writes this format. The same rules hold as for virtual runs: CSV with `,`, LF
 | `tls_extra_*` | On a TLS row with normal Wi-Fi, the mean minus the mean of the same architecture without TLS and with normal Wi-Fi. Weak rows have none |
 | `n1_downlink_rssi_dbm`, `n1_uplink_rssi_dbm` | Hub to node: mean `wifi_rssi` of the N1 heartbeats in the window. Node to hub: mean of `signal avg` (else `signal`) of N1 in the station list at the window start and end. The same for N2 in `field_f1_runs` |
 | `n1_link_lost` | `link_lost` status events of N1 with `ts` in the window: each one is a lost connection, so this counts the reconnects |
-| `field_f1_wifi` | Per architecture, TLS off, weak against normal Wi-Fi for N1 mWh/h, mean power, latency p50 and p95, Wi-Fi MB/h, both RSSI directions and `n1_link_lost`: bootstrap means with intervals, `weak_minus_normal`, exact permutation p at run level as in RQ1, Cliff's delta |
+| `n1_down_total_s`, `n1_down_max_s` | Total and longest outage of N1 in the window. An outage runs from `link_lost.ts` (node clock) to the next message of that node that reached the broker, `rx_ts` (hub clock). Both clocks follow the hub chrony, so the error is small. The outage starts when the node noticed the loss, not when the link failed, and one still open at the window end stops there. The same for N2, in F1 and F2 |
+| `n1_wifi_ps`, `n2_wifi_ps`, `wifi_ps_ok` | The Wi-Fi power save mode in the first heartbeat of each node. `wifi_ps_not_none` warns when it is not `none`, `wifi_ps_unknown` notes a firmware that does not send it |
+| `field_f1_wifi` | Per architecture, TLS off, weak against normal Wi-Fi for N1 mWh/h, mean power, latency p50 and p95, Wi-Fi MB/h, both RSSI directions, `n1_link_lost`, `n1_down_total_s` and `n1_down_max_s`: bootstrap means with intervals, `weak_minus_normal`, exact permutation p at run level as in RQ1, Cliff's delta |
 | `rssi_not_lowered` | Warning per weak run and direction when its RSSI is less than 6 dB below the median of the normal TLS-off runs of the same architecture. `downlink_lowered` and `uplink_lowered` in `field_f1_runs`. `rssi_unknown` when there is nothing to compare |
+| `weakened` | Per weak run: `true` when every direction it can use is at least 6 dB below the normal median of its architecture, `false` when one is not, `unknown` when the station sample at the window start or end is missing. With `uplink_measured: false` (`field_ap: external`) only the downlink is used, noted as `uplink_unmeasured`. `weakened_unknown` warns, and `field_f1_weak_check` lists the weak runs with the unknown ones first |
 | `weak_block` | Note when weak runs ran as one block after the normal runs (`physical`): the Wi-Fi effect is then not separated from an order or time effect |
+| `field_hub_power` | Per run, the battery power is the mean of `battery_w` in the window and the RAPL power the energy difference over the window divided by its length. `idle_w` is the mean of the `hub-idle` measurements of the same `hub_label`, `hub_profile` and source; `net_w` is the run power minus it. Means and 95 % intervals are bootstrapped over runs. The desktop has RAPL only, the laptop battery and RAPL |
 | `field_exit_mb_per_h` | `wan_tx_bytes` per hour |
 | `decisions_during_fault` | `n1` confirmations with `ts` inside the fault, safety events apart |
 | `pump_open_s`, `pump_open_at_end_runs` | From the last action before the fault, closed if none |

@@ -46,6 +46,7 @@ describe("operator prompts", () => {
     const t = (key: string) => `<${key}>`;
     expect(operatorLabel(t, "Cut the power of N2 and press Enter at the same moment. It stays off for 120 s")).toBe("<operator.cut_n2>");
     expect(operatorLabel(t, "The weak block is over. Move N1 back to its normal position, then press Enter")).toBe("<operator.n1_back>");
+    expect(operatorLabel(t, "Hub battery: the hub battery is Charging, not Discharging: unplug the charger. Press Enter to check again")).toBe("<operator.hub_battery>");
     expect(operatorLabel(t, "something new")).toBe("something new");
   });
 });

@@ -12,7 +12,7 @@ flowchart LR
     M -. mgmt-net .- F
     M -. mgmt-net .- C
     M -. mgmt-net .- R
-    N["ESP32 N1 and N2"] --> H["Hub laptop: Fog stack"]
+    N["ESP32 N1 and N2"] --> H["Hub desktop: Fog stack"]
     H -- "NSX DNAT 8883, TLS" --> C
 ```
 

@@ -149,12 +149,13 @@ class Recorder:
 
 
 def summarize(path: Path, interval_s: float = 1.0) -> dict[str, Any]:
-    used, absent = sources()
     try:
         with path.open(encoding="utf-8", newline="") as stream:
             rows = list(csv.DictReader(stream))
     except OSError as error:
         return {"sources": [], "absent": {"all": f"cannot read {path}: {error}"}, "samples": 0}
+    used = [name for name, column in (("battery", "battery_w"), ("rapl", "rapl_j")) if any(row.get(column) for row in rows)]
+    absent = {} if used else sources()[1]
     summary: dict[str, Any] = {"sources": used, "absent": absent, "samples": len(rows), "interval_s": interval_s}
     if not rows:
         summary.update(missing_ratio=1.0)
@@ -175,7 +176,7 @@ def summarize(path: Path, interval_s: float = 1.0) -> dict[str, Any]:
     rapl = [float(row["rapl_j"]) for row in rows if row["rapl_j"]]
     if rapl and last > first:
         summary["rapl_j"] = round(rapl[-1], 2)
-        summary["rapl_mean_w"] = round(rapl[-1] / (last - first + interval_s), 4)
+        summary["rapl_mean_w"] = round((rapl[-1] - rapl[0]) / (last - first), 4)
     preferred = "battery" if "battery_mean_w" in summary else "rapl" if "rapl_mean_w" in summary else None
     summary["mean_w"] = summary.get(f"{preferred}_mean_w") if preferred else None
     summary["total_j"] = summary.get(f"{preferred}_j") if preferred else None
