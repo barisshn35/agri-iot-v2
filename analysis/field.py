@@ -350,9 +350,12 @@ def f1_wifi_table(runs: pd.DataFrame, params: Params) -> pd.DataFrame:
 IDLE_DIR = "_idle"
 HUB_POWER_FILE = "hub_power.csv"
 HUB_POWER_SOURCES = ("battery", "rapl")
-HUB_POWER_RUN_COLUMNS = ["run_id", "matrix", "hub_label", "hub_profile", "arch", "tls", "rep", "source", "samples", "missing_ratio", "mean_w", "idle_w", "net_w",
+HUB_POWER_RUN_COLUMNS = ["run_id", "matrix", "hub_label", "hub_profile", "arch", "tls", "rep", "block_index", "source", "samples", "missing_ratio", "mean_w", "idle_w", "net_w",
                          "battery_start_pct", "battery_end_pct", "governor"]
 HUB_POWER_COLUMNS = ["hub_label", "hub_profile", "arch", "source", "n_runs", "mean_w", "mean_w_lo", "mean_w_hi", "idle_w", "n_idle", "net_w", "net_w_lo", "net_w_hi"]
+BLOCK_ARCHES = ("edge", "fog", "cloud")
+HUB_POWER_BLOCK_COLUMNS = ["hub_label", "hub_profile", "source", "block_index", "n_runs", "battery_start_pct", "battery_end_pct", "block_idle_w",
+                           *[f"mean_w_{arch}" for arch in BLOCK_ARCHES], "block_mean_w"]
 
 
 def window_watts(frame: pd.DataFrame, source: str, start: float, end: float) -> tuple[float, int]:
@@ -395,8 +398,8 @@ def idle_references(root: Path) -> pd.DataFrame:
             watts, samples = window_watts(frame, source, float(window.get("start", -np.inf)), float(window.get("end", np.inf)))
             if np.isfinite(watts):
                 rows.append({"hub_label": record.get("hub_label", "desktop"), "hub_profile": record.get("hub_profile", "full"), "source": source, "idle_w": watts, "samples": samples,
-                             "folder": record_path.parent.relative_to(root).as_posix()})
-    return pd.DataFrame(rows, columns=["hub_label", "hub_profile", "source", "idle_w", "samples", "folder"])
+                             "block_index": record.get("block_index"), "folder": record_path.parent.relative_to(root).as_posix()})
+    return pd.DataFrame(rows, columns=["hub_label", "hub_profile", "source", "idle_w", "samples", "block_index", "folder"])
 
 
 def hub_power_runs(ds: Dataset) -> pd.DataFrame:
@@ -420,7 +423,7 @@ def hub_power_runs(ds: Dataset) -> pd.DataFrame:
             match = idle[(idle["hub_label"] == run.hub_label) & (idle["hub_profile"] == run.hub_profile) & (idle["source"] == source)]
             idle_w = float(match["idle_w"].mean()) if not match.empty else np.nan
             rows.append({"run_id": run.run_id, "matrix": run.matrix, "hub_label": run.hub_label, "hub_profile": run.hub_profile, "arch": run.arch, "tls": run.tls, "rep": run.rep,
-                         "source": source, "samples": samples, "missing_ratio": summary.get("missing_ratio"), "mean_w": watts, "idle_w": idle_w, "net_w": watts - idle_w,
+                         "block_index": run.meta.get("block_index"), "source": source, "samples": samples, "missing_ratio": summary.get("missing_ratio"), "mean_w": watts, "idle_w": idle_w, "net_w": watts - idle_w,
                          "battery_start_pct": summary.get("battery_start_pct"), "battery_end_pct": summary.get("battery_end_pct"), "governor": governor})
         if not summary.get("sources"):
             ds.issue(run, "info", "hub_power_no_source", "; ".join(f"{key}: {value}" for key, value in (summary.get("absent") or {}).items()))
@@ -439,6 +442,23 @@ def hub_power_table(ds: Dataset, params: Params) -> tuple[pd.DataFrame, pd.DataF
         rows.append({"hub_label": label, "hub_profile": profile, "arch": arch, "source": source, "n_runs": len(part), "mean_w": mean, "mean_w_lo": low, "mean_w_hi": high,
                      "idle_w": float(match["idle_w"].mean()) if not match.empty else np.nan, "n_idle": len(match), "net_w": net, "net_w_lo": net_low, "net_w_hi": net_high})
     return runs, pd.DataFrame(rows, columns=HUB_POWER_COLUMNS)
+
+
+def hub_power_blocks(runs: pd.DataFrame, idle: pd.DataFrame) -> pd.DataFrame:
+    blocked = runs[pd.to_numeric(runs["block_index"], errors="coerce").notna()] if not runs.empty else runs
+    rows = []
+    for (label, profile, source, block), part in blocked.groupby(["hub_label", "hub_profile", "source", "block_index"], sort=True):
+        starts = pd.to_numeric(part["battery_start_pct"], errors="coerce").dropna()
+        ends = pd.to_numeric(part["battery_end_pct"], errors="coerce").dropna()
+        match = idle[(idle["hub_label"] == label) & (idle["hub_profile"] == profile) & (idle["source"] == source) & (pd.to_numeric(idle["block_index"], errors="coerce") == block)]
+        row = {"hub_label": label, "hub_profile": profile, "source": source, "block_index": int(block), "n_runs": len(part),
+               "battery_start_pct": float(starts.max()) if not starts.empty else np.nan, "battery_end_pct": float(ends.min()) if not ends.empty else np.nan,
+               "block_idle_w": float(match["idle_w"].mean()) if not match.empty else np.nan, "block_mean_w": float(part["mean_w"].mean())}
+        for arch in BLOCK_ARCHES:
+            values = part.loc[part["arch"] == arch, "mean_w"]
+            row[f"mean_w_{arch}"] = float(values.mean()) if not values.empty else np.nan
+        rows.append(row)
+    return pd.DataFrame(rows, columns=HUB_POWER_BLOCK_COLUMNS)
 
 
 def variant_name(label: str, profile: str) -> str:

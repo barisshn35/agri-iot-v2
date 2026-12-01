@@ -77,3 +77,34 @@ def test_missing_idle_leaves_net_empty(tmp_path):
     write_run(tmp_path, "field-laptop-energy", "laptop", "le-cloud-k00", "cloud", 25.0)
     runs, table = field.hub_power_table(load(tmp_path), Params())
     assert np.isnan(table["idle_w"].iloc[0]) and np.isnan(table["net_w"].iloc[0]) and table["n_idle"].iloc[0] == 0
+
+
+def test_block_effect_shows_battery_start_and_architecture_means(tmp_path):
+    for rep, (watts, start) in enumerate(((20.0, 95), (24.0, 70), (28.0, 45))):
+        for arch, extra in (("edge", 0.0), ("fog", 2.0), ("cloud", -1.0)):
+            write_run(tmp_path, "field-laptop-energy", "laptop", f"le-{arch}-tls0-k0{rep}", arch, watts + extra, rep=rep)
+            meta_path = tmp_path / "field-laptop-energy" / "laptop" / f"le-{arch}-tls0-k0{rep}" / "meta.json"
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta["block_index"] = rep + 1
+            meta["hub_power"]["battery_start_pct"] = start - {"edge": 0, "fog": 3, "cloud": 6}[arch]
+            meta["hub_power"]["battery_end_pct"] = start - {"edge": 3, "fog": 6, "cloud": 9}[arch]
+            meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    write_idle(tmp_path, "laptop", 12.0)
+    record_path = tmp_path / "_idle" / "laptop" / "20261201T000000" / "idle.json"
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record_path.write_text(json.dumps({**record, "block_index": 2}), encoding="utf-8")
+    ds = load(tmp_path)
+    runs, _ = field.hub_power_table(ds, Params())
+    blocks = field.hub_power_blocks(runs, field.idle_references(ds.root))
+    assert list(blocks["block_index"]) == [1, 2, 3] and list(blocks["n_runs"]) == [3, 3, 3]
+    assert list(blocks["battery_start_pct"]) == [95.0, 70.0, 45.0] and list(blocks["battery_end_pct"]) == [86.0, 61.0, 36.0]
+    first = blocks.iloc[0]
+    assert (first["mean_w_edge"], first["mean_w_fog"], first["mean_w_cloud"]) == pytest.approx((20.0, 22.0, 19.0))
+    assert np.isnan(first["block_idle_w"]) and blocks.iloc[1]["block_idle_w"] == pytest.approx(12.0)
+
+
+def test_runs_without_blocks_give_no_block_table(tmp_path):
+    write_run(tmp_path, "field-laptop-energy", "laptop", "le-fog-k00", "fog", 20.0)
+    ds = load(tmp_path)
+    runs, _ = field.hub_power_table(ds, Params())
+    assert field.hub_power_blocks(runs, field.idle_references(ds.root)).empty

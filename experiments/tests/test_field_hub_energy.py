@@ -125,15 +125,36 @@ def test_laptop_matrix_needs_the_laptop_label(tmp_path):
     assert code == 0 and any("hub-power.py battery" in line for line in lines)
 
 
-def test_block_size_limits_the_runs(tmp_path):
-    code, lines = dry_lines(tmp_path, "--hub-label", "laptop", "--block-size", "4", matrix="field-laptop-energy.yml")
+def test_a_block_holds_one_run_per_architecture(tmp_path):
+    code, lines = dry_lines(tmp_path, "--hub-label", "laptop", "--block-size", "3", matrix="field-laptop-energy.yml")
     assert code == 0
-    plan = next(line for line in lines if line.startswith("plan: "))
-    assert plan.count(",") == 3 and "..." not in plan
-    assert dry_lines(tmp_path, "--block-size", "0")[0] == 2
+    plan = next(line for line in lines if line.startswith("plan: "))[len("plan: "):].split(", ")
+    assert sorted(run_id.split("-")[1] for run_id in plan) == ["cloud", "edge", "fog"]
+    assert all(run_id.endswith("-k00") for run_id in plan)
+    assert "battery block 1 of 3: 3 runs, one per architecture and repetition" in lines
+    matrix = load_field_matrix(EXPERIMENTS / "matrices" / "field-laptop-energy.yml")
+    orders = [[c.arch for c in matrix.plan() if c.rep == rep] for rep in (0, 1, 2)]
+    assert all(sorted(order) == ["cloud", "edge", "fog"] for order in orders) and len({tuple(order) for order in orders}) > 1
+    code, lines = dry_lines(tmp_path, "--hub-label", "laptop", "--block-size", "9", matrix="field-laptop-energy.yml")
+    assert code == 0 and "battery block 1 of 1: 9 runs, one per architecture and repetition" in lines
 
 
-def test_block_size_tells_the_operator_to_charge(tmp_path):
+@pytest.mark.parametrize("size,error", [
+    ("0", "error: --block-size must be at least 1"),
+    ("4", "error: --block-size must be a multiple of 3, the runs of one repetition (one per architecture), got 4"),
+    ("6", "error: --block-size 6 holds 2 repetitions, 3 repetitions do not split into whole blocks"),
+])
+def test_a_block_size_that_breaks_the_balance_is_refused(tmp_path, size, error):
+    code, lines = dry_lines(tmp_path, "--hub-label", "laptop", "--block-size", size, matrix="field-laptop-energy.yml")
+    assert code == 2 and error in lines
+
+
+def test_idle_per_block_needs_a_block(tmp_path):
+    code, lines = dry_lines(tmp_path, "--hub-label", "laptop", "--idle-per-block", matrix="field-laptop-energy.yml")
+    assert code == 2 and "error: --idle-per-block needs --block-size" in lines
+
+
+def laptop_block(tmp_path, *extra):
     rig = LanRig(tmp_path, hub_label="laptop")
     pass_file = tmp_path / "pass"
     pass_file.write_text("secret\n", encoding="utf-8")
@@ -151,11 +172,39 @@ def test_block_size_tells_the_operator_to_charge(tmp_path):
 
     bed._answer = answer
     lines = []
-    field_cli.main([str(EXPERIMENTS / "matrices" / "field-laptop-energy.yml"), "--env", str(env_file), "--data", str(tmp_path / "d"), "--yes", "--block-size", "1"],
+    field_cli.main([str(EXPERIMENTS / "matrices" / "field-laptop-energy.yml"), "--env", str(env_file), "--data", str(tmp_path / "d"), "--yes", "--block-size", "3", *extra],
                    out=lines.append, prompt=lambda text: "", executor_factory=lambda env: bed,
                    capture_factory=lambda env: BrokerCapture(env, client_factory=rig.client_factory, clock=bed.clock.now, connect_wait_s=0, log=lambda line: None), clock=bed.clock)
-    assert any(line.startswith("battery block done, 8 runs left") for line in lines), lines
-    assert (tmp_path / "d" / "field-laptop-energy" / "laptop" / "state.json").exists()
+    return rig, lines
+
+
+def test_block_size_tells_the_operator_to_charge(tmp_path):
+    rig, lines = laptop_block(tmp_path)
+    assert any(line.startswith("battery block done, 6 runs left") for line in lines), lines
+    campaign = tmp_path / "d" / "field-laptop-energy" / "laptop"
+    assert (campaign / "state.json").exists()
+    metas = [json.loads(path.read_text(encoding="utf-8")) for path in campaign.glob("*/meta.json")]
+    assert sorted(meta["condition"]["arch"] for meta in metas) == ["cloud", "edge", "fog"]
+    assert {meta["block_index"] for meta in metas} == {1} and {meta["condition"]["rep"] for meta in metas} == {0}
+    assert not (tmp_path / "d" / "_idle").exists()
+
+
+def test_idle_per_block_measures_the_hub_before_the_block(tmp_path):
+    rig, lines = laptop_block(tmp_path, "--idle-per-block")
+    assert "hub idle at the start of battery block 1" in lines
+    items = texts(rig)
+    idle = next(number for number, text in enumerate(items) if "hub-power.py record --run-id idle-laptop-" in text)
+    first_run = next(number for number, text in enumerate(items) if "hub-power.py record --run-id le-" in text)
+    assert idle < first_run
+    record = json.loads(next((tmp_path / "d" / "_idle" / "laptop").glob("*/idle.json")).read_text(encoding="utf-8"))
+    assert record["block_index"] == 1 and record["minutes"] == 5.0
+
+
+def test_dry_run_shows_the_block_idle(tmp_path):
+    code, lines = dry_lines(tmp_path, "--hub-label", "laptop", "--block-size", "3", "--idle-per-block", matrix="field-laptop-energy.yml")
+    assert code == 0
+    text = "\n".join(lines)
+    assert text.index("--- dry run: hub idle at the start of battery block 1, 5 min ---") < text.index("hub-power.py record --run-id idle-laptop-") < text.index("--- dry run: commands of the first")
 
 
 def test_hub_idle_records_with_the_containers_stopped(tmp_path):

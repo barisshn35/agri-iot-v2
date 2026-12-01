@@ -556,7 +556,8 @@ python run.py matrices/field-f2.yml --yes --operator-last --limit 27
 | `--config-channel flash` | Old path with the fixed builds: a reflash prompt whenever mode or TLS changes, no stimulus |
 | `--operator-last` | Runs that need the operator (F2 `node`, the N2 power cut) after all others, each group in plan order. The state file keeps the plan of the matrix, so the option can be added or left out between invocations |
 | `--hub-label NAME` | Which machine is the hub, over `hub_label` of the environment file. A matrix with `hub_label` refuses another label |
-| `--block-size N` | At most N runs, then the message to charge the hub battery; the same command goes on with the next block |
+| `--block-size N` | One battery block of whole repetitions: N must be a multiple of the runs of one repetition (3 for `field-laptop-energy`, one per architecture) and split the repetitions evenly, otherwise exit 2. The block runs, then the message to charge the hub battery; the same command goes on with the next block. `meta.json` records `block_index` |
+| `--idle-per-block` | With `--block-size`: 5 min `hub-idle` with the containers stopped at the start of the block, written to `_idle/<hub_label>/` with `block_index`; off by default |
 
 `python run.py hub-idle --minutes 10 [--hub-label laptop] [--dry-run]` stops the hub stack, records the hub power for the given time with `field/hub-power.py`, and writes `<data_dir>/_idle/<hub_label>/<UTC time>/idle.json` and `hub_power.csv`. The analysis subtracts it from the run power.
 

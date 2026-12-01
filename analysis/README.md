@@ -48,7 +48,7 @@ rq3_cost_security/  same
 | | `anomaly_validity_runs`, `anomaly_validity` | Validity check of the setup, not a result: precision, recall, F1, flag rate, chance baseline |
 | | `field_f1_runs`, `field_f1`, `field_f1_wifi`, `field_f1_weak_check`, `field_sensors` | Field F1, weak against normal Wi-Fi, the 6 dB check of every weak run, and sensor values |
 | | `field_f1_<label>_runs`, `field_f1_<label>` | Field F1 of another hub, such as `field_f1_laptop` or `field_f1_desktop_constrained` |
-| | `field_hub_power_runs`, `field_hub_power` | Hub power by `hub_label`, `hub_profile`, architecture and source, and minus the idle power |
+| | `field_hub_power_runs`, `field_hub_power`, `field_hub_power_blocks` | Hub power by `hub_label`, `hub_profile`, architecture and source, and minus the idle power; per battery block the battery % at the start and the architecture means |
 
 `panel_summary.json` follows `docs/monitoring.md` and `monitor/app/panel_summary.schema.json`. Charts with values get figures. A chart without values is still present, so the panel can say so, and it has no figure.
 

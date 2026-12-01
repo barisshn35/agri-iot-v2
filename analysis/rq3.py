@@ -462,6 +462,11 @@ def analyse(ds: Dataset, params: Params, out: Output) -> list[dict[str, Any]]:
         out.table(RQ3, "field_hub_power_runs", hub_runs, group=field.GROUP_F1, description="Hub power per run in the measurement window, by source; idle_w from run.py hub-idle with the containers stopped")
         out.table(RQ3, "field_hub_power", hub_table, group=field.GROUP_F1,
                   description="Hub power by hub_label, hub_profile, architecture and source: mean and mean minus idle, bootstrap 95 % CI over runs")
+        blocks = field.hub_power_blocks(hub_runs, field.idle_references(ds.root))
+        if not blocks.empty:
+            out.table(RQ3, "field_hub_power_blocks", blocks, group=field.GROUP_F1,
+                      description="Block effect of the battery runs: per battery block the battery % at its start (highest start of its runs) and end, the block idle from --idle-per-block, "
+                                  "and the mean hub power per architecture; a trend across blocks for every architecture points to the battery level, not the architecture")
     charts.append(field.f1_chart(f1_table))
     charts.append(_anomaly_validity_table(anomaly_table))
     return charts

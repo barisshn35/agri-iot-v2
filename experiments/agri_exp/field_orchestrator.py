@@ -226,6 +226,7 @@ class FieldOrchestrator:
         max_consecutive_failures: int = 3,
         config_channel: str = "mqtt",
         progress: Progress | None = None,
+        block_reps: int | None = None,
     ):
         if config_channel not in CONFIG_CHANNELS:
             raise ValueError(f"config channel must be one of {CONFIG_CHANNELS}")
@@ -241,6 +242,7 @@ class FieldOrchestrator:
         self.operator = operator
         self.max_consecutive_failures = max_consecutive_failures
         self.config_channel = config_channel
+        self.block_reps = block_reps
         self._heartbeats: dict[str, dict[str, Any]] = {}
         self.dry = executor.dry_run
         self._capture_active = False
@@ -442,6 +444,9 @@ class FieldOrchestrator:
                     raise CampaignAbort("node_macs and node_ips do not match the MikroTik leases: " + "; ".join(problems))
         self._leases_checked = True
 
+    def block_index(self, condition: FieldCondition) -> int | None:
+        return None if self.block_reps is None else condition.rep // self.block_reps + 1
+
     def battery_gate(self) -> dict[str, Any] | None:
         if not self.env.gate_on:
             return None
@@ -596,6 +601,7 @@ class FieldOrchestrator:
             "seed": condition.seed,
             "attempt": attempt,
             "plan_index": plan_index,
+            "block_index": self.block_index(condition),
             "matrix": {"name": self.matrix.name, "sha256": self.matrix.sha256, "seed": self.matrix.seed},
             "condition": condition.factors(),
             "timing": condition.timing_dict(),

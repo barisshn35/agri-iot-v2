@@ -38,7 +38,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config-channel", choices=CONFIG_CHANNELS, default="mqtt", help="mqtt: mode, TLS and stimulus through the retained hub topic; flash: reflash prompt whenever mode or TLS changes")
     parser.add_argument("--operator-last", action="store_true", help="runs that need the operator (N2 power cut) after all others, each group in plan order")
     parser.add_argument("--hub-label", help="which machine is the hub, for example desktop or laptop; data goes to <data>/<matrix>/<hub_label>")
-    parser.add_argument("--block-size", type=int, help="run at most this many runs, then stop so the hub battery can be charged; run the same command again to go on")
+    parser.add_argument("--block-size", type=int, help="runs of one battery block, a multiple of the runs of one repetition (one per architecture); the block holds whole repetitions, then the run stops so the hub battery can be charged; run the same command again to go on")
+    parser.add_argument("--idle-per-block", action="store_true", help="with --block-size: 5 min hub idle with the containers stopped at the start of each block")
     return parser
 
 
@@ -78,6 +79,33 @@ def list_method(env_path: Path) -> str:
 
 
 IDLE_DIR = "_idle"
+BLOCK_IDLE_MINUTES = 5.0
+
+
+def round_size(matrix) -> int:
+    reps: dict[int, int] = {}
+    for condition in matrix.conditions:
+        reps[condition.rep] = reps.get(condition.rep, 0) + 1
+    return min(reps.values()) if reps else 0
+
+
+def block_problem(matrix, block_size: int) -> str | None:
+    size = round_size(matrix)
+    reps = len({condition.rep for condition in matrix.conditions})
+    if size == 0 or block_size % size:
+        return f"--block-size must be a multiple of {size}, the runs of one repetition (one per architecture), got {block_size}"
+    per_block = block_size // size
+    if reps % per_block:
+        return f"--block-size {block_size} holds {per_block} repetitions, {reps} repetitions do not split into whole blocks"
+    return None
+
+
+def take_block(pending: list[str], conditions, reps_per_block: int) -> tuple[list[str], int]:
+    if not pending:
+        return [], 0
+    block = conditions[pending[0]].rep // reps_per_block
+    chosen = [run_id for run_id in pending if conditions[run_id].rep // reps_per_block == block]
+    return chosen, len(pending) - len(chosen)
 
 
 def hub_idle_main(argv: Sequence[str] | None = None, *, out: Callable[[str], None] = print, executor_factory=None, clock: Clock | None = None) -> int:
@@ -97,15 +125,19 @@ def hub_idle_main(argv: Sequence[str] | None = None, *, out: Callable[[str], Non
         out(f"environment error: {error}")
         return 2
     run_clock = clock or (VirtualClock(out=out) if args.dry_run else Clock())
-    stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime(run_clock.now()))
-    run_id = f"idle-{env.hub_label}-{stamp}"
     data_root = Path(args.data or env.data_dir)
     if not data_root.is_absolute():
         data_root = EXPERIMENTS_DIR / data_root
-    folder = data_root / IDLE_DIR / env.hub_label / stamp
     executor = DryRunExecutor(env, out) if args.dry_run else (executor_factory(env) if executor_factory else SshExecutor(env))
+    return measure_idle(env, executor, run_clock, args.minutes, data_root, out, args.dry_run)
+
+
+def measure_idle(env: FieldEnv, executor, run_clock: Clock, minutes: float, data_root: Path, out: Callable[[str], None], dry_run: bool, block_index: int | None = None) -> int:
+    stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime(run_clock.now()))
+    run_id = f"idle-{env.hub_label}-{stamp}"
+    folder = data_root / IDLE_DIR / env.hub_label / stamp
     commands = FieldCommands(env)
-    out(f"hub idle: {args.minutes:g} min with the containers stopped, hub_label {env.hub_label}, data {folder}")
+    out(f"hub idle: {minutes:g} min with the containers stopped, hub_label {env.hub_label}, data {folder}")
     executor.run(commands.hub_stop())
     governor = None
     if env.governor_on:
@@ -113,18 +145,18 @@ def hub_idle_main(argv: Sequence[str] | None = None, *, out: Callable[[str], Non
     started = run_clock.now()
     handle = executor.start(commands.power_start(run_id))
     try:
-        run_clock.sleep(args.minutes * 60)
+        run_clock.sleep(minutes * 60)
     finally:
         executor.run(commands.power_stop())
         handle.wait(60)
-        if args.dry_run and env.governor_on:
+        if dry_run and env.governor_on:
             executor.run(commands.governor("<previous>"))
         elif governor and "previous=" in governor:
             previous = governor.split("previous=", 1)[1].split()[0] if governor.split("previous=", 1)[1].split() else ""
             if previous and previous != "performance":
                 executor.run(commands.governor(previous))
     result = executor.run(commands.power_show(run_id))
-    if args.dry_run:
+    if dry_run:
         return 0
     lines = result.stdout.splitlines()
     summary_lines = [line for line in lines if line.startswith("summary=")]
@@ -132,7 +164,7 @@ def hub_idle_main(argv: Sequence[str] | None = None, *, out: Callable[[str], Non
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "hub_power.csv").write_text("\n".join(line for line in lines if not line.startswith("summary=")) + "\n", encoding="utf-8")
     collect.write_json(folder / "idle.json", {"format": 1, "kind": "hub_idle", "run_id": run_id, "hub_label": env.hub_label, "hub_profile": env.hub_profile,
-                                             "window": {"start": started, "end": run_clock.now()}, "minutes": args.minutes, "cpu_governor": governor, "hub_power": summary})
+                                             "window": {"start": started, "end": run_clock.now()}, "minutes": minutes, "block_index": block_index, "cpu_governor": governor, "hub_power": summary})
     out(f"hub idle: mean {summary.get('mean_w')} W from {summary.get('preferred')}, {summary.get('samples', 0)} samples, written to {folder}")
     return 0 if summary.get("sources") else 1
 
@@ -195,6 +227,16 @@ def main(
     if args.block_size is not None and args.block_size < 1:
         out("error: --block-size must be at least 1")
         return 2
+    if args.idle_per_block and args.block_size is None:
+        out("error: --idle-per-block needs --block-size")
+        return 2
+    reps_per_block = None
+    if args.block_size is not None:
+        problem = block_problem(matrix, args.block_size)
+        if problem:
+            out(f"error: {problem}")
+            return 2
+        reps_per_block = args.block_size // round_size(matrix)
     plan = matrix.plan(env.weak_method)
     if matrix.has_weak() and env.weak_method == WEAK_TXPOWER:
         try:
@@ -239,12 +281,14 @@ def main(
         pending = [condition.run_id for condition in operator_last([by_id[run_id] for run_id in pending])]
     if args.limit is not None:
         pending = pending[: max(0, args.limit)]
-    block_left = 0
-    if args.block_size is not None:
-        block_left = max(0, len(pending) - args.block_size)
-        pending = pending[: args.block_size]
-
     conditions = matrix.by_run_id()
+    block_left = 0
+    block_index = None
+    if reps_per_block is not None:
+        pending, block_left = take_block(pending, conditions, reps_per_block)
+        if pending:
+            block_index = conditions[pending[0]].rep // reps_per_block + 1
+            out(f"battery block {block_index} of {len({condition.rep for condition in matrix.conditions}) // reps_per_block}: {len(pending)} runs, one per architecture and repetition")
     todo = [conditions[run_id] for run_id in pending]
     for line in summary_lines(matrix, todo):
         out(line)
@@ -261,8 +305,11 @@ def main(
         detail = len(todo) if args.detail == "all" else max(0, int(args.detail))
         orchestrator = FieldOrchestrator(
             env, matrix, DryRunExecutor(env, out), NullCapture(env, out), campaign_dir=campaign_dir, state=None, clock=clock or VirtualClock(out=out), out=out,
-            config_channel=args.config_channel,
+            config_channel=args.config_channel, block_reps=reps_per_block,
         )
+        if args.idle_per_block:
+            out(f"--- dry run: hub idle at the start of battery block {block_index}, {BLOCK_IDLE_MINUTES:g} min ---")
+            measure_idle(env, orchestrator.executor, orchestrator.clock, BLOCK_IDLE_MINUTES, data_root, out, True, block_index)
         out(f"--- dry run: commands of the first {min(detail, len(todo))} runs, none executed ---")
         for number, condition in enumerate(todo[:detail], 1):
             orchestrator.run_one(condition, number)
@@ -296,7 +343,7 @@ def main(
     run_clock = clock or Clock()
     progress = progress_factory(env, run_clock) if progress_factory else (None if executor_factory else Progress(Path(env.monitoring_state_dir).expanduser(), "field", run_clock.now, out))
     orchestrator = FieldOrchestrator(env, matrix, executor, capture, campaign_dir=campaign_dir, state=state, clock=run_clock, out=out, operator=prompt,
-                                     config_channel=args.config_channel, progress=progress)
+                                     config_channel=args.config_channel, progress=progress, block_reps=reps_per_block)
 
     def on_terminate(signum, frame):
         raise KeyboardInterrupt
@@ -306,6 +353,11 @@ def main(
     except (ValueError, AttributeError):
         pass
 
+    if args.idle_per_block:
+        out(f"hub idle at the start of battery block {block_index}")
+        orchestrator.battery_gate()
+        if measure_idle(env, executor, run_clock, BLOCK_IDLE_MINUTES, data_root, out, False, block_index) != 0:
+            out("warning: the block idle measurement has no hub power source")
     report = orchestrator.run([condition.run_id for condition in todo])
     totals: dict[str, int] = {}
     for status in report.statuses.values():
