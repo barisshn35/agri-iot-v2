@@ -154,8 +154,10 @@ def test_idle_per_block_needs_a_block(tmp_path):
     assert code == 2 and "error: --idle-per-block needs --block-size" in lines
 
 
-def laptop_block(tmp_path, *extra):
+def laptop_block(tmp_path, *extra, states=None, prompts=None):
     rig = LanRig(tmp_path, hub_label="laptop")
+    if states is not None:
+        rig.bed.battery_states = states
     pass_file = tmp_path / "pass"
     pass_file.write_text("secret\n", encoding="utf-8")
     brokers = {"hub": {"user": "orchestrator", "password_file": str(pass_file)}, "cloud": {"user": "orchestrator", "password_file": str(pass_file)}}
@@ -173,7 +175,7 @@ def laptop_block(tmp_path, *extra):
     bed._answer = answer
     lines = []
     field_cli.main([str(EXPERIMENTS / "matrices" / "field-laptop-energy.yml"), "--env", str(env_file), "--data", str(tmp_path / "d"), "--yes", "--block-size", "3", *extra],
-                   out=lines.append, prompt=lambda text: "", executor_factory=lambda env: bed,
+                   out=lines.append, prompt=lambda text: (prompts.append(text) if prompts is not None else None) or "", executor_factory=lambda env: bed,
                    capture_factory=lambda env: BrokerCapture(env, client_factory=rig.client_factory, clock=bed.clock.now, connect_wait_s=0, log=lambda line: None), clock=bed.clock)
     return rig, lines
 
@@ -198,13 +200,41 @@ def test_idle_per_block_measures_the_hub_before_the_block(tmp_path):
     assert idle < first_run
     record = json.loads(next((tmp_path / "d" / "_idle" / "laptop").glob("*/idle.json")).read_text(encoding="utf-8"))
     assert record["block_index"] == 1 and record["minutes"] == 5.0
+    assert record["valid"] is True and record["invalid_reason"] is None and record["battery_gate"]["status"] == "Discharging"
+
+
+def test_block_idle_does_not_start_while_the_hub_charges(tmp_path):
+    prompts = []
+    charging = {"present": True, "status": "Charging", "capacity_pct": 90}
+    discharging = {"present": True, "status": "Discharging", "capacity_pct": 88}
+    rig, lines = laptop_block(tmp_path, "--idle-per-block", states=[charging, charging, discharging], prompts=prompts)
+    gate = [prompt for prompt in prompts if prompt.startswith("Hub battery")]
+    assert len(gate) == 2 and all("Charging, not Discharging" in prompt for prompt in gate)
+    items = texts(rig)
+    checks = [number for number, text in enumerate(items) if "hub-power.py battery" in text]
+    idle = next(number for number, text in enumerate(items) if "hub-power.py record --run-id idle-laptop-" in text)
+    assert len([number for number in checks if number < idle]) == 3
+    assert not [text for text in items[:checks[2]] if "compose.sh --vm hub stop" in text or "hub-power.py record" in text]
+    assert lines.index("hub idle at the start of battery block 1") > 0
+
+
+def test_block_idle_on_the_charger_is_invalid(tmp_path):
+    rig = LanRig(tmp_path, hub_label="laptop")
+    rig.bed.power_text = rig.bed.power_text.replace("2.0,21.0,Discharging", "2.0,21.0,Charging")
+    lines = []
+    code = field_cli.measure_idle(rig.env, rig.bed, rig.bed.clock, 5.0, tmp_path / "d", lines.append, False, 2, {"status": "Discharging"})
+    record = json.loads(next((tmp_path / "d" / "_idle" / "laptop").glob("*/idle.json")).read_text(encoding="utf-8"))
+    assert code == 1 and record["valid"] is False and record["block_index"] == 2
+    assert record["invalid_reason"] == "the hub battery was Charging, Discharging during the idle, not only Discharging"
+    assert any(line.startswith("hub idle invalid: ") for line in lines)
 
 
 def test_dry_run_shows_the_block_idle(tmp_path):
     code, lines = dry_lines(tmp_path, "--hub-label", "laptop", "--block-size", "3", "--idle-per-block", matrix="field-laptop-energy.yml")
     assert code == 0
     text = "\n".join(lines)
-    assert text.index("--- dry run: hub idle at the start of battery block 1, 5 min ---") < text.index("hub-power.py record --run-id idle-laptop-") < text.index("--- dry run: commands of the first")
+    marker = text.index("--- dry run: battery gate, then hub idle at the start of battery block 1, 5 min ---")
+    assert marker < text.index("hub-power.py battery") < text.index("compose.sh --vm hub stop", marker) < text.index("hub-power.py record --run-id idle-laptop-") < text.index("--- dry run: commands of the first")
 
 
 def test_hub_idle_records_with_the_containers_stopped(tmp_path):

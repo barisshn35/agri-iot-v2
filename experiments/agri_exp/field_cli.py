@@ -132,7 +132,21 @@ def hub_idle_main(argv: Sequence[str] | None = None, *, out: Callable[[str], Non
     return measure_idle(env, executor, run_clock, args.minutes, data_root, out, args.dry_run)
 
 
-def measure_idle(env: FieldEnv, executor, run_clock: Clock, minutes: float, data_root: Path, out: Callable[[str], None], dry_run: bool, block_index: int | None = None) -> int:
+def idle_battery_problem(env: FieldEnv, lines: Sequence[str]) -> str | None:
+    if not env.gate_on:
+        return None
+    rows = [line for line in lines if line and not line.startswith("summary=")]
+    if len(rows) < 2 or "battery_status" not in rows[0].split(","):
+        return "no battery status in hub_power.csv"
+    column = rows[0].split(",").index("battery_status")
+    statuses = sorted({row.split(",")[column] for row in rows[1:] if len(row.split(",")) > column} - {""})
+    if statuses != ["Discharging"]:
+        return f"the hub battery was {', '.join(statuses) or 'unknown'} during the idle, not only Discharging"
+    return None
+
+
+def measure_idle(env: FieldEnv, executor, run_clock: Clock, minutes: float, data_root: Path, out: Callable[[str], None], dry_run: bool, block_index: int | None = None,
+                 battery_gate: dict | None = None) -> int:
     stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime(run_clock.now()))
     run_id = f"idle-{env.hub_label}-{stamp}"
     folder = data_root / IDLE_DIR / env.hub_label / stamp
@@ -161,10 +175,15 @@ def measure_idle(env: FieldEnv, executor, run_clock: Clock, minutes: float, data
     lines = result.stdout.splitlines()
     summary_lines = [line for line in lines if line.startswith("summary=")]
     summary = json.loads(summary_lines[-1][len("summary="):]) if summary_lines else {"sources": [], "absent": {"all": f"no summary, exit {result.rc}"}, "samples": 0}
+    problem = idle_battery_problem(env, lines)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "hub_power.csv").write_text("\n".join(line for line in lines if not line.startswith("summary=")) + "\n", encoding="utf-8")
     collect.write_json(folder / "idle.json", {"format": 1, "kind": "hub_idle", "run_id": run_id, "hub_label": env.hub_label, "hub_profile": env.hub_profile,
-                                             "window": {"start": started, "end": run_clock.now()}, "minutes": minutes, "block_index": block_index, "cpu_governor": governor, "hub_power": summary})
+                                             "window": {"start": started, "end": run_clock.now()}, "minutes": minutes, "block_index": block_index, "battery_gate": battery_gate,
+                                             "valid": problem is None, "invalid_reason": problem, "cpu_governor": governor, "hub_power": summary})
+    if problem:
+        out(f"hub idle invalid: {problem}; written to {folder} with valid false, the analysis leaves it out")
+        return 1
     out(f"hub idle: mean {summary.get('mean_w')} W from {summary.get('preferred')}, {summary.get('samples', 0)} samples, written to {folder}")
     return 0 if summary.get("sources") else 1
 
@@ -308,7 +327,8 @@ def main(
             config_channel=args.config_channel, block_reps=reps_per_block,
         )
         if args.idle_per_block:
-            out(f"--- dry run: hub idle at the start of battery block {block_index}, {BLOCK_IDLE_MINUTES:g} min ---")
+            out(f"--- dry run: battery gate, then hub idle at the start of battery block {block_index}, {BLOCK_IDLE_MINUTES:g} min ---")
+            orchestrator.battery_gate()
             measure_idle(env, orchestrator.executor, orchestrator.clock, BLOCK_IDLE_MINUTES, data_root, out, True, block_index)
         out(f"--- dry run: commands of the first {min(detail, len(todo))} runs, none executed ---")
         for number, condition in enumerate(todo[:detail], 1):
@@ -354,10 +374,10 @@ def main(
         pass
 
     if args.idle_per_block:
+        gate = orchestrator.battery_gate()
         out(f"hub idle at the start of battery block {block_index}")
-        orchestrator.battery_gate()
-        if measure_idle(env, executor, run_clock, BLOCK_IDLE_MINUTES, data_root, out, False, block_index) != 0:
-            out("warning: the block idle measurement has no hub power source")
+        if measure_idle(env, executor, run_clock, BLOCK_IDLE_MINUTES, data_root, out, False, block_index, gate) != 0:
+            out("warning: the block idle measurement is not valid or has no hub power source")
     report = orchestrator.run([condition.run_id for condition in todo])
     totals: dict[str, int] = {}
     for status in report.statuses.values():

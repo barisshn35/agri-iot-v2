@@ -103,6 +103,16 @@ def test_block_effect_shows_battery_start_and_architecture_means(tmp_path):
     assert np.isnan(first["block_idle_w"]) and blocks.iloc[1]["block_idle_w"] == pytest.approx(12.0)
 
 
+def test_an_invalid_idle_is_left_out(tmp_path):
+    write_idle(tmp_path, "laptop", 12.0)
+    write_idle(tmp_path, "laptop", 30.0, stamp="20261202T000000")
+    record_path = tmp_path / "_idle" / "laptop" / "20261202T000000" / "idle.json"
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record_path.write_text(json.dumps({**record, "valid": False, "invalid_reason": "charging"}), encoding="utf-8")
+    idle = field.idle_references(tmp_path)
+    assert list(idle["idle_w"]) == [pytest.approx(12.0)]
+
+
 def test_runs_without_blocks_give_no_block_table(tmp_path):
     write_run(tmp_path, "field-laptop-energy", "laptop", "le-fog-k00", "fog", 20.0)
     ds = load(tmp_path)

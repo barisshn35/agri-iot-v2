@@ -390,6 +390,8 @@ def idle_references(root: Path) -> pd.DataFrame:
             record = json.loads(record_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
+        if record.get("valid") is False:
+            continue
         frame = _read_power(record_path.parent / HUB_POWER_FILE)
         window = record.get("window") or {}
         if frame is None:
